@@ -112,6 +112,7 @@ type Engine struct {
 	status          atomic.Pointer[transport.Status]
 	configured      atomic.Pointer[transport.Config]
 	record          atomic.Pointer[recorder]
+	retiring        sync.WaitGroup
 	rx, tx, dropped atomic.Uint64
 	control         sync.Mutex
 	cancel          context.CancelFunc
@@ -233,6 +234,9 @@ func (e *Engine) Close() {
 	if r := e.record.Load(); r != nil {
 		r.close()
 	}
+	// A recorder swapped out by a concurrent start can still be writing
+	// buffered RAW data and its index. No new swaps are possible once closed.
+	e.retiring.Wait()
 	close(e.input)
 	<-e.done
 }
@@ -642,11 +646,15 @@ func (e *Engine) startRecording(create func() (*recorder, error)) (Recording, er
 		return Recording{}, err
 	}
 	prev := e.record.Swap(r)
+	if prev != nil {
+		e.retiring.Add(1)
+	}
 	e.control.Unlock()
 	// A previous stop can still be flushing to disk. Never sample the
 	// global recorder again for this request, even if another start wins.
 	if prev != nil {
 		prev.close()
+		e.retiring.Done()
 	}
 	return r.status(), nil
 }

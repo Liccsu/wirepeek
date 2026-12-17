@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Liccsu/wirepeek/internal/transport"
@@ -371,6 +372,54 @@ func TestSlowFlushDoesNotHoldSessionControl(t *testing.T) {
 	if next := e.Poll(0).Recording; next.Path != path || !next.Active || next.Bytes != 0 {
 		t.Fatal(next)
 	}
+}
+
+func TestShutdownWaitsForReplacedRecorder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := New()
+		defer e.Close()
+		w := &stalledWriter{release: make(chan struct{}), entered: make(chan struct{})}
+		release := sync.OnceFunc(func() { close(w.release) })
+		defer release()
+		old := newWriterRecorder("old.raw", w, nil)
+		e.record.Store(old)
+		old.offer([]byte("pending"), 0)
+		go e.StopRecording()
+		<-w.entered
+
+		next := newWriterRecorder("next.raw", &stalledWriter{}, nil)
+		go func() {
+			if _, err := e.startRecording(func() (*recorder, error) { return next, nil }); err != nil {
+				next.close()
+				t.Error(err)
+			}
+		}()
+		synctest.Wait()
+		if e.record.Load() != next {
+			t.Fatal("second recorder did not take over")
+		}
+		closed := make(chan struct{})
+		go func() {
+			e.Close()
+			close(closed)
+		}()
+		synctest.Wait()
+		select {
+		case <-next.done:
+		default:
+			t.Fatal("shutdown did not close the active writer")
+		}
+		select {
+		case <-closed:
+			t.Fatal("shutdown returned while old RAW data was still buffered")
+		default:
+		}
+		release()
+		<-closed
+		if s := old.status(); s.Bytes != 7 || s.Dropped != 0 || s.Error != "" {
+			t.Fatal(s)
+		}
+	})
 }
 
 type signalLink struct {

@@ -68,3 +68,5 @@ go test -tags soak -run TestSustainedCapture -count=1 -timeout 105s -v ./interna
 [fe51660 的 Actions 记录](https://github.com/Liccsu/wirepeek/actions/runs/50062850505)覆盖 Windows x64、Linux x64、macOS arm64。三端通过 Go、Node、构建、MCP 回环和八组边界回归。每端 20 轮故障基线测试均无误判。Linux 竞态检测通过，持续 60 秒接收 5,529,600 字节，接收丢弃 0 字节。环形缓冲正常淘汰 162,800 行。Windows 全新目录打包及 ZIP 校验通过。
 
 复审补测并行停止旧录制与开始新录制时的归属，旧文件的字节数、落盘错误和分段索引应随旧请求返回。分帧增加模糊测试，正式发布前再次核对远端主分支和标签。后续结果见对应提交的 Actions。
+
+[39e2f3d 的复验](https://github.com/Liccsu/wirepeek/actions/runs/50063868072)通过三平台构建、录制交接及 Linux 分帧模糊测试。关机另加独立回归，模拟上一份录制尚未写完时切换文件并立即退出。接收和普通控制操作无需等待旧文件刷盘，退出前必须等待所有录制完成。
