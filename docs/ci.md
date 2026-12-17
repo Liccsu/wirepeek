@@ -1,6 +1,6 @@
 # WirePeek 持续集成与发布
 
-向 `dev`、`main` 推送或向二者提交 PR 时，GitHub Actions 在 Windows x64、Linux x64 和 macOS arm64 分别执行依赖校验、Go vet、单元测试、Node 界面测试、打包、MCP 标准输入输出回环及八组边界回归。Linux 额外运行竞态检测和持续接收测试。Windows 校验 OpenOCD、资源版本及 ZIP 内容。各平台上传压缩包和 SHA-256 校验文件，保留 14 天。
+向 `dev`、`main` 推送或向二者提交 PR 时，GitHub Actions 在 Windows x64、Linux x64 和 macOS arm64 分别执行依赖校验、Go vet、单元测试、Node 界面测试、打包、MCP 标准输入输出回环及八组边界回归。Linux 额外运行竞态检测、分帧模糊测试和持续接收测试。Windows 校验 OpenOCD、资源版本及 ZIP 内容。各平台上传压缩包和 SHA-256 校验文件，保留 14 天。
 
 ## 本地复验
 

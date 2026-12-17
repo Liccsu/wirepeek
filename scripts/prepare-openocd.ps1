@@ -8,6 +8,16 @@ $root = Split-Path -Parent $PSScriptRoot
 $target = Join-Path $root 'internal/transport/thirdparty/openocd/windows-amd64/openocd.exe'
 $exeHash = '0aa3936470f75969138b0ad72ea1496dd5324c59a771b7a7ddf132ff1f10f09e'
 $zipHash = 'c57724f87219bafde78f61b54fb7f303f456fed9826a3d0ee2d54d461ad58020'
+$libraries = @{
+    'libusb-1.0.dll' = '09c23e0242aac0b221172474f8322efc3aa036b651b50b746e308a70fe42a42c'
+    'libftdi1.dll' = '6b9a52d52a8377b723fc70e968c7340b35d8afc7a650ce6f962ed0d1587e5f6f'
+}
+foreach ($name in $libraries.Keys) {
+    $library = Join-Path (Split-Path -Parent $target) $name
+    if ((Get-FileHash -LiteralPath $library).Hash -ne $libraries[$name]) {
+        throw "Unexpected $name SHA-256."
+    }
+}
 if (Test-Path -LiteralPath $target) {
     if ((Get-FileHash -LiteralPath $target).Hash -ne $exeHash) {
         throw 'Unexpected openocd.exe SHA-256. Existing file left unchanged.'
