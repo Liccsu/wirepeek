@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fdfdfe" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#191a1d" media="(prefers-color-scheme: dark)">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>wirepeek</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="adapt.css">
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand"><img src="icon.png" alt="" width="28" height="28">wirepeek</div>
+    <button id="toggleLeft" class="icon" title="连接面板  Ctrl+B" aria-label="连接面板" aria-controls="connections" aria-pressed="true" data-icon="panel-left"></button>
+    <div class="link-status"><i id="statusDot"></i><span id="status" role="status">DISCONNECTED</span><span id="endpoint"></span><span id="retry"></span></div>
+    <div class="toolstrip" role="group" aria-label="日志操作">
+      <button id="openLog" title="打开本地日志  Ctrl+O" aria-label="打开本地日志" data-icon="folder-open"><span>打开</span></button>
+      <button id="record" title="录制原始字节  Ctrl+R" aria-label="录制原始字节" aria-pressed="false"><i class="record-dot"></i><span id="recordLabel">录制</span></button>
+      <button id="pause" title="暂停或恢复显示  Ctrl+Space" aria-label="暂停显示" aria-pressed="false" data-icon="pause"><span id="pauseLabel">暂停</span></button>
+      <button id="clear" title="清空日志  Ctrl+L" aria-label="清空日志" data-icon="eraser"><span>清空</span></button>
+    </div>
+    <div class="window-tools">
+      <button class="subtle" id="mcpButton" title="MCP 共享" aria-label="MCP 共享" aria-haspopup="dialog" data-mode="off"><i></i>MCP</button>
+      <button class="icon" data-icon="keyboard" id="shortcuts" aria-label="快捷键" title="快捷键  F1"></button>
+      <button class="icon" data-icon="sun" id="theme" aria-label="切换配色" title="切换配色"></button>
+    </div>
+    <button id="captures" data-icon="panel-right" title="故障快照  Ctrl+J" aria-label="故障快照" aria-describedby="captureCount" aria-controls="inspector" aria-pressed="false"><span>快照</span><span id="captureCount" class="count">0</span></button>
+  </header>
+
+  <div class="workspace" id="workspace">
+    <aside id="connections" class="connections" aria-label="连接设置">
+      <div class="section-bar">
+        <h2>连接</h2>
+        <button id="saveProfile" class="subtle" title="保存当前连接和发送格式" aria-haspopup="dialog" data-icon="bookmark">保存方案</button>
+      </div>
+      <div class="side-scroll">
+        <form id="connectionForm" autocomplete="off">
+          <section id="activeLink" hidden>
+            <div class="between"><h3 id="activeKind"></h3><span id="duration"></span></div>
+            <div id="activeEndpoint"></div>
+            <dl id="linkDetails"></dl>
+            <div class="rate-legend"><span>RX</span><span>TX</span><span class="spacer"></span><span id="peakRate"></span></div>
+            <svg id="trace" viewBox="0 0 236 80" preserveAspectRatio="none" role="img" aria-label="最近 30 秒收发速率">
+              <defs>
+                <linearGradient id="volume" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".34"/><stop offset="1" stop-color="currentColor" stop-opacity=".04"/></linearGradient>
+              </defs>
+              <path class="grid" d="M0 4H236M0 28H236M0 52H236M0 76H236M0 4V76M59 4V76M118 4V76M177 4V76M236 4V76"/>
+              <path id="rxArea"/><path id="txPath"/><path id="rxPath"/>
+              <circle id="rxNow" cx="233" cy="76" r="2.5"/>
+            </svg>
+            <div class="between muted"><span>30 秒前</span><span>现在</span></div>
+          </section>
+          <fieldset id="linkSettings">
+            <input type="hidden" id="kind" value="serial">
+            <div class="segments protocols" role="group" aria-label="连接类型">
+              <i class="thumb" aria-hidden="true"></i>
+              <button type="button" data-kind="serial" data-icon="cable" aria-pressed="true">串口</button>
+              <button type="button" data-kind="rtt" data-icon="cpu">RTT</button>
+              <button type="button" data-kind="tcp-client" data-icon="network">TCP</button>
+            </div>
+            <fieldset id="serialFields">
+              <div class="between"><label for="ports">端口</label><span id="portCount" class="muted" role="status"></span></div>
+              <div class="row port-field">
+                <select id="ports" required><option value="" disabled selected>选择串口</option><option value="@manual">手动输入…</option></select>
+                <button class="icon outlined" type="button" id="refreshPorts" data-icon="refresh-cw" title="刷新串口列表" aria-label="刷新串口列表"></button>
+              </div>
+              <input id="port" placeholder="输入串口名或设备路径" aria-label="手动输入串口" spellcheck="false" required hidden disabled>
+              <label>波特率
+                <select id="baudPreset">
+                  <option>300</option><option>600</option><option>1200</option><option>2400</option>
+                  <option>4800</option><option>9600</option><option>14400</option><option>19200</option>
+                  <option>28800</option><option>38400</option><option>57600</option><option>74880</option>
+                  <option selected>115200</option><option>128000</option><option>230400</option><option>250000</option>
+                  <option>256000</option><option>460800</option><option>500000</option><option>576000</option>
+                  <option>921600</option><option>1000000</option><option>1152000</option><option>1500000</option>
+                  <option>2000000</option><option>2500000</option><option>3000000</option><option>4000000</option>
+                  <option value="custom">自定义…</option>
+                </select>
+              </label>
+              <input id="baud" type="number" min="1" max="12000000" step="1" value="115200" placeholder="1–12000000" aria-label="自定义波特率" required disabled hidden>
+              <div class="serial-frame">
+                <label>数据位<select id="dataBits"><option>8</option><option>7</option><option>6</option><option>5</option></select></label>
+                <label>校验位<select id="parity">
+                  <option value="none">无 (N)</option><option value="even">偶 (E)</option>
+                  <option value="odd">奇 (O)</option><option value="mark">标记 (M)</option><option value="space">空格 (S)</option>
+                </select></label>
+                <label>停止位<select id="stopBits"><option>1</option><option>1.5</option><option>2</option></select></label>
+              </div>
+            </fieldset>
+            <fieldset id="tcpFields" hidden disabled>
+              <label>工作模式<select id="tcpMode"><option value="tcp-client">TCP 客户端</option><option value="tcp-server">TCP 服务端</option></select></label>
+            </fieldset>
+            <fieldset id="rttSelector" hidden disabled>
+              <label>SEGGER RTT 后端<select id="rttBackend">
+                <option value="jlink">直连探针 · Cortex-M</option>
+                <option value="openocd">外部 OpenOCD 配置</option>
+                <option value="socket">已有 RTT TCP 服务</option>
+              </select></label>
+            </fieldset>
+            <fieldset id="networkFields" hidden disabled>
+              <label><span id="addressLabel">远端地址</span><input id="address" placeholder="host:port" required spellcheck="false"></label>
+            </fieldset>
+            <fieldset id="rttFields" hidden disabled>
+              <fieldset id="builtinFields">
+                <label>调试探针<select id="probe">
+                  <option value="jlink">J-Link</option><option value="stlink">ST-Link</option><option value="cmsis-dap">CMSIS-DAP / DAPLink</option>
+                </select></label>
+                <div class="pair">
+                  <label>接口<select id="rttTransport"><option value="swd">SWD</option><option value="jtag">JTAG</option></select></label>
+                  <label>速度 (kHz)<input id="speedKhz" type="number" min="100" max="100000" value="4000" required></label>
+                </div>
+              </fieldset>
+              <fieldset id="managedFields" hidden disabled>
+                <label>OpenOCD 程序<input id="openocd" value="openocd" spellcheck="false" required></label>
+                <label>探针配置<input id="interface" placeholder="interface/jlink.cfg" spellcheck="false" required></label>
+                <label>芯片配置<input id="target" placeholder="target/stm32f4x.cfg" spellcheck="false" required></label>
+              </fieldset>
+              <fieldset id="probeFields">
+                <label>探针序列号<input id="probeSerial" placeholder="可选" spellcheck="false"></label>
+                <label>控制块搜索起始地址<input id="searchAddress" placeholder="0x20000000" spellcheck="false" required></label>
+                <div class="pair">
+                  <label>长度 (字节)<input id="searchSize" type="number" min="16" max="67108864" value="65536" required></label>
+                  <label>RTT 通道<input id="channel" type="number" min="0" max="255" value="0" required></label>
+                </div>
+              </fieldset>
+              <p class="hint" id="rttHint"></p>
+            </fieldset>
+          </fieldset>
+          <div class="row signals" id="signals">
+            <label class="check"><input type="checkbox" id="dtr">DTR</label>
+            <label class="check"><input type="checkbox" id="rts">RTS</label>
+            <button id="applySignals" type="button" class="subtle" hidden>应用</button>
+          </div>
+          <fieldset id="policy">
+            <label class="switch" id="autoRetry">断线重连<input id="reconnect" type="checkbox" role="switch"></label>
+            <details id="options">
+              <summary><i data-icon="chevron-right"></i>高级设置</summary>
+              <label id="intervalLabel">重连间隔 (ms)<input id="reconnectMs" type="number" min="100" max="60000" value="1500" required></label>
+              <label id="keepAliveLabel">TCP 保活 (秒)<input id="keepalive" type="number" min="0" max="3600" value="15" required></label>
+              <label>接收空闲超时 (秒)<input id="idleTimeout" type="number" min="0" max="86400" value="0" required></label>
+              <p class="hint" id="policyHint">设为 0 关闭保活或超时。</p>
+            </details>
+          </fieldset>
+          <div class="connect-actions">
+            <button id="connect" class="primary" type="submit" data-icon="plug"><span id="connectText">连接</span><kbd>Ctrl ↵</kbd></button>
+            <button id="disconnect" type="button" data-icon="unplug" disabled hidden><span id="disconnectText">断开连接</span><kbd>Ctrl ↵</kbd></button>
+          </div>
+        </form>
+        <section class="profiles" id="profiles">
+          <div class="between"><h3>连接方案</h3><span id="profileCount" class="count"></span></div>
+          <div id="profileList"></div>
+        </section>
+      </div>
+      <div class="rule-dock">
+        <button id="editRules" class="subtle" data-icon="scan-line" aria-haspopup="dialog">触发规则<span class="count" id="ruleCount"></span><i data-icon="chevron-right"></i></button>
+      </div>
+    </aside>
+    <div id="connectionDivider" role="separator" tabindex="0" aria-label="连接栏宽度" aria-orientation="vertical" aria-controls="connections" class="divider" title="拖动调整连接栏宽度，双击还原"></div>
+    <main id="terminal">
+      <div class="section-bar filters">
+        <h1><i data-icon="terminal"></i><span id="logTitle">终端</span></h1>
+        <div class="segments format" role="group" aria-label="接收格式">
+          <i class="thumb" aria-hidden="true"></i>
+          <button id="ascii" aria-pressed="true">ASCII</button><button id="hex" aria-pressed="false">HEX</button>
+        </div>
+        <div class="find">
+          <i data-icon="search"></i>
+          <input id="filter" type="search" placeholder="搜索日志" aria-label="搜索缓冲区" maxlength="512" spellcheck="false" autocomplete="off">
+          <kbd>Ctrl F</kbd>
+          <button id="case" class="icon" data-icon="case-sensitive" aria-pressed="false" aria-label="区分大小写" title="区分大小写"></button>
+          <button id="regex" class="icon" data-icon="regex" aria-pressed="false" aria-label="正则表达式" title="Go 正则表达式"></button>
+        </div>
+        <button id="highlight" class="subtle" data-icon="highlighter" aria-label="日志高亮" title="关键词和正则高亮" aria-haspopup="dialog"><span>高亮</span></button>
+        <button id="viewSettings" class="icon" title="显示设置  Ctrl+," aria-label="显示设置" aria-haspopup="dialog" data-icon="sliders-horizontal"></button>
+      </div>
+      <div id="notice" class="notice" hidden role="alert"><span id="noticeText"></span><button id="dismiss" class="icon" data-icon="x" aria-label="关闭"></button></div>
+      <details id="errorBox" hidden><summary><i data-icon="circle-alert"></i><span id="errorBrief"></span><i data-icon="chevron-right"></i></summary><pre id="transportError"></pre></details>
+      <div id="targetState" class="target-state" hidden></div>
+      <div id="recordAlert" class="notice" hidden role="alert"></div>
+      <div id="reviewBar" class="between" hidden>
+        <span id="reviewText"></span><button id="resume" class="subtle" data-icon="chevrons-down"><span id="resumeLabel">返回实时</span></button>
+      </div>
+      <div class="reading-surface">
+        <div id="log" class="log" tabindex="0" aria-label="终端日志">
+          <div id="empty" class="empty">
+            <svg class="scope" viewBox="0 0 300 100" aria-hidden="true" fill="none">
+              <defs>
+                <pattern id="ticks" width="10" height="10" patternUnits="userSpaceOnUse"><circle r="1.1" cx="5" cy="5" fill="currentColor"/></pattern>
+                <radialGradient id="edge"><stop stop-color="white"/><stop offset=".58" stop-color="white" stop-opacity=".8"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+                <linearGradient id="pulse"><stop stop-color="var(--accent)" stop-opacity="0"/><stop offset=".34" stop-color="var(--accent)"/><stop offset=".5" stop-color="var(--signal)"/><stop offset=".72" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient>
+                <mask id="mask"><rect width="300" height="100" fill="url(#edge)"/></mask>
+              </defs>
+              <rect width="300" height="100" fill="url(#ticks)" mask="url(#mask)"/>
+              <path class="pulse" stroke="url(#pulse)" d="M0 50h92q3 0 5-4l4-9q2-4 4 0l8 19q2 4 4 0l2-3q2-3 5-3h3q3 0 4 3l5 15q1 4 2 0l11-49q1-4 2 0l11 60q1 4 2 0l7-26q1-3 4-3h8q3 0 5-3l5-10q2-4 4 0l5 10q2 3 5 3h93"/>
+              <circle class="tip" cx="220" cy="50" r="9" opacity=".15"/><circle class="tip" cx="220" cy="50" r="4"/>
+            </svg>
+            <h2 id="emptyTitle">等待连接</h2>
+            <p id="emptyText"></p>
+            <div class="row">
+              <button id="emptyAction" data-icon="panel-left" hidden>设置连接</button>
+              <button id="emptyOpen" data-icon="folder-open" title="也可拖入一个日志文件  Ctrl+O">打开日志…</button>
+              <button id="emptyExample" class="subtle" data-icon="file-text" title="在本机打开 uart-fault.txt">打开示例</button>
+            </div>
+          </div>
+          <div id="rows"></div>
+          <div id="partial" hidden></div>
+          <div id="partialAlert" role="status" hidden></div>
+        </div>
+      </div>
+      <div class="paging">
+        <button id="older" class="icon" data-icon="arrow-up" title="上一页" aria-label="上一页"></button>
+        <button id="newer" class="icon" data-icon="arrow-down" title="下一页" aria-label="下一页"></button>
+        <span id="pageStatus"></span>
+        <span class="spacer"></span>
+        <button id="follow" class="subtle" data-icon="chevrons-down" aria-pressed="true" title="跟随最新日志">跟随滚动</button>
+      </div>
+      <form id="sendForm" autocomplete="off">
+        <div class="send-input">
+          <i data-icon="chevron-right"></i>
+          <input id="sendText" placeholder="发送内容" spellcheck="false" aria-label="发送内容" aria-describedby="sendSize" maxlength="65536">
+          <span id="sendSize" class="muted"></span>
+          <button type="button" id="history" title="发送历史  ↑ ↓" data-icon="history" class="icon" aria-label="发送历史"></button>
+        </div>
+        <select id="sendMode" aria-label="发送编码"><option value="ascii">文本</option><option value="hex">HEX</option></select>
+        <select id="ending" aria-label="发送行尾"><option value="lf">LF</option><option value="crlf">CRLF</option><option value="raw">Raw</option></select>
+        <button type="submit" id="sendButton" data-icon="arrow-up" class="primary" aria-label="发送" disabled><span>发送</span></button>
+      </form>
+    </main>
+
+    <div id="inspectorDivider" role="separator" tabindex="0" aria-label="快照栏宽度" aria-orientation="vertical" aria-controls="inspector" class="divider" title="拖动调整快照栏宽度，双击还原" hidden></div>
+    <aside id="inspector" aria-label="故障快照" hidden>
+      <div class="section-bar">
+        <h2>故障快照</h2>
+        <div class="row">
+          <button id="rulesShortcut" class="icon" data-icon="settings-2" title="触发规则" aria-label="触发规则"></button>
+          <button id="closeInspector" class="icon" data-icon="x" title="收起面板" aria-label="收起面板"></button>
+        </div>
+      </div>
+      <div id="captureBlank">
+        <h3 id="detectionStatus">等待触发</h3>
+        <p class="hint">命中规则后，保留前 100 行、触发行和后 30 行。</p>
+        <div id="ruleList"></div>
+        <button class="outlined" id="blankRules">编辑触发规则</button>
+      </div>
+      <div id="captureDetail" hidden>
+        <div class="capture-head">
+          <select id="captureList" aria-label="选择故障快照"></select>
+          <div class="between"><span id="captureMeta"></span><span id="completion"></span></div>
+          <div id="windowMeter" aria-hidden="true"><progress id="beforeMeter" max="100" value="0"></progress><i></i><progress id="afterMeter" max="30" value="0"></progress></div>
+          <div class="between muted"><span id="beforeCount"></span><span id="afterCount"></span></div>
+          <p id="reason" class="hint" hidden></p>
+        </div>
+        <div class="between context-label">
+          <button id="locate" class="subtle" title="定位触发行" data-icon="crosshair"><span id="triggerLine"></span></button>
+          <div class="row">
+            <button class="icon" id="copyCapture" data-icon="copy" title="复制快照" aria-label="复制快照"></button>
+            <button class="icon" id="expandCapture" data-icon="maximize-2" title="在终端查看快照" aria-label="在终端查看快照"></button>
+          </div>
+        </div>
+        <div class="reading-surface evidence">
+          <div id="snapshot" tabindex="0" aria-label="故障上下文"></div>
+        </div>
+        <button id="export" data-icon="download">导出 JSON</button>
+      </div>
+    </aside>
+  </div>
+
+  <footer>
+    <div class="traffic">
+      <span title="接收总量和速率"><i data-icon="arrow-down-left"></i><span id="rxSummary">RX 0 B</span><b id="rxRate">0 B/s</b></span>
+      <span title="发送总量和速率"><i data-icon="arrow-up-right"></i><span id="txSummary">TX 0 B</span><b id="txRate">0 B/s</b></span>
+    </div>
+    <span id="recordState" hidden></span><span id="fileState" hidden></span><span class="spacer"></span>
+    <span id="bufferStats">缓冲 0 / 10,000 行</span><span id="dropStats"></span>
+  </footer>
+  <dialog id="mcpDialog" aria-labelledby="mcpHeading">
+    <div class="between">
+      <h2 id="mcpHeading">MCP 共享</h2>
+      <button class="icon" data-icon="x" data-close aria-label="关闭对话框"></button>
+    </div>
+    <div class="between" id="mcpSession">
+      <span id="mcpStatus" role="status"></span>
+      <button id="mcpStop" class="subtle" hidden>停止共享</button>
+    </div>
+    <div id="mcpActivity" class="muted" hidden></div>
+    <p id="mcpError" role="alert" hidden></p>
+    <div class="preferences">
+      <label>本机访问权限<select id="mcpMode" aria-describedby="mcpScope">
+        <option value="read-only">只读</option>
+        <option value="control">完全控制</option>
+      </select></label>
+    </div>
+    <p class="hint" id="mcpScope"></p>
+    <dl><dt>文件目录</dt><dd id="mcpRoot"></dd></dl>
+    <div class="mcp-config">
+      <span>客户端配置</span>
+      <select id="mcpFormat" aria-label="客户端配置格式"><option value="toml">Codex · TOML</option><option value="json">MCP · JSON</option></select>
+      <button id="mcpCopy" data-icon="copy"><span id="mcpCopyLabel">复制</span></button>
+    </div>
+    <p class="hint">将配置粘贴到客户端，开启共享后连接。一次只允许一个客户端，退出应用后共享结束。</p>
+    <div class="actions"><button id="mcpDone" data-close>完成</button><button id="mcpApply" class="primary">开启共享</button></div>
+  </dialog>
+  <dialog id="profileDialog" aria-labelledby="profileHeading">
+    <form id="profileForm">
+      <h2 id="profileHeading">保存连接方案</h2>
+      <label>名称<input id="profileName" autocomplete="off" required maxlength="40" placeholder="为设备或工位命名"></label>
+      <p class="hint" id="profileSummary"></p>
+      <div class="actions"><button type="button" data-close>取消</button><button class="primary" id="confirmProfile">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirmDialog" aria-labelledby="confirmHeading">
+    <h2 id="confirmHeading"></h2>
+    <p class="hint" id="confirmMessage"></p>
+    <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button id="confirmAction" value="confirm" class="danger"></button></form>
+  </dialog>
+  <dialog id="historyDialog" aria-labelledby="historyHeading">
+    <div class="between"><h2 id="historyHeading">发送历史</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
+    <p class="hint">选择一条记录填入发送栏。发送前可编辑。</p>
+    <div id="historyList"></div>
+  </dialog>
+  <dialog id="viewDialog" aria-labelledby="viewHeading">
+    <h2 id="viewHeading">显示设置</h2>
+    <form id="viewForm">
+      <fieldset class="appearance">
+        <legend>外观</legend>
+        <label><input name="theme" type="radio" value="system"><i></i>跟随系统</label>
+        <label><input name="theme" type="radio" value="light"><i></i>浅色</label>
+        <label><input name="theme" type="radio" value="dark"><i></i>深色</label>
+      </fieldset>
+      <div class="preferences">
+        <label><i data-icon="type"></i>终端字号<select id="fontSize"></select></label>
+        <label class="switch"><i data-icon="clock-3"></i>显示时间戳<input id="timestamps" type="checkbox" role="switch"></label>
+        <label class="switch"><i data-icon="wrap-text"></i>自动换行<input id="wrap" type="checkbox" role="switch"></label>
+      </div>
+      <div class="actions"><button data-close type="button">取消</button><button class="primary" id="saveView">应用</button></div>
+    </form>
+  </dialog>
+  <dialog id="rulesDialog" class="wide" aria-labelledby="rulesHeading">
+    <div class="between"><h2 id="rulesHeading">触发规则</h2><button class="subtle" id="restoreRules" data-icon="rotate-ccw">恢复默认</button></div>
+    <p class="hint">每行填写“名称 | Go 正则表达式”，最多 32 条。留空关闭捕获。</p>
+    <textarea id="rulesText" aria-label="触发规则" rows="9" spellcheck="false" autofocus></textarea>
+    <p class="hint">修改规则会结束正在采集的快照，已捕获的内容继续保留。</p>
+    <div class="actions"><button data-close>取消</button><button id="saveRules" class="primary">保存</button></div>
+  </dialog>
+  <dialog id="highlightDialog" class="wide" aria-labelledby="highlightHeading">
+    <h2 id="highlightHeading">日志高亮</h2>
+    <p class="hint">每行一个关键词或 /Go 正则表达式/，最多 16 条。关键词忽略大小写。</p>
+    <textarea id="highlightText" rows="7" placeholder="timeout&#10;/ADC[0-9]+/" spellcheck="false" aria-label="高亮规则" autofocus></textarea>
+    <div class="actions"><button data-close>取消</button><button id="saveHighlight" class="primary">应用</button></div>
+  </dialog>
+  <dialog id="shortcutDialog" aria-labelledby="shortcutHeading">
+    <div class="between"><h2 id="shortcutHeading">快捷键</h2><button class="icon" data-close data-icon="x" aria-label="关闭"></button></div>
+    <dl>
+      <dt>连接或断开</dt><dd><kbd>Ctrl Enter</kbd></dd>
+      <dt>打开本地日志</dt><dd><kbd>Ctrl O</kbd></dd>
+      <dt>录制或停止</dt><dd><kbd>Ctrl R</kbd></dd>
+      <dt>搜索缓冲区</dt><dd><kbd>Ctrl F</kbd></dd>
+      <dt>下一条 / 上一条匹配</dt><dd><kbd>F3</kbd> <kbd>Shift F3</kbd></dd>
+      <dt>查看匹配行上下文</dt><dd>搜索框中 <kbd>F3</kbd> 后按 <kbd>Enter</kbd></dd>
+      <dt>暂停或恢复显示</dt><dd><kbd>Ctrl Space</kbd></dd>
+      <dt>清空日志</dt><dd><kbd>Ctrl L</kbd></dd>
+      <dt>连接面板</dt><dd><kbd>Ctrl B</kbd></dd>
+      <dt>快照面板</dt><dd><kbd>Ctrl J</kbd></dd>
+      <dt>显示设置</dt><dd><kbd>Ctrl ,</kbd></dd>
+      <dt>调整面板宽度</dt><dd>选中分隔条后 <kbd>←</kbd> <kbd>→</kbd></dd>
+      <dt>还原面板宽度</dt><dd>双击分隔条或按 <kbd>Enter</kbd></dd>
+      <dt>发送历史</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd>
+      <dt>退出搜索或回看</dt><dd><kbd>Esc</kbd></dd>
+    </dl>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

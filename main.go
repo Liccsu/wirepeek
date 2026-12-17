@@ -1,0 +1,280 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Liccsu/wirepeek/internal/engine"
+	"github.com/Liccsu/wirepeek/internal/harness"
+	"github.com/Liccsu/wirepeek/internal/stream"
+	"github.com/Liccsu/wirepeek/internal/transport"
+	"github.com/Liccsu/wirepeek/internal/workspace"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
+)
+
+//go:embed all:frontend
+var frontend embed.FS
+
+//go:embed examples/uart-fault.txt
+var exampleLog []byte
+
+//go:embed mygo.json
+var appManifest []byte
+
+type Terminal struct {
+	core     *engine.Engine
+	desktop  *desktop
+	prefsMu  sync.Mutex
+	revision atomic.Uint64
+	path     string
+	settings workspace.Settings
+	loadErr  error
+	dropMu   sync.Mutex
+	dropped  string
+}
+
+type Startup struct {
+	Revision uint64             `json:"revision"`
+	Settings workspace.Settings `json:"settings"`
+	Defaults []stream.Rule      `json:"defaults"`
+	Bundled  bool               `json:"bundled"`
+	OS       string             `json:"os"`
+	Warning  string             `json:"warning"`
+}
+
+func (t *Terminal) Startup() Startup {
+	t.prefsMu.Lock()
+	defer t.prefsMu.Unlock()
+	data := Startup{
+		Defaults: stream.DefaultRules, OS: runtime.GOOS,
+		Bundled: runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && os.Getenv("WIREPEEK_OPENOCD") == "",
+	}
+	if t.loadErr != nil {
+		data.Warning = t.loadErr.Error()
+	}
+	data.Settings = t.settings
+	data.Revision = t.revision.Load()
+	return data
+}
+
+func (t *Terminal) apply(s workspace.Settings) error {
+	if !slices.Equal(t.settings.Rules, s.Rules) {
+		if err := t.core.Rules(s.Rules); err != nil {
+			return err
+		}
+	}
+	if !slices.Equal(t.settings.Highlights, s.Highlights) {
+		if err := t.core.Highlights(s.Patterns()); err != nil {
+			return err
+		}
+	}
+	t.settings = s
+	return nil
+}
+
+func (t *Terminal) SaveSettings(s workspace.Settings, revision uint64) (uint64, error) {
+	err := t.edit(func(next *workspace.Settings) error {
+		if revision != t.revision.Load() {
+			return fmt.Errorf("设置已被其他客户端更新，请重试。")
+		}
+		*next = s
+		return nil
+	})
+	return revision + 1, err
+}
+
+func (t *Terminal) edit(change func(*workspace.Settings) error) error {
+	t.prefsMu.Lock()
+	defer t.prefsMu.Unlock()
+	if t.loadErr != nil {
+		return t.loadErr
+	}
+	s := t.settings
+	if err := change(&s); err != nil {
+		return err
+	}
+	if t.path != "" {
+		if err := workspace.Save(t.path, s); err != nil {
+			return err
+		}
+	} else if err := s.Validate(); err != nil {
+		return err
+	}
+	changedTheme := t.settings.Theme != s.Theme
+	if err := t.apply(s); err != nil {
+		return err
+	}
+	t.revision.Add(1)
+	if changedTheme && t.desktop != nil {
+		mygo.Theme.SetSource(mygo.ThemeSource(s.Theme))
+	}
+	return nil
+}
+
+func (t *Terminal) Connect(c transport.Config) error { return t.core.Open(c, false) }
+func (t *Terminal) Disconnect()                      { t.core.Disconnect() }
+func (t *Terminal) Reconnect(enabled bool) error     { return t.core.SetReconnect(enabled) }
+func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame {
+	f := DesktopFrame{View: t.core.Update(version, cursor, epoch, paused), Revision: t.revision.Load()}
+	if t.desktop != nil {
+		f.Remote = t.desktop.poll()
+	}
+	return f
+}
+func (t *Terminal) Ports() ([]string, error)                   { return transport.Ports() }
+func (t *Terminal) Send(text, mode, ending string) error       { return t.core.Send(text, mode, ending) }
+func (t *Terminal) Signals(dtr, rts bool) error                { return t.core.SetSignals(dtr, rts) }
+func (t *Terminal) Clear() error                               { return t.core.Clear() }
+func (t *Terminal) Search(q engine.Query) (engine.Page, error) { return t.core.Search(q) }
+func (t *Terminal) Capture(id uint64) (stream.Capture, error)  { return t.core.Capture(id) }
+func (t *Terminal) Copy(text string) error {
+	return mygo.Clipboard.Write(transfer.TextData(text))
+}
+
+func (t *Terminal) Record(ctx context.Context) (string, error) {
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "录制接收字节", DefaultPath: time.Now().Format("wirepeek-20060102-150405.raw")})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return path, t.core.StartRecording(path)
+}
+func (t *Terminal) StopRecording() { t.core.StopRecording() }
+
+func (t *Terminal) onFileDrop(event *mygo.FileDropEvent) {
+	t.dropMu.Lock()
+	defer t.dropMu.Unlock()
+	t.dropped = ""
+	if len(event.Paths) == 1 {
+		t.dropped = event.Paths[0]
+	}
+}
+
+// Only accept a path supplied by the native drop event. The web page cannot
+// turn this binding into a general file reader.
+func (t *Terminal) OpenDropped(path string) error {
+	t.dropMu.Lock()
+	if path == "" || path != t.dropped {
+		t.dropMu.Unlock()
+		return fmt.Errorf("文件选择已失效，请重新拖入")
+	}
+	t.dropped = ""
+	t.dropMu.Unlock()
+	return t.core.Import(path)
+}
+
+func (t *Terminal) OpenExample() error { return t.core.ImportExample(exampleLog) }
+
+func (t *Terminal) OpenLog(ctx context.Context) (bool, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "打开原始日志"})
+	if err != nil || len(paths) == 0 {
+		return false, err
+	}
+	if err := t.core.Import(paths[0]); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+func (t *Terminal) Export(ctx context.Context, id uint64) (string, error) {
+	c, err := t.core.Capture(id)
+	if err != nil {
+		return "", err
+	}
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), DefaultPath: fmt.Sprintf("wirepeek-capture-%d.json", id)})
+	if err != nil || path == "" {
+		return "", err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return path, workspace.WriteFile(path, b)
+}
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if err := runMCP(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	flags, err := desktopFlags(os.Args[1:])
+	if err != nil {
+		log.Fatal(err)
+	}
+	web, err := fs.Sub(frontend, "frontend")
+	if err != nil {
+		log.Fatal(err)
+	}
+	icon, err := frontend.ReadFile("frontend/icon.png")
+	if err != nil {
+		log.Fatal(err)
+	}
+	core := engine.New()
+	defer core.Close()
+	mygo.App.SetName("wirepeek")
+	mygo.SetFrontend(web)
+	t := &Terminal{core: core, settings: workspace.Default(), desktop: &desktop{root: flags.root}}
+	defer func() {
+		if _, err := t.SetMCPMode(harness.Off); err != nil {
+			log.Printf("MCP: %v", err)
+		}
+	}()
+	mygo.Bind(t)
+	mygo.App.OnQuit(core.Close)
+	mygo.App.WhenReady(func() {
+		dir, err := mygo.App.Path(mygo.PathUserData)
+		if err == nil {
+			t.path = filepath.Join(dir, "workspace.json")
+			var s workspace.Settings
+			if s, err = workspace.Load(t.path); err == nil {
+				err = t.apply(s)
+			}
+		}
+		if err != nil {
+			t.loadErr = fmt.Errorf("无法加载设置，请检查 %s 后重启。%w", t.path, err)
+		}
+		mygo.Theme.SetSource(mygo.ThemeSource(t.settings.Theme))
+		if flags.mode != harness.Off {
+			if _, err := t.SetMCPMode(flags.mode); err != nil {
+				t.desktop.report(err)
+				log.Printf("MCP: %v", err)
+			}
+		}
+		area := mygo.Screen.PrimaryDisplay().WorkArea
+		width, height := 1440, 900
+		if area.Width > 0 && area.Height > 0 {
+			width, height = min(width, area.Width), min(height, area.Height)
+		}
+		win := mygo.NewWindow(mygo.WindowOptions{
+			Title: "wirepeek", URL: "/", Width: width, Height: height,
+			MinWidth: min(width, 900), MinHeight: min(height, 600),
+			BackgroundColor: "light-dark(#fdfdfe, #191a1d)",
+			StateKey:        "workbench",
+			TitleBarStyle:   mygo.TitleBarHidden, TitleBarHeight: 52,
+		})
+		if runtime.GOOS == "darwin" {
+			err = mygo.App.Dock.SetIcon(icon)
+		} else {
+			err = win.SetIcon(icon)
+		}
+		if err != nil {
+			log.Printf("加载窗口图标失败 %v", err)
+		}
+		win.OnFileDrop(t.onFileDrop)
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

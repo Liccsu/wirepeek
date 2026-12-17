@@ -1,0 +1,166 @@
+// Package workspace persists only explicitly supported display and connection
+// fields. Log data and sent commands never enter this file.
+package workspace
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/Liccsu/wirepeek/internal/stream"
+	"github.com/Liccsu/wirepeek/internal/transport"
+)
+
+const maxFileBytes = 256 << 10
+
+type Profile struct {
+	Name   string           `json:"name"`
+	Config transport.Config `json:"config"`
+	Mode   string           `json:"mode"`
+	Ending string           `json:"ending"`
+}
+
+type Settings struct {
+	Theme      string        `json:"theme"`
+	FontSize   int           `json:"fontSize"`
+	Timestamps bool          `json:"timestamps"`
+	Wrap       bool          `json:"wrap"`
+	Profiles   []Profile     `json:"profiles"`
+	Rules      []stream.Rule `json:"rules"`
+	Highlights []string      `json:"highlights"`
+
+	// Zero means fit the default to the current display. Older workspaces
+	// have no panel widths and retain that behavior.
+	ConnectionWidth int `json:"connectionWidth,omitempty"`
+	InspectorWidth  int `json:"inspectorWidth,omitempty"`
+}
+
+func Default() Settings {
+	return Settings{Theme: "system", FontSize: 14, Timestamps: true, Wrap: true,
+		Profiles: []Profile{}, Rules: stream.DefaultRules, Highlights: []string{}}
+}
+
+func (s Settings) Patterns() []string {
+	patterns := make([]string, len(s.Highlights))
+	for i, h := range s.Highlights {
+		if len(h) >= 2 && h[0] == '/' && h[len(h)-1] == '/' {
+			patterns[i] = h[1 : len(h)-1]
+		} else {
+			patterns[i] = "(?i)" + regexp.QuoteMeta(h)
+		}
+	}
+	return patterns
+}
+
+func (s Settings) Validate() error {
+	if s.Theme != "system" && s.Theme != "dark" && s.Theme != "light" || s.FontSize < 12 || s.FontSize > 20 {
+		return fmt.Errorf("无效的主题或字号")
+	}
+	if s.ConnectionWidth != 0 && (s.ConnectionWidth < 256 || s.ConnectionWidth > 420) {
+		return fmt.Errorf("连接栏宽度须在 256–420 之间")
+	}
+	if s.InspectorWidth != 0 && (s.InspectorWidth < 300 || s.InspectorWidth > 580) {
+		return fmt.Errorf("快照栏宽度须在 300–580 之间")
+	}
+	if s.Profiles == nil || s.Rules == nil || s.Highlights == nil {
+		return fmt.Errorf("设置文件缺少连接方案、触发规则或高亮列表")
+	}
+	if len(s.Profiles) > 24 {
+		return fmt.Errorf("最多保存 24 个连接")
+	}
+	seen := make(map[string]bool)
+	for _, p := range s.Profiles {
+		if strings.TrimSpace(p.Name) == "" || len(p.Name) > 128 || seen[p.Name] {
+			return fmt.Errorf("连接名称为空、过长或重复")
+		}
+		seen[p.Name] = true
+		if err := p.Config.Validate(); err != nil {
+			return fmt.Errorf("%s: %w", p.Name, err)
+		}
+		if (p.Mode != "ascii" && p.Mode != "hex") || (p.Ending != "raw" && p.Ending != "lf" && p.Ending != "crlf") {
+			return fmt.Errorf("%s 发送格式无效", p.Name)
+		}
+	}
+	if _, err := stream.NewDetector(s.Rules); err != nil {
+		return err
+	}
+	if len(s.Highlights) > 16 {
+		return fmt.Errorf("最多设置 16 条高亮规则")
+	}
+	for i, p := range s.Patterns() {
+		if p == "" || len(p) > 512 {
+			return fmt.Errorf("第 %d 条高亮规则需要 1–512 字节", i+1)
+		}
+		if _, err := regexp.Compile(p); err != nil {
+			return fmt.Errorf("第 %d 条高亮规则: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+func Load(path string) (Settings, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Default(), nil
+	}
+	if err != nil {
+		return Settings{}, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return Settings{}, err
+	}
+	if len(data) > maxFileBytes {
+		return Settings{}, fmt.Errorf("设置文件超过 256 KiB")
+	}
+	var s Settings
+	if err := json.Unmarshal(data, &s); err != nil {
+		return Settings{}, err
+	}
+	if err := s.Validate(); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
+}
+
+func Save(path string, s Settings) error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	if len(data) > maxFileBytes {
+		return fmt.Errorf("设置文件超过 256 KiB")
+	}
+	return WriteFile(path, data)
+}
+
+func WriteFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".wirepeek-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	err = errors.Join(err, f.Close())
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	return nil
+}

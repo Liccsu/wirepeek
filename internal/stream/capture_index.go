@@ -1,0 +1,48 @@
+package stream
+
+import "slices"
+
+type CaptureSummary struct {
+	ID        uint64 `json:"id"`
+	Rule      string `json:"rule"`
+	At        string `json:"at"`
+	Complete  bool   `json:"complete"`
+	Before    int    `json:"before"`
+	After     int    `json:"after"`
+	Reason    string `json:"reason"`
+	TriggerID uint64 `json:"triggerId"`
+}
+
+func (c *Capture) summary() CaptureSummary {
+	return CaptureSummary{c.ID, c.Rule, c.TriggeredAt, c.Complete, c.Before, c.After, c.Reason, c.TriggerID}
+}
+
+// Summaries snapshots only metadata, without copying in-progress evidence on
+// every UI tick or poll. The high-water mark survives clears and eviction.
+func (d *Detector) Summaries() ([]CaptureSummary, uint64) {
+	out := make([]CaptureSummary, 0, len(d.completed)+len(d.active))
+	for i := range d.completed {
+		out = append(out, d.completed[i].summary())
+	}
+	for _, c := range d.active {
+		out = append(out, c.summary())
+	}
+	return out, d.next
+}
+
+// Capture returns a read-only snapshot. Only active windows can still grow.
+func (d *Detector) Capture(id uint64) (Capture, bool) {
+	for _, c := range d.active {
+		if c.ID == id {
+			cp := *c
+			cp.Lines = slices.Clone(c.Lines)
+			return cp, true
+		}
+	}
+	for _, c := range d.completed {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return Capture{}, false
+}

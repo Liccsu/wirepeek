@@ -1,0 +1,521 @@
+import {
+  $,
+  bytes,
+  call,
+  clearNotice,
+  click,
+  confirmAction,
+  element,
+  icon,
+  notify,
+  on,
+  prefs,
+  pressed,
+  report,
+  save,
+  text,
+} from './ui.js';
+import { selectSegment } from './motion.js';
+import { panel } from './panels.js';
+
+const names = { serial: '串口', rtt: 'RTT', 'tcp-client': 'TCP 客户端', 'tcp-server': 'TCP 服务端' };
+const addresses = new Map();
+let addressKey = '',
+  customBaud = '',
+  bundled = false,
+  busy = false,
+  submitting = false;
+let current = { state: 'DISCONNECTED' };
+let connectedAt = 0;
+let detected = [],
+  scannedAt = 0;
+const kind = () => $('kind').value;
+const backend = () => $('rttBackend').value;
+const group = (id, visible) => {
+  $(id).hidden = !visible;
+  $(id).disabled = !visible;
+};
+
+function baudFields(focus = false) {
+  const preset = $('baudPreset').value;
+  const custom = preset === 'custom';
+  const input = $('baud');
+  if (!input.hidden) customBaud = input.value;
+  input.hidden = !custom;
+  input.disabled = !custom;
+  input.value = custom ? customBaud || input.value : preset;
+  if (custom && focus) {
+    input.focus();
+    input.select();
+  }
+}
+function portFields(focus = false) {
+  const chosen = $('ports').value;
+  const manual = chosen === '@manual';
+  $('port').hidden = $('port').disabled = !manual;
+  $('ports').classList.toggle('missing', !!chosen && !manual && !detected.includes(chosen));
+  if (manual && focus) $('port').focus();
+}
+function listPorts(selected) {
+  const prompt = new Option('选择串口', '');
+  prompt.disabled = true;
+  const options = detected.map((p) => new Option(p, p));
+  if (selected && selected !== '@manual' && !detected.includes(selected)) {
+    options.push(new Option(`${selected}（未检测到）`, selected));
+  }
+  $('ports').replaceChildren(prompt, ...options, new Option('手动输入…', '@manual'));
+  $('ports').value = selected;
+  portFields();
+}
+async function refreshPorts() {
+  if ($('refreshPorts').disabled) return;
+  $('refreshPorts').disabled = true;
+  text('portCount', '正在扫描');
+  try {
+    const ports = await call('Ports');
+    detected = ports.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    listPorts($('ports').value);
+    text('portCount', ports.length ? `发现 ${ports.length} 个端口` : '未发现端口');
+  } catch (err) {
+    text('portCount', '扫描失败');
+    throw err;
+  } finally {
+    scannedAt = performance.now();
+    $('refreshPorts').disabled = false;
+  }
+}
+
+function policyFields() {
+  const server = kind() === 'tcp-server',
+    serial = kind() === 'serial';
+  $('autoRetry').hidden = server;
+  $('intervalLabel').hidden = !server && !$('reconnect').checked;
+  $('reconnectMs').disabled = $('intervalLabel').hidden;
+  $('keepAliveLabel').hidden = serial;
+  $('keepalive').disabled = serial;
+  text(
+    'policyHint',
+    server
+      ? '对端退出后重新监听。保活和超时设为 0 可关闭。'
+      : serial
+        ? '空闲超时设为 0 时持续等待读取。'
+        : '保活和超时设为 0 可关闭。'
+  );
+}
+function fields() {
+  const k = kind(),
+    serial = k === 'serial',
+    rtt = k === 'rtt',
+    tcp = k.startsWith('tcp-');
+  const direct = backend() === 'jlink',
+    socket = backend() === 'socket';
+  selectSegment(document.querySelector(`[data-kind="${tcp ? 'tcp-client' : k}"]`));
+  if (tcp) $('tcpMode').value = k;
+  group('serialFields', serial);
+  group('tcpFields', tcp);
+  group('networkFields', !serial);
+  group('rttSelector', rtt);
+  group('rttFields', rtt);
+  group('builtinFields', rtt && direct);
+  group('managedFields', rtt && !direct && !socket);
+  group('probeFields', rtt && !socket);
+  $('signals').hidden = !serial;
+  if (addressKey) addresses.set(addressKey, $('address').value.trim());
+  addressKey = rtt ? `rtt-${backend()}` : k;
+  $('address').value = addresses.get(addressKey) || '';
+  $('address').placeholder =
+    rtt && !socket ? '127.0.0.1:19021' : k === 'tcp-server' ? 'bind_addr:port' : 'host:port';
+  text(
+    'addressLabel',
+    k === 'tcp-server' ? '监听地址' : rtt ? (socket ? 'RTT 服务地址' : '本机 RTT 监听地址') : '远端地址'
+  );
+  const driver = bundled ? '内置 OpenOCD' : '系统 OpenOCD';
+  text(
+    'rttHint',
+    socket
+      ? '探针、芯片和通道由外部 RTT 服务配置。'
+      : `${direct ? driver : '外部 OpenOCD'} 使用本机回环地址。搜索范围须覆盖固件中的 SEGGER RTT 控制块。`
+  );
+  text('connectText', k === 'tcp-server' ? '开始监听' : '连接');
+  policyFields();
+  if (serial) refreshPorts().catch(report);
+  document.dispatchEvent(new Event('transport'));
+}
+
+function config() {
+  const k = kind(),
+    serial = k === 'serial',
+    rtt = k === 'rtt',
+    server = k === 'tcp-server';
+  const c = {
+    kind: k,
+    reconnect: !server && $('reconnect').checked,
+    reconnectMs: $('reconnectMs').disabled ? 1500 : +$('reconnectMs').value,
+    keepAliveSeconds: serial ? 0 : +$('keepalive').value,
+    idleTimeoutSeconds: +$('idleTimeout').value,
+  };
+  if (serial) {
+    const port = $('ports').value === '@manual' ? $('port').value.trim() : $('ports').value;
+    return {
+      ...c,
+      port,
+      baud: +$('baud').value,
+      dataBits: +$('dataBits').value,
+      parity: $('parity').value,
+      stopBits: $('stopBits').value,
+      dtr: $('dtr').checked,
+      rts: $('rts').checked,
+    };
+  }
+  c.address = $('address').value.trim();
+  if (!rtt) return c;
+  c.rtt = { backend: backend() };
+  if (backend() === 'socket') return c;
+  Object.assign(c.rtt, {
+    searchAddress: $('searchAddress').value.trim(),
+    searchSize: +$('searchSize').value,
+    channel: +$('channel').value,
+    probeSerial: $('probeSerial').value.trim(),
+  });
+  if (backend() === 'jlink') {
+    Object.assign(c.rtt, {
+      probe: $('probe').value,
+      transport: $('rttTransport').value,
+      speedKhz: +$('speedKhz').value,
+    });
+  } else {
+    Object.assign(c.rtt, {
+      executable: $('openocd').value.trim(),
+      interface: $('interface').value.trim(),
+      target: $('target').value.trim(),
+    });
+  }
+  return c;
+}
+
+function describe(c) {
+  return c.kind === 'serial'
+    ? `${c.port} · ${c.baud} ${c.dataBits}${c.parity[0].toUpperCase()}${c.stopBits}`
+    : `${names[c.kind]} · ${c.address}`;
+}
+export function applyConfig(c) {
+  $('kind').value = c.kind;
+  if (c.kind === 'rtt') $('rttBackend').value = c.rtt.backend;
+  fields();
+  if (c.kind === 'serial') {
+    for (const id of ['port', 'dataBits', 'parity', 'stopBits']) $(id).value = c[id];
+    listPorts(c.port);
+    for (const id of ['dtr', 'rts']) $(id).checked = c[id];
+    const matched = [...$('baudPreset').options].some((o) => o.value === String(c.baud));
+    $('baudPreset').value = matched ? c.baud : 'custom';
+    $('baud').value = c.baud;
+    customBaud = String(c.baud);
+    baudFields();
+  } else {
+    $('address').value = c.address;
+    $('keepalive').value = c.keepAliveSeconds;
+    if (c.kind === 'rtt' && c.rtt.backend !== 'socket') {
+      const r = c.rtt;
+      for (const id of ['searchAddress', 'searchSize', 'channel', 'probeSerial']) $(id).value = r[id];
+      if (r.backend === 'jlink') {
+        $('probe').value = r.probe;
+        $('speedKhz').value = r.speedKhz;
+        $('rttTransport').value = r.transport;
+      } else {
+        $('openocd').value = r.executable;
+        $('interface').value = r.interface;
+        $('target').value = r.target;
+      }
+    }
+  }
+  $('reconnect').checked = c.reconnect;
+  $('reconnectMs').value = c.reconnectMs;
+  $('idleTimeout').value = c.idleTimeoutSeconds;
+  policyFields();
+}
+function restore(profile) {
+  applyConfig(profile.config);
+  $('sendMode').value = profile.mode;
+  $('ending').value = profile.ending;
+  $('ending').dispatchEvent(new Event('change'));
+  $('connect').focus();
+  notify(`已载入“${profile.name}”`);
+}
+function profiles() {
+  text('profileCount', prefs.profiles.length);
+  const list = $('profileList');
+  list.replaceChildren();
+  if (!prefs.profiles.length) {
+    list.append(element('p', '保存后可一键载入连接参数和发送格式。', 'hint'));
+    return;
+  }
+  for (const p of prefs.profiles) {
+    const row = element('div', undefined, 'row');
+    const entry = element('button', undefined, 'profile');
+    const summary = describe(p.config);
+    entry.title = `载入 ${p.name} · ${summary}`;
+    icon(entry, p.config.kind === 'serial' ? 'cable' : p.config.kind === 'rtt' ? 'cpu' : 'network');
+    const content = element('span');
+    content.append(element('span', p.name), element('small', summary));
+    entry.append(content);
+    entry.disabled = busy;
+    entry.onclick = () => restore(p);
+    const remove = element('button', undefined, 'icon');
+    icon(remove, 'trash-2');
+    remove.title = `删除 ${p.name}`;
+    remove.setAttribute('aria-label', remove.title);
+    remove.onclick = async () => {
+      if (!(await confirmAction('删除连接方案', `删除“${p.name}”及其连接参数？`, '删除'))) return;
+      try {
+        await save({ profiles: prefs.profiles.filter((item) => item.name !== p.name) });
+        profiles();
+      } catch (err) {
+        report(err);
+      }
+    };
+    row.append(entry, remove);
+    list.append(row);
+  }
+}
+
+function linkSummary(s) {
+  const c = config(),
+    fields = [];
+  text('activeKind', names[c.kind]);
+  text('activeEndpoint', s.endpoint);
+  if (c.kind === 'serial') {
+    fields.push(['波特率', c.baud], ['帧格式', `${c.dataBits} / ${c.parity} / ${c.stopBits}`]);
+  } else if (c.kind === 'rtt') {
+    fields.push(['后端', $('rttBackend').selectedOptions[0].textContent]);
+    if (c.rtt.backend !== 'socket')
+      fields.push(['探针', c.rtt.probe || c.rtt.interface], ['通道', c.rtt.channel]);
+  } else {
+    if (s.peer && s.peer !== s.endpoint) fields.push(['对端', s.peer]);
+    fields.push(['TCP 保活', c.keepAliveSeconds ? `${c.keepAliveSeconds} s` : '关闭']);
+  }
+  fields.push(['空闲超时', c.idleTimeoutSeconds ? `${c.idleTimeoutSeconds} s` : '关闭']);
+  $('linkDetails').replaceChildren(
+    ...fields.flatMap(([key, value]) => [element('dt', key), element('dd', value)])
+  );
+}
+export function connectionStatus(s, recording, changed) {
+  const retry = !!s.retryAt,
+    active = s.state !== 'DISCONNECTED' || retry;
+  const importing = s.state === 'IMPORTING';
+  const live = s.state === 'CONNECTED';
+  if (changed || current.state !== s.state || current.peer !== s.peer) {
+    $('linkSettings').hidden = $('options').hidden = live;
+    $('activeLink').hidden = !live;
+    $('policy').disabled = active && !live;
+    if (live) {
+      connectedAt = Date.parse(s.at);
+      linkSummary(s);
+    }
+  }
+  if (live) {
+    const elapsed = Math.max(0, Math.floor((Date.now() - connectedAt) / 1000));
+    text(
+      'duration',
+      [Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60]
+        .map((n) => String(n).padStart(2, '0'))
+        .join(':')
+    );
+  }
+  current = s;
+  if (busy !== active) {
+    busy = active;
+    if (!active && !s.source && kind() === 'serial') refreshPorts().catch(report);
+    $('linkSettings').disabled = active;
+    $('policy').disabled = active && !live;
+    $('connect').hidden = active;
+    $('disconnect').hidden = !active;
+    for (const el of document.querySelectorAll('.profile')) el.disabled = active;
+  }
+  $('applySignals').hidden = !live || kind() !== 'serial';
+  $('dtr').disabled = $('rts').disabled = active && !live;
+  $('connect').disabled = submitting || active;
+  $('disconnect').disabled = submitting || !active;
+  $('saveProfile').disabled = (busy && !live) || importing;
+  $('openLog').disabled = $('emptyOpen').disabled = $('emptyExample').disabled = active || recording.active;
+  $('record').disabled = importing;
+  text(
+    'disconnectText',
+    retry
+      ? '停止重连'
+      : importing
+        ? '停止读取'
+        : s.state === 'LISTENING'
+          ? '停止监听'
+          : live
+            ? '断开连接'
+            : '取消连接'
+  );
+  const brief =
+    s.source === 'file'
+      ? s.endpoint
+      : s.peer && kind() === 'tcp-server'
+        ? `${s.endpoint} ← ${s.peer}`
+        : s.endpoint;
+  text('status', s.state);
+  text('endpoint', brief);
+  $('endpoint').title = brief;
+  $('status').parentElement.dataset.state = s.state;
+  text('retry', retry ? `${Math.max(0, (s.retryAt - Date.now()) / 1000).toFixed(1)} s 后重试` : '');
+  $('errorBox').hidden = !s.error;
+  if ($('transportError').textContent !== s.error) {
+    $('errorBox').open = false;
+    text('transportError', s.error);
+    const cause = s.error.split(/\r?\n/).find((line) => /^Error:/i.test(line));
+    text('errorBrief', cause || s.error);
+    $('errorBrief').title = s.error;
+  }
+  $('targetState').hidden = !s.target;
+  text('targetState', s.target);
+  $('fileState').hidden = s.source !== 'file';
+  text('resumeLabel', s.source === 'file' ? '返回日志' : '返回实时');
+  if (s.source === 'file') {
+    const progress = `${bytes(s.fileRead || 0)} / ${bytes(s.fileSize || 0)}`;
+    const boundary = {
+      checking: '正在校验分段索引',
+      verified: '分段索引已校验',
+      invalid: '分段索引无效',
+      absent: '无分段索引，按连续字节流读取',
+    }[s.indexState];
+    text('fileState', [importing ? '读取中' : '日志', boundary, s.endpoint, progress].join(' · '));
+    $('fileState').title = $('fileState').textContent;
+  }
+}
+
+export function initConnections(startup) {
+  bundled = startup.bundled;
+  document.addEventListener('settingschange', profiles);
+  $('rttBackend').options[0].textContent = bundled ? '内置探针 · Cortex-M' : '系统 OpenOCD · Cortex-M';
+  for (const el of document.querySelectorAll('[data-kind]')) {
+    el.onclick = () => {
+      $('kind').value = el.dataset.kind === 'tcp-client' ? $('tcpMode').value : el.dataset.kind;
+      fields();
+    };
+  }
+  on('tcpMode', 'change', () => {
+    $('kind').value = $('tcpMode').value;
+    fields();
+  });
+  on('kind', 'change', fields);
+  on('rttBackend', 'change', fields);
+  on('ports', 'change', () => portFields(true));
+  window.addEventListener('focus', () => {
+    if (!busy && kind() === 'serial' && performance.now() - scannedAt > 2000) refreshPorts().catch(report);
+  });
+  on('baudPreset', 'change', () => baudFields(true));
+  on('reconnect', 'change', async () => {
+    const enabled = $('reconnect').checked;
+    policyFields();
+    if (current.state !== 'CONNECTED') return;
+    try {
+      await call('Reconnect', enabled);
+    } catch (err) {
+      $('reconnect').checked = !enabled;
+      policyFields();
+      throw err;
+    }
+  });
+  click('refreshPorts', refreshPorts);
+  click('applySignals', async () => {
+    await call('Signals', $('dtr').checked, $('rts').checked);
+    notify('已更新 DTR / RTS');
+  });
+  $('connectionForm').addEventListener(
+    'invalid',
+    (e) => {
+      if (e.target.closest('#options')) $('options').open = true;
+    },
+    true
+  );
+  on('connectionForm', 'submit', async (e) => {
+    e.preventDefault();
+    if (busy || submitting) return;
+    clearNotice();
+    submitting = true;
+    $('connect').disabled = true;
+    try {
+      await call('Connect', config());
+      document.dispatchEvent(new Event('connected-request'));
+    } finally {
+      submitting = false;
+    }
+  });
+  click('disconnect', async () => {
+    if (submitting) return;
+    submitting = true;
+    $('disconnect').disabled = true;
+    try {
+      await call('Disconnect');
+    } finally {
+      submitting = false;
+    }
+  });
+  click('emptyAction', () => {
+    panel('left', true);
+    const field = kind() === 'serial' ? ($('port').hidden ? $('ports') : $('port')) : $('address');
+    field.focus();
+    if (field.tagName === 'INPUT') field.select();
+  });
+  click('saveProfile', () => {
+    if (!$('connectionForm').reportValidity()) return;
+    text('profileSummary', describe(config()));
+    $('profileName').value = '';
+    text('confirmProfile', '保存');
+    $('profileDialog').showModal();
+    $('profileName').focus();
+  });
+  on('profileName', 'input', () => {
+    const matches = prefs.profiles.some((p) => p.name === $('profileName').value.trim());
+    text('confirmProfile', matches ? '更新方案' : '保存');
+  });
+  on('profileForm', 'submit', async (e) => {
+    e.preventDefault();
+    const name = $('profileName').value.trim();
+    if (!name) throw new Error('请输入方案名称');
+    const p = { name, config: config(), mode: $('sendMode').value, ending: $('ending').value };
+    await save({ profiles: [p, ...prefs.profiles.filter((item) => item.name !== name)] });
+    $('profileDialog').close();
+    profiles();
+    notify(`已保存“${name}”`);
+  });
+  fields();
+  profiles();
+}
+
+export function toggleConnection() {
+  if (busy) {
+    $('disconnect').click();
+    return;
+  }
+  panel('left', true);
+  $('connectionForm').requestSubmit();
+}
+export function emptyState() {
+  const s = current;
+  $('emptyAction').hidden = busy || pressed('toggleLeft');
+  $('emptyOpen').hidden = $('emptyExample').hidden = busy;
+  if (busy) {
+    const labels = {
+      CONNECTED: ['已连接', '等待设备输出'],
+      LISTENING: ['正在监听', '等待客户端接入'],
+      IMPORTING: ['正在读取日志', s.endpoint],
+      CONNECTING: ['正在连接', s.endpoint],
+    };
+    return labels[s.state] || ['等待重连', s.endpoint];
+  }
+  if (s.source === 'file') return ['日志为空', s.endpoint];
+  if (s.error) return ['连接已断开', '检查上方错误信息，确认参数后重连。'];
+  return [
+    '等待连接',
+    {
+      serial: '选择串口和波特率，或将日志文件拖到这里。',
+      rtt: '配置 RTT 后端，或将日志文件拖到这里。',
+      'tcp-client': '输入远端地址，或将日志文件拖到这里。',
+      'tcp-server': '输入监听地址，等待客户端接入。',
+    }[kind()],
+  ];
+}

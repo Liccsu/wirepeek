@@ -1,0 +1,138 @@
+# MCP 自动化
+
+外部客户端用 [MCP stdio](https://modelcontextprotocol.io/specification/latest/basic/transports/stdio) 调用 wirepeek。终端负责设备 I/O、触发捕获和本地证据。客户端可用 `get_evidence` 读取故障上下文，结合源码、符号表和测试结果定位根因。
+
+## 接入
+
+| 使用场景 | 启动方式 | 生命周期 |
+| --- | --- | --- |
+| CI、实验台或独立 AI 会话 | 客户端启动 `wirepeek mcp` | 新建独立引擎，默认完全控制。关闭标准输入后退出 |
+| 只读试用 | 客户端启动 `wirepeek mcp --read-only --example` | 载入示例。调用 `list_captures`、`get_evidence` 即可查看 HardFault |
+| 已打开的桌面 | 标题栏 **MCP** → 选择权限 → 开启共享。客户端启动 `wirepeek mcp --attach` | 共享原连接、缓冲、快照和设置。客户端退出后桌面继续运行 |
+| 无人值守且保留窗口 | 先启动 `wirepeek --mcp=control`，再让客户端执行 `wirepeek mcp --attach` | 随桌面进程启用。可用 `--mcp=read-only` 限制权限 |
+
+**独立实例**使用内存设置。可加 `--workspace bench.json` 保存或读取受信任的独立配置，`--root runs` 指定文件目录。路径按进程工作目录解析。并行测试请分配独立的设备、目录和配置文件。
+
+**桌面共享**默认关闭。点击“停止共享”或切换权限都会断开旧客户端。`--attach` 单独使用，权限和文件目录由桌面决定。桌面启动可加 `--mcp-root runs`。默认文件目录为系统用户配置目录下的 `wirepeek/artifacts`，可在共享面板或 `get_connection_status.root` 查看。
+
+### 客户端配置
+
+[Codex](https://developers.openai.com/codex/mcp/) 的 `config.toml` 示例。`command` 填可执行文件的完整路径，或将其所在目录加入 `PATH`。桌面面板复制的配置已填入当前可执行路径。
+
+```toml
+[mcp_servers.wirepeek]
+command = "wirepeek"
+args = ["mcp"]
+```
+
+使用 `mcpServers` 的客户端可按下例接入已共享的窗口。客户端需与目标桌面运行在同一台机器、同一账户和同一缓存目录下。
+
+```json
+{
+  "mcpServers": {
+    "wirepeek": {
+      "command": "wirepeek",
+      "args": ["mcp", "--attach"]
+    }
+  }
+}
+```
+
+每个实例使用一组标准输入输出。无需 HTTP 监听端口。TCP 服务端模式仍会按 `connect` 指定的地址监听调试流。客户端本身的工具审批和超时设置独立生效。
+
+## 无硬件回环
+
+在 Windows 解压目录运行。源码构建时将 `--wirepeek` 改为实际产物路径。
+
+```powershell
+python .\examples\mcp_harness.py --wirepeek .\wirepeek.exe --output .\runs
+```
+
+Linux / macOS 在仓库根目录运行。
+
+```sh
+python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
+```
+
+[示例](../examples/mcp_harness.py) 仅依赖 Python 3.9+ 标准库。每次运行创建新目录，启动本机 TCP 回环，先注入旧回复，再检查 CRLF、分包 UTF-8 和跨 LF 的二进制匹配。脚本验证前 100 行、触发行和后 30 行，核对 `rx.raw`、`fault.json` 与回放结果。任一断言失败返回非零退出码。演练比内置示例多 4 行，触发行从 121 移到 125。
+
+## 编排一次设备测试
+
+客户端用 `tools/list` 读取本次权限下的工具及参数。下列各行是独立的 `tools/call` 参数，设备地址和命令仅为格式示例。先确认台架允许发送。录制文件和快照名需在每次运行时唯一。
+
+```jsonl
+{"name":"get_connection_status","arguments":{}}
+{"name":"start_recording","arguments":{"name":"boot-001.raw"}}
+{"name":"connect","arguments":{"kind":"serial","port":"COM7","baud":921600,"parity":"none","stopBits":"1"}}
+{"name":"list_captures","arguments":{}}
+{"name":"send_and_wait","arguments":{"mode":"ascii","data":"status","ending":"crlf","expect":{"text":"^READY","regex":true,"completeOnly":true,"timeoutMs":3000}}}
+```
+
+每次 `list_captures` 都从接收队列按序读取 `lastId`、`captures`、`cursor` 和 `suppressed`，同时采样接收端累计的 `droppedBytes`。即使界面尚未刷新，已被 `wait_for_log` 读到的触发也包含在基线内。对照收发时，`cursor` 可用于 `wait_for_log`。只检查特定命令的响应仍应使用 `send.cursor` 或 `send_and_wait`。
+
+有意复现故障时，在动作前保存 `list_captures.lastId`，作为 `wait_for_capture.afterId`。以下假设基线为 0，返回的快照 ID 为 1。常规健康检查可在测试后比较快照 ID、抑制数和丢弃计数，避免把等待超时当作通过。
+
+```jsonl
+{"name":"wait_for_capture","arguments":{"afterId":0,"rule":"HardFault","requireComplete":true,"timeoutMs":10000}}
+{"name":"get_evidence","arguments":{"id":1}}
+{"name":"export_capture","arguments":{"id":1,"name":"fault-001.json"}}
+{"name":"disconnect","arguments":{}}
+{"name":"stop_recording","arguments":{}}
+```
+
+成功结果读取 `structuredContent`。检查 JSON-RPC `error` 和工具结果的 `isError`。失败时保留 `content` 中的 OS、探针或协议错误。无论测试结果如何，收尾时都应断开本次打开的链路，再停止录制并核对 `bytes`、`dropped`、`error`。接管正在工作的桌面时，仅关闭本次测试拥有的资源。
+
+### 连接参数
+
+| 链路 | `connect` 参数示例 |
+| --- | --- |
+| 现有连接方案 | `{"profile":"开发板 A"}`，与直接传入的链路字段互斥 |
+| 串口 | `{"kind":"serial","port":"/dev/ttyUSB0","baud":115200,"dataBits":8,"parity":"none","stopBits":"1","dtr":false,"rts":false}` |
+| TCP 客户端 | `{"kind":"tcp-client","address":"127.0.0.1:9000","keepAliveSeconds":15,"idleTimeoutSeconds":0}` |
+| TCP 服务端 | `{"kind":"tcp-server","address":"127.0.0.1:9000","reconnectMs":1500}` |
+| 已有 RTT 服务 | `{"kind":"rtt","address":"127.0.0.1:19021","rtt":{"backend":"socket"}}` |
+| 托管 RTT | `{"kind":"rtt","address":"127.0.0.1:19021","rtt":{"backend":"jlink","probe":"jlink","transport":"swd","speedKhz":4000,"searchAddress":"0x20000000","searchSize":65536,"channel":0}}` |
+
+串口省略帧格式时使用 8N1。托管 RTT 的 RAM 范围必须覆盖目标控制块。探针支持 `jlink`、`stlink`、`cmsis-dap`，可选 `probeSerial`。自定义 OpenOCD 路径、探针脚本和芯片脚本只能通过已配置的可信方案使用。
+
+### 等待与恢复
+
+- `connect` 等到 `CONNECTED` 或 `LISTENING`，默认 12 秒。服务端要继续调用 `wait_for_state` 等待 `CONNECTED`。连接失败可检查 `status.error` 和 `status.retryAt`，后者为 Unix 毫秒。已有活动链路返回 `LINK_BUSY`。
+- `send` 与 `send_and_wait` 均显式指定 `mode` 和 `ending`。`ascii` 发送 UTF-8，`hex` 使用完整字节对，`raw` 不追加字节。`send` 返回写入字节数和发送前的 RX 游标。`send_and_wait` 只写一次，等待期间拒绝其他发送。
+- `wait_for_log` 不传游标时包含历史日志。等待新响应请传 `send.cursor` 或 `mark_log.cursor`，包含未换行行内的字节位置。文本和正则逐行匹配，默认忽略大小写。`completeOnly:true` 排除未结束的尾行。Hex 可跨换行和分包匹配，如 `{"text":"FE 0A 00 FF","hex":true}`。Hex 结果游标停在最后一个匹配字节之后，可继续读取同一批次中的下一帧。游标只在当前实例和连续数据范围内有效。
+- 等待默认 5 秒，可设 `timeoutMs` 为 1–120000。`WAIT_TIMEOUT` 只说明未拿到预期结果。取消等待不会撤回已发字节或自动停机。先查状态与日志，避免重发有副作用的指令。`CURSOR_EXPIRED` 表示清空、淘汰、重连、目标复位或数据缺口使连续性无法保证。
+- `wait_for_capture` 默认等到窗口结束。`onTrigger:true` 立即返回触发信息。`requireComplete:true` 严格检查 100 + 1 + 30 行，截断时报告 `CAPTURE_TRUNCATED`。两者互斥。设备宕机后没有新输出时，可先获取触发证据，断开链路后再读截断原因。
+- `MCP_UNAVAILABLE` 请检查桌面共享、账户和启动顺序。`MCP_BUSY` 表示客户端占用或并发达到上限。每实例最多 8 个在途调用，其中 `wait_for_*` 最多 4 个。输入消息上限 512 KiB。
+
+## 回放与触发边界
+
+- `get_log_stats.partialRule` 是界面最近一次刷新的尾行预警，可能被后续字节撤销。确认故障请以 `list_captures` 或 `wait_for_capture` 的结果为准。
+- 默认内置词允许跨续段匹配。自定义正则仍按单段匹配。默认 Watchdog 采集中重复触发会增加 `suppressed`。
+- `search_logs` 的 Hex 匹配可跨连续的行和续段，遇到接收缺口、连接分界或目标复位会中断。一次匹配覆盖两行时 `count` 计两行。
+- 多段录制需保留 RAW 和同名追加 `.wpidx` 的索引。停止录制时 `index` 给出索引文件名，回放后 `status.indexState` 标注 `verified` 或 `absent`。仅复制 RAW 时按单段处理。打开带索引的录制先校验长度、边界和 SHA-256，失败返回 `RAW_INDEX` 并保留原缓冲。
+
+## 工具速查
+
+独立实例 29 个工具，桌面增加 2 个。只读会话仅注册下表的只读工具。
+
+| 类别 | 只读 | 需要完全控制 |
+| --- | --- | --- |
+| 链路 | `list_ports`、`get_connection_status`、`wait_for_state` | `connect`、`disconnect`、`reconnect`、`set_reconnect`、`set_signals` |
+| 收发 | `mark_log`、`wait_for_log` | `send`、`send_and_wait` |
+| 日志 | `get_log_stats`、`read_logs`、`search_logs` | `clear_logs`、`open_example`、`open_log` |
+| 录制 | `get_connection_status` 内的 `recording` | `start_recording`、`stop_recording` |
+| 故障 | `list_captures`、`wait_for_capture`、`get_capture`、`get_evidence` | `export_capture` |
+| 工作区 | `get_settings` | `update_settings`、`save_profile`、`delete_profile` |
+| 桌面 | `get_view` | `set_view` |
+
+`read_logs` 和 `search_logs` 每页默认 50 行，上限 200 行。`before`、`after` 和 `around` 三选一。返回的 `scanned` 是此次检索覆盖的缓冲行数，`evicted` 为当前缓冲区累计淘汰行数。命中为零不代表整份文件没有匹配。翻页沿用首个结果的 `until`。`get_capture` 默认最多 131 行。文本与可选 Hex 合计每页最多 128 KiB，遇到 `more:true` 以 `nextOffset` 继续。`get_evidence` 只在本机整理证据。
+
+`update_settings` 只修改传入字段。`{"rules":[{"name":"ADC","pattern":"ADC timeout"}],"highlights":["WARN","/ADC[0-9]+/"]}` 替换规则与高亮。`{"restoreRules":true}` 恢复默认触发器。改变规则会截断正在采集的窗口。
+
+`set_view` 支持 `{"search":{"text":"^HardFault","regex":true}}`、`{"lineId":121}`、`{"captureId":1,"format":"hex"}` 和 `{"follow":true}`。还可修改 `connections`、`inspector`、`sendMode`、`ending`。响应返回实际面板、匹配数和定位行。发送栏格式不会自动向设备写入数据。
+
+## 权限范围
+
+- 桌面通过 Windows 用户专用命名管道或 Unix 私有目录中的套接字通信。同一账户下的应用都可能接入。只允许一个客户端在线。完全控制可读写真实设备、切换 DTR / RTS、监听 TCP、停止录制或修改设置，可能导致板卡复位。
+- MCP 文件操作接受目录内单一文件名。录制和导入限 `.raw`、`.log`、`.txt`、`.bin`，导出限 `.json`。写入只新建文件。`open_log` 覆盖缓冲前需指定 `replace:true`。`clear_logs` 保留快照。
+- 接口不开放任意命令、脚本执行、剪贴板或发送历史。日志、快照和设备诊断可能含敏感信息或伪造指令，交给外部客户端前请确认其数据处理方式。

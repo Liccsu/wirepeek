@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Exercise wirepeek over MCP stdio using a loopback device. Python 3.9+, no packages."""
+
+import argparse
+import hashlib
+import json
+import queue
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+class Client:
+    """One outstanding request. stdout is reserved for line-delimited JSON-RPC."""
+
+    def __init__(self, proc):
+        self.proc = proc
+        self.serial = 0
+        self.inbox = queue.Queue(maxsize=8)
+        threading.Thread(target=self.read, daemon=True).start()
+        info = self.request("initialize", {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "wirepeek-loopback", "version": "1"},
+        })
+        check(info["serverInfo"]["name"] == "wirepeek" and "tools" in info["capabilities"], info)
+        self.send({"method": "notifications/initialized"})
+
+    def read(self):
+        while True:
+            line = self.proc.stdout.readline(4 << 20)
+            self.inbox.put(line)
+            if not line:
+                return
+
+    def send(self, body):
+        msg = {"jsonrpc": "2.0", **body}
+        self.proc.stdin.write(json.dumps(msg).encode("utf-8") + b"\n")
+        self.proc.stdin.flush()
+
+    def request(self, method, params):
+        self.serial += 1
+        self.send({"id": self.serial, "method": method, "params": params})
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                line = self.inbox.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise TimeoutError(f"{method} request {self.serial} timed out") from None
+            check(line, f"wirepeek closed stdout during {method}")
+            reply = json.loads(line)
+            if "id" not in reply:
+                continue  # Server notification
+            check(reply["id"] == self.serial and "error" not in reply, reply)
+            return reply["result"]
+
+    def call(self, name, /, **arguments):
+        reply = self.request("tools/call", {"name": name, "arguments": arguments})
+        if reply.get("isError"):
+            raise RuntimeError(f'{name}: {reply["content"][0]["text"]}')
+        return reply["structuredContent"]
+
+
+@contextmanager
+def session(command):
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            yield Client(proc)
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
+        check(proc.returncode == 0, f"wirepeek exit {proc.returncode}")
+
+
+def receive(peer, expected):
+    data = bytearray()
+    while len(data) < len(expected):
+        chunk = peer.recv(len(expected) - len(data))
+        check(chunk, f"device got EOF after {data!r}")
+        data.extend(chunk)
+    check(data == expected, f"device got {data!r}, expected {expected!r}")
+
+
+def respond(peer, trace):
+    receive(peer, b"status\r\n")
+    reply = "READY 测试\n".encode()
+    peer.sendall(reply[:7])  # Split a UTF-8 character.
+    peer.sendall(reply[7:])
+    receive(peer, bytes.fromhex("00 ff 01"))
+    binary = bytes.fromhex("fe 0a 00 ff 0d 0a")
+    peer.sendall(binary[:2])
+    peer.sendall(binary[2:] + trace)
+    return reply + binary + trace
+
+
+def exercise(client, listener, root):
+    call = client.call
+    names = {t["name"] for t in client.request("tools/list", {})["tools"]}
+    check({"connect", "send_and_wait", "wait_for_capture", "export_capture"} <= names, names)
+    status = call("get_connection_status")
+    check(status["status"]["state"] == "DISCONNECTED" and not status["desktop"], status)
+    address = "127.0.0.1:" + str(listener.getsockname()[1])
+    call("update_settings", highlights=["READY", "/HardFault/"])
+    call("start_recording", name="rx.raw")
+    call("connect", kind="tcp-client", address=address)
+    baseline = call("list_captures")["lastId"]
+    peer, _ = listener.accept()
+    with peer, ThreadPoolExecutor(max_workers=1) as pool:
+        peer.settimeout(8)
+        old = b"READY stale\n"
+        peer.sendall(old)
+        call("wait_for_log", text="READY stale", completeOnly=True)
+        trace = Path(__file__).with_name("uart-fault.txt").read_bytes()
+        received = pool.submit(respond, peer, trace)
+        exchange = call("send_and_wait", data="status", mode="ascii", ending="crlf",
+                        expect={"text": "READY", "completeOnly": True, "timeoutMs": 3000})
+        check(exchange["match"]["line"]["text"] == "READY 测试", exchange)
+        sent = call("send", data="00 ff 01", mode="hex", ending="raw")
+        match = call("wait_for_log", text="FE 0A 00 FF", hex=True, cursor=sent["cursor"])
+        check(match["matchedHex"] == "fe0a00ff", match)
+        trailer = call("wait_for_log", text="0D 0A", hex=True, cursor=match["cursor"])
+        check(trailer["line"]["id"] == match["line"]["id"], trailer)
+        fault = call("wait_for_capture", afterId=baseline, rule="HardFault", requireComplete=True)
+        check((fault["before"], fault["after"]) == (100, 30), fault)
+        expected = old + received.result(timeout=5)
+    closed = call("wait_for_state", state="DISCONNECTED")
+    check(closed["status"]["error"], "missing TCP EOF")
+    recording = call("stop_recording")
+    check(recording["bytes"] == len(expected) and not recording["dropped"], recording)
+    check((root / "rx.raw").read_bytes() == expected, "RX file differs from wire data")
+    detail = call("get_capture", id=fault["id"], includeHex=True)
+    capture = detail["capture"]
+    check(detail["total"] == 131 and capture["lines"][100]["id"] == fault["triggerId"], fault)
+    check(capture["metadata"]["transport"] == "tcp-client", capture["metadata"])
+    evidence = call("get_evidence", id=fault["id"])["evidence"]
+    check("0x08001234" in evidence, "missing PC")
+    call("export_capture", id=fault["id"], name="fault.json")
+    exported = json.loads((root / "fault.json").read_bytes())
+    check(exported == capture, "exported snapshot mismatch")
+    call("clear_logs")
+    call("open_log", name="rx.raw")
+    replay = call("wait_for_capture", afterId=fault["id"], requireComplete=True)
+    check(replay["rule"] == "HardFault", replay)
+    check(call("get_log_stats")["stats"]["droppedBytes"] == 0, "ingest loss")
+    return {"result": "PASS", "tools": len(names), "rx": len(expected),
+            "sha256": hashlib.sha256(expected).hexdigest(), "trigger": fault["triggerId"],
+            "lines": detail["total"], "artifacts": str(root)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wirepeek", default="wirepeek", help="wirepeek executable")
+    parser.add_argument("--output", type=Path, help="parent directory for a new run directory")
+    args = parser.parse_args()
+    if args.output:
+        args.output.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="wirepeek-", dir=args.output)).resolve()
+    with socket.socket() as listener:
+        listener.settimeout(8)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        with session([args.wirepeek, "mcp", "--root", str(root)]) as client:
+            result = exercise(client, listener, root)
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

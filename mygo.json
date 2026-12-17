@@ -1,0 +1,11 @@
+{
+  "name": "wirepeek",
+  "slug": "wirepeek",
+  "identifier": "com.github.liccsu.wirepeek",
+  "publisher": "Liccsu",
+  "copyright": "Copyright © 2026 Liccsu",
+  "license": "MIT",
+  "version": "0.1.0-dev",
+  "icon": "frontend/icon.png",
+  "out": "bin/mygo"
+}

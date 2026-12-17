@@ -1,0 +1,151 @@
+[info] simulated UART trace  build=lab-12  board=Cortex-M4
+[info] boot  reset_cause=POR  clk=84000000 Hz
+[info] uart  baud=921600  data=8N1
+[info] spi2  mode=3  bitrate=10500000
+[info] imu  id=0x68  status=ready
+[debug] dma  rx_stream=3  len=24  double_buffer=1
+[info] task  sensor_rx  stack=1024  period=10ms
+[info] 采样开始  channel=0  rate=100Hz
+[info] adc  seq=000  vref=3.300V  temp=28.0°C
+[debug] spi2  seq=001  rx=24  dma=B  dt=40us
+[debug] spi2  seq=002  rx=24  dma=A  dt=42us
+[debug] task  sensor_rx  seq=003  free_stack=192
+[debug] spi2  seq=004  rx=24  dma=A  dt=41us
+[debug] spi2  seq=005  rx=24  dma=B  dt=38us
+[info] adc  seq=006  vref=3.300V  temp=28.2°C
+[debug] spi2  seq=007  rx=24  dma=B  dt=42us
+[debug] spi2  seq=008  rx=24  dma=A  dt=39us
+[debug] task  sensor_rx  seq=009  free_stack=192
+[debug] spi2  seq=010  rx=24  dma=A  dt=38us
+[debug] spi2  seq=011  rx=24  dma=B  dt=40us
+[info] adc  seq=012  vref=3.300V  temp=28.2°C
+[debug] spi2  seq=013  rx=24  dma=B  dt=39us
+[debug] spi2  seq=014  rx=24  dma=A  dt=41us
+[debug] task  sensor_rx  seq=015  free_stack=176
+[debug] spi2  seq=016  rx=24  dma=A  dt=40us
+[debug] spi2  seq=017  rx=24  dma=B  dt=42us
+[info] adc  seq=018  vref=3.300V  temp=28.1°C
+[debug] spi2  seq=019  rx=24  dma=B  dt=41us
+[debug] spi2  seq=020  rx=24  dma=A  dt=38us
+[debug] task  sensor_rx  seq=021  free_stack=176
+[debug] spi2  seq=022  rx=24  dma=A  dt=42us
+[debug] spi2  seq=023  rx=24  dma=B  dt=39us
+[info] adc  seq=024  vref=3.300V  temp=28.0°C
+[debug] spi2  seq=025  rx=24  dma=B  dt=38us
+[debug] spi2  seq=026  rx=24  dma=A  dt=40us
+[debug] task  sensor_rx  seq=027  free_stack=160
+[debug] spi2  seq=028  rx=24  dma=A  dt=39us
+[debug] spi2  seq=029  rx=24  dma=B  dt=41us
+[info] adc  seq=030  vref=3.300V  temp=28.0°C
+[debug] spi2  seq=031  rx=24  dma=B  dt=41us
+[debug] spi2  seq=032  rx=24  dma=A  dt=43us
+[debug] task  sensor_rx  seq=033  free_stack=160
+[debug] spi2  seq=034  rx=24  dma=A  dt=42us
+[debug] spi2  seq=035  rx=24  dma=B  dt=39us
+[info] adc  seq=036  vref=3.300V  temp=28.2°C
+[debug] spi2  seq=037  rx=24  dma=B  dt=43us
+[debug] spi2  seq=038  rx=24  dma=A  dt=40us
+[debug] task  sensor_rx  seq=039  free_stack=144
+[debug] spi2  seq=040  rx=24  dma=A  dt=39us
+[debug] spi2  seq=041  rx=24  dma=B  dt=41us
+[info] adc  seq=042  vref=3.300V  temp=28.4°C
+[debug] spi2  seq=043  rx=24  dma=B  dt=40us
+[debug] spi2  seq=044  rx=24  dma=A  dt=42us
+[debug] task  sensor_rx  seq=045  free_stack=144
+[debug] spi2  seq=046  rx=24  dma=A  dt=41us
+[debug] spi2  seq=047  rx=24  dma=B  dt=43us
+[info] adc  seq=048  vref=3.300V  temp=28.4°C
+[debug] spi2  seq=049  rx=24  dma=B  dt=42us
+[debug] spi2  seq=050  rx=24  dma=A  dt=39us
+[debug] task  sensor_rx  seq=051  free_stack=128
+[debug] spi2  seq=052  rx=24  dma=A  dt=43us
+[debug] spi2  seq=053  rx=24  dma=B  dt=40us
+[info] adc  seq=054  vref=3.300V  temp=28.3°C
+[debug] spi2  seq=055  rx=24  dma=B  dt=39us
+[debug] spi2  seq=056  rx=24  dma=A  dt=41us
+[debug] task  sensor_rx  seq=057  free_stack=128
+[debug] spi2  seq=058  rx=24  dma=A  dt=40us
+[debug] spi2  seq=059  rx=24  dma=B  dt=42us
+[info] adc  seq=060  vref=3.300V  temp=28.2°C
+[debug] spi2  seq=061  rx=24  dma=B  dt=42us
+[debug] spi2  seq=062  rx=24  dma=A  dt=44us
+[debug] task  sensor_rx  seq=063  free_stack=112
+[debug] spi2  seq=064  rx=24  dma=A  dt=43us
+[debug] spi2  seq=065  rx=24  dma=B  dt=40us
+[info] adc  seq=066  vref=3.300V  temp=28.2°C
+[debug] spi2  seq=067  rx=24  dma=B  dt=44us
+[debug] spi2  seq=068  rx=24  dma=A  dt=41us
+[debug] task  sensor_rx  seq=069  free_stack=112
+[debug] spi2  seq=070  rx=24  dma=A  dt=40us
+[debug] spi2  seq=071  rx=24  dma=B  dt=42us
+[info] adc  seq=072  vref=3.300V  temp=28.3°C
+[debug] spi2  seq=073  rx=24  dma=B  dt=41us
+[debug] spi2  seq=074  rx=24  dma=A  dt=43us
+[debug] task  sensor_rx  seq=075  free_stack=96
+[debug] spi2  seq=076  rx=24  dma=A  dt=42us
+[debug] spi2  seq=077  rx=24  dma=B  dt=44us
+[info] adc  seq=078  vref=3.300V  temp=28.5°C
+[debug] spi2  seq=079  rx=24  dma=B  dt=43us
+[debug] spi2  seq=080  rx=24  dma=A  dt=40us
+[debug] task  sensor_rx  seq=081  free_stack=96
+[debug] spi2  seq=082  rx=24  dma=A  dt=44us
+[debug] spi2  seq=083  rx=24  dma=B  dt=41us
+[info] adc  seq=084  vref=3.300V  temp=28.6°C
+[debug] spi2  seq=085  rx=24  dma=B  dt=40us
+[debug] spi2  seq=086  rx=24  dma=A  dt=42us
+[debug] task  sensor_rx  seq=087  free_stack=80
+[debug] spi2  seq=088  rx=24  dma=A  dt=41us
+[debug] spi2  seq=089  rx=24  dma=B  dt=43us
+[info] adc  seq=090  vref=3.300V  temp=28.6°C
+[debug] spi2  seq=091  rx=24  dma=B  dt=43us
+[debug] spi2  seq=092  rx=24  dma=A  dt=45us
+[debug] task  sensor_rx  seq=093  free_stack=80
+[debug] spi2  seq=094  rx=24  dma=A  dt=44us
+[debug] spi2  seq=095  rx=24  dma=B  dt=41us
+[info] adc  seq=096  vref=3.300V  temp=28.4°C
+[debug] spi2  seq=097  rx=24  dma=B  dt=45us
+[debug] spi2  seq=098  rx=24  dma=A  dt=42us
+[debug] task  sensor_rx  seq=099  free_stack=64
+[debug] spi2  seq=100  rx=24  dma=A  dt=41us
+[debug] spi2  seq=101  rx=24  dma=B  dt=43us
+[info] adc  seq=102  vref=3.300V  temp=28.4°C
+[warn] spi2  seq=103  Rx overrun  count=1
+[debug] spi2  seq=104  rx=24  dma=A  dt=44us
+[debug] task  sensor_rx  seq=105  free_stack=64
+[debug] spi2  seq=106  rx=24  dma=A  dt=43us
+[debug] spi2  seq=107  rx=24  dma=B  dt=45us
+[warn] spi2  transfer timeout  seq=108  retry=1
+[info] adc  seq=109  vref=3.300V  temp=28.5°C
+[error] imu  DMA stalled  remaining=24
+[warn] task  sensor_rx  free_stack=32
+HardFault PC=0x08001234 CFSR=0x00008200
+[error] fault  PRECISERR | BFARVALID
+[error] BFAR=0x4000390C  HFSR=0x40000000
+[info] LR=0x08002157  SP=0x20001000
+[info] R0=0x40003900  R1=0x0000000C
+[debug] stack[00]  0x40003900
+[debug] stack[01]  0x0000000C
+[debug] stack[02]  0x200031A0
+[debug] stack[03]  0x00000018
+[debug] stack[04]  0x00000000
+[debug] stack[05]  0x08002157
+[debug] stack[06]  0x08001234
+[debug] stack[07]  0x21000000
+[debug] stack[08]  0x20001080
+[debug] stack[09]  0x080032E5
+[debug] stack[10]  0x20003160
+[debug] stack[11]  0x00000000
+[debug] stack[12]  0x00000001
+[debug] stack[13]  0x200020B0
+[debug] stack[14]  0x20001070
+[debug] stack[15]  0x08001445
+[debug] stack[16]  0x40003800
+[debug] stack[17]  0x00000010
+[debug] stack[18]  0x20002150
+[debug] stack[19]  0x200010A0
+[debug] stack[20]  0x08001D35
+[debug] stack[21]  0x00000000
+[debug] stack[22]  0xFFFFFFFD
+[debug] stack[23]  0x080006D9
+[debug] stack[24]  0x20002AF0
+[debug] stack[25]  0x00000000

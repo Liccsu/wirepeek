@@ -1,0 +1,16 @@
+# WirePeek 持续集成与发布
+
+向 `dev`、`main` 推送或向二者提交 PR 时，GitHub Actions 在 Windows x64、Linux x64 和 macOS arm64 分别执行依赖校验、Go vet、单元测试、Node 界面测试、打包、MCP 标准输入输出回环及八组边界回归。Linux 额外运行竞态检测和持续接收测试。Windows 校验 OpenOCD、资源版本及 ZIP 内容。各平台上传压缩包和 SHA-256 校验文件，保留 14 天。
+
+## 本地复验
+
+Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-openocd.ps1`。已有匹配的二进制文件时不联网。也可传入 `-Archive` 和 [xPack 0.12.0-6](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6) 的 Windows x64 ZIP 路径。脚本核对压缩包和单个文件的哈希，只补齐缺失的程序。哈希清单见 [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt)。
+
+测试命令见[路线](roadmap.md)。硬件拔插、桌面实际渲染、签名和公证需单独验收。Windows 可用 `scripts/verify.ps1` 验证完整交付目录。
+
+## 正式版本
+
+1. 在 `dev` 完成验证和审阅，确认硬件与桌面验收记录。将 `mygo.json` 中版本更新为三段式数字。
+2. 按项目流程合并到 `main`。核对测试结果，再在同一提交推送对应的 `v主版本.次版本.修订号` 标签。
+3. 标签触发三平台重新构建。仅在三项通过、标签指向当前 `main`、版本相同、三个压缩包的校验文件全部匹配时，发布作业才创建 GitHub Release。普通提交、PR 和手动运行不会发布。
+4. 发布作业使用仓库自带的 `GITHUB_TOKEN`，只在该作业授予 `contents: write`。无需个人令牌。已有同名版本不会被自动覆盖。

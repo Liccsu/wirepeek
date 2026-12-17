@@ -1,0 +1,173 @@
+import { $, call, click, element, notify, on, prefs, pressed, report, save, text } from './ui.js';
+import { panel } from './panels.js';
+import { readingPosition } from './reading.js';
+import { inspectCapture, refreshCapture } from './terminal.js';
+
+let selected = 0,
+  lastSeen = 0,
+  request = 0,
+  signature = '',
+  selectedKey = '',
+  detail;
+let current = [];
+const reading = readingPosition($('snapshot'), () => !!detail);
+const time = (value) =>
+  new Date(value).toLocaleTimeString('zh-CN', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+const label = (c) => `#${c.id}  ${c.rule} · ${time(c.at)}`;
+const ruleSource = (rules) => rules.map((r) => `${r.name} | ${r.pattern}`).join('\n');
+
+function displayRules() {
+  text('ruleCount', prefs.rules.length);
+  text('detectionStatus', prefs.rules.length ? '等待触发' : '捕获已关闭');
+  $('ruleList').replaceChildren(...prefs.rules.map((r) => element('div', r.name)));
+}
+function locate() {
+  reading.center($('snapshot').querySelector('.trigger'), 0.42);
+}
+function show(c) {
+  const isNew = detail?.id !== c.id;
+  detail = c;
+  $('captureDetail').hidden = false;
+  $('captureBlank').hidden = true;
+  const meta = c.metadata || {};
+  const source =
+    { serial: '串口', 'tcp-client': 'TCP', 'tcp-server': 'TCP 监听', file: '文件', rtt: 'RTT' }[
+      meta.transport
+    ] || '';
+  text('captureMeta', `${source} · ${meta.endpoint || ''}`);
+  $('captureMeta').title = Object.entries(meta)
+    .map(([k, v]) => `${k} = ${v}`)
+    .join('\n');
+  text('completion', c.complete ? '已完成' : c.reason ? '已截断' : '捕获中');
+  $('completion').classList.toggle('complete', c.complete);
+  text('beforeCount', `前 ${c.before} / 100 行`);
+  text('afterCount', `后 ${c.after} / 30 行`);
+  $('beforeMeter').value = c.before;
+  $('afterMeter').value = c.after;
+  text('triggerLine', `第 ${c.triggerId} 行`);
+  const reason =
+    {
+      'manual disconnect': '手动断开',
+      'trigger rules changed': '触发规则已修改',
+      'new connection': '已切换连接',
+    }[c.reason] || c.reason;
+  text('reason', reason);
+  $('reason').hidden = !reason;
+  const list = $('snapshot');
+  if (isNew) list.replaceChildren();
+  list.style.setProperty('--gutter', Math.max(5, String(c.lines.at(-1).id).length) + 'ch');
+  for (const line of c.lines.slice(list.childElementCount)) {
+    const row = element(
+      'div',
+      undefined,
+      line.id === c.triggerId ? 'evidence-line trigger' : 'evidence-line'
+    );
+    row.append(element('span', line.id), document.createTextNode(line.text));
+    list.append(row);
+  }
+  if (isNew) locate();
+  else reading.restore();
+  refreshCapture(c);
+}
+function select(id) {
+  selected = id;
+  $('captureList').value = String(id);
+  const pending = detail?.id !== id;
+  $('captureDetail').setAttribute('aria-busy', pending);
+  for (const action of ['locate', 'expandCapture', 'copyCapture', 'export']) $(action).disabled = pending;
+}
+async function choose(id) {
+  const summary = current.find((c) => c.id === id);
+  if (!summary) throw new Error(`快照 #${id} 已移出列表`);
+  // Returning to cached A must invalidate an outstanding request for B.
+  const token = ++request;
+  select(id);
+  const key = JSON.stringify(summary);
+  if (selectedKey === key) return true;
+  let c;
+  try {
+    c = await call('Capture', id);
+  } catch (error) {
+    if (token !== request) return false;
+    if (detail && current.some((item) => item.id === detail.id)) select(detail.id);
+    throw error;
+  }
+  if (token !== request) return false;
+  show(c);
+  selectedKey = key;
+  select(id);
+  return true;
+}
+export async function openCapture(id) {
+  if (!(await choose(id)) || selected !== id) throw new Error(`快照 #${id} 已切换`);
+  inspectCapture(detail);
+  panel('right', true);
+}
+export function updateCaptures(captures) {
+  const next = JSON.stringify(captures);
+  if (signature === next) return;
+  signature = next;
+  current = captures;
+  text('captureCount', captures.length);
+  $('captures').classList.toggle('has-alert', !!captures.length);
+  if (!captures.length) return;
+  const latest = captures.at(-1).id;
+  if (!lastSeen) panel('right', true);
+  const following = selected === lastSeen && pressed('follow') && !document.querySelector('dialog[open]');
+  if (following || !captures.some((c) => c.id === selected)) selected = latest;
+  lastSeen = latest;
+  $('captureList').replaceChildren(...[...captures].reverse().map((c) => new Option(label(c), c.id)));
+  choose(selected).catch((err) => {
+    signature = '';
+    report(err);
+  });
+}
+
+export function initCaptures(defaults) {
+  displayRules();
+  document.addEventListener('settingschange', displayRules);
+  for (const id of ['editRules', 'rulesShortcut', 'blankRules']) {
+    click(id, () => {
+      $('rulesText').value = ruleSource(prefs.rules);
+      $('rulesDialog').showModal();
+    });
+  }
+  click('restoreRules', () => {
+    $('rulesText').value = ruleSource(defaults);
+  });
+  click('saveRules', async () => {
+    const rules = [];
+    for (const [i, line] of $('rulesText').value.split('\n').entries()) {
+      if (!line.trim()) continue;
+      const sep = line.indexOf('|');
+      if (sep < 1) throw new Error(`第 ${i + 1} 行需要“名称 | 正则表达式”`);
+      rules.push({ name: line.slice(0, sep).trim(), pattern: line.slice(sep + 1).trim() });
+    }
+    await save({ rules });
+    $('rulesDialog').close();
+    displayRules();
+    notify(rules.length ? `已启用 ${rules.length} 条触发规则` : '已关闭捕获');
+  });
+  on('captureList', 'change', () => choose(+$('captureList').value));
+  click('rows', async (e) => {
+    const id = e.target.dataset.capture;
+    if (!id) return;
+    panel('right', true);
+    if (await choose(+id)) locate();
+  });
+  click('locate', locate);
+  click('expandCapture', () => inspectCapture(detail));
+  click('copyCapture', async () => {
+    await call('Copy', detail.lines.map((l) => `${l.id} ${l.time} ${l.text}`).join('\n'));
+    notify('已复制快照');
+  });
+  click('export', async () => {
+    const path = await call('Export', detail.id);
+    if (path) notify(`已保存到 ${path}`);
+  });
+}

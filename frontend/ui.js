@@ -1,0 +1,181 @@
+import { initMotion } from './motion.js';
+
+export const $ = (id) => document.getElementById(id);
+export const call = (method, ...args) => window.mygo.call(`Terminal.${method}`, ...args);
+export const bytes = (n) => {
+  if (n < 1024) return `${n} B`;
+  const scale = Math.min(4, Math.floor(Math.log(n) / Math.log(1024)));
+  return `${(n / 1024 ** scale).toFixed(1)} ${['B', 'KiB', 'MiB', 'GiB', 'TiB'][scale]}`;
+};
+export const text = (id, value) => {
+  if ($(id).textContent !== String(value)) $(id).textContent = value;
+};
+export const pressed = (id) => $(id).getAttribute('aria-pressed') === 'true';
+export const press = (id, state) => $(id).setAttribute('aria-pressed', state);
+export function element(tag, content, className) {
+  const el = document.createElement(tag);
+  if (content !== undefined) el.textContent = content;
+  if (className) el.className = className;
+  return el;
+}
+const svgNS = 'http://www.w3.org/2000/svg';
+export function icon(el, name) {
+  let svg = el.querySelector(':scope > svg.glyph');
+  if (!svg) {
+    svg = document.createElementNS(svgNS, 'svg');
+    svg.classList.add('glyph');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.append(document.createElementNS(svgNS, 'use'));
+    el.prepend(svg);
+  }
+  svg.firstChild.setAttribute('href', `icons.svg#${name}`);
+}
+export function report(err) {
+  const message = String(err?.message || err).replace(/^Terminal\.\w+: /, '');
+  const actions = document.querySelector('dialog[open] .actions');
+  if (actions) {
+    let error = actions.querySelector('.dialog-error');
+    if (!error) {
+      error = element('span', '', 'dialog-error');
+      error.setAttribute('role', 'alert');
+      actions.prepend(error);
+    }
+    error.textContent = message;
+  } else {
+    text('noticeText', message);
+    $('notice').hidden = false;
+  }
+}
+export function clearNotice() {
+  $('notice').hidden = true;
+  document.querySelector('.dialog-error')?.remove();
+}
+export function on(id, event, fn) {
+  $(id).addEventListener(event, async (e) => {
+    try {
+      await fn(e);
+    } catch (err) {
+      report(err);
+    }
+  });
+}
+export const click = (id, fn) => on(id, 'click', fn);
+let timer;
+export function notify(message) {
+  text('toast', message);
+  $('toast').hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    $('toast').hidden = true;
+  }, 2800);
+}
+export function confirmAction(title, message, action) {
+  const d = $('confirmDialog');
+  text('confirmHeading', title);
+  text('confirmMessage', message);
+  text('confirmAction', action);
+  d.returnValue = '';
+  return new Promise((resolve) => {
+    d.addEventListener('close', () => resolve(d.returnValue === 'confirm'), { once: true });
+    d.showModal();
+  });
+}
+
+export let prefs;
+let revision;
+// Settings writes share one file. Merge against the last successful write
+// when this request starts, so a divider release and a theme change can overlap.
+let writing = Promise.resolve();
+export function save(change) {
+  const task = writing.then(async () => {
+    const next = { ...prefs, ...change };
+    revision = await call('SaveSettings', next, revision);
+    prefs = next;
+    display();
+  });
+  writing = Promise.allSettled([task]);
+  return task;
+}
+
+export async function syncSettings(latest) {
+  if (latest <= revision) return;
+  await writing;
+  if (latest <= revision) return;
+  const data = await call('Startup');
+  if (data.revision <= revision) return;
+  revision = data.revision;
+  prefs = data.settings;
+  display();
+  document.dispatchEvent(new Event('settingschange'));
+  document.dispatchEvent(new Event('viewchange'));
+}
+
+const root = document.documentElement;
+const dark = matchMedia('(prefers-color-scheme: dark)');
+function appearance(theme) {
+  const isDark = theme === 'system' ? dark.matches : theme === 'dark';
+  root.dataset.theme = isDark ? 'dark' : 'light';
+  icon($('theme'), isDark ? 'sun' : 'moon');
+  $('theme').title = isDark ? '切换到浅色' : '切换到深色';
+  $('theme').setAttribute('aria-label', $('theme').title);
+}
+
+function display() {
+  appearance(prefs.theme);
+  root.style.setProperty('--log-size', `${prefs.fontSize / 16}rem`);
+  $('log').classList.toggle('no-time', !prefs.timestamps);
+  $('log').classList.toggle('no-wrap', !prefs.wrap);
+  press('highlight', prefs.highlights.length > 0);
+}
+
+export function initUI(startup) {
+  prefs = startup.settings;
+  revision = startup.revision;
+  root.dataset.os = startup.os;
+  initMotion();
+  if (startup.os === 'darwin') {
+    for (const el of document.querySelectorAll('kbd')) el.textContent = el.textContent.replace('Ctrl', '⌘');
+    for (const el of document.querySelectorAll('[title]')) el.title = el.title.replace('Ctrl+', '⌘');
+  }
+  for (const el of document.querySelectorAll('[data-icon]')) icon(el, el.dataset.icon);
+  for (const el of document.querySelectorAll('[data-close]'))
+    el.addEventListener('click', () => el.closest('dialog').close());
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('close', () => dialog.querySelector('.dialog-error')?.remove());
+  }
+  display();
+  dark.addEventListener('change', () => appearance(prefs.theme));
+  click('dismiss', clearNotice);
+  click('shortcuts', () => $('shortcutDialog').showModal());
+  click('theme', async () => {
+    const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    appearance(theme);
+    try {
+      await save({ theme });
+    } catch (error) {
+      appearance(prefs.theme);
+      throw error;
+    }
+  });
+  for (let size = 12; size <= 20; size++) $('fontSize').add(new Option(`${size} px`, size));
+  const form = $('viewForm');
+  click('viewSettings', () => {
+    form.elements.theme.value = prefs.theme;
+    $('timestamps').checked = prefs.timestamps;
+    $('wrap').checked = prefs.wrap;
+    $('fontSize').value = prefs.fontSize;
+    $('viewDialog').showModal();
+  });
+  on('viewForm', 'submit', async (e) => {
+    e.preventDefault();
+    await save({
+      theme: form.elements.theme.value,
+      timestamps: $('timestamps').checked,
+      wrap: $('wrap').checked,
+      fontSize: +$('fontSize').value,
+    });
+    $('viewDialog').close();
+    if (pressed('follow')) $('log').scrollTop = $('log').scrollHeight;
+    document.dispatchEvent(new Event('viewchange'));
+  });
+}

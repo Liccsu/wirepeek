@@ -1,0 +1,572 @@
+import {
+  $,
+  bytes,
+  call,
+  clearNotice,
+  click,
+  confirmAction,
+  element,
+  icon,
+  notify,
+  on,
+  prefs,
+  press,
+  pressed,
+  report,
+  save,
+  text,
+} from './ui.js';
+import { emptyState } from './connection.js';
+import { selectSegment } from './motion.js';
+import { readingPosition } from './reading.js';
+
+const log = $('log');
+let version = 0,
+  epoch = 0,
+  generation = 0;
+let lines = [],
+  partial = '',
+  partialHex = '',
+  partialRule = '',
+  mode = 'ascii';
+let paused = false,
+  page = null,
+  snapshot = null,
+  searching = false,
+  pending = null;
+let sequence = 0,
+  timer,
+  matchIndex = -1;
+let stats = { lines: 0 },
+  recording = false;
+const lastID = () => lines.at(-1)?.id || 0;
+const hex = (str) => str.replace(/(..)(?=.)/g, '$1 ').toUpperCase();
+const number = (n) => n.toLocaleString('en-US');
+const reading = readingPosition(log, () => paused);
+
+export function pollRequest() {
+  return { generation, args: [version, lastID(), epoch, paused] };
+}
+function row(line, index) {
+  const el = element(
+    'div',
+    undefined,
+    `line ${line.level}${line.highlight ? ' match' : ''}${line.trigger ? ' trigger' : ''}`
+  );
+  el.dataset.line = line.id;
+  if (!line.time) el.classList.add('untimed');
+  if (line.session || line.gap) {
+    const gap = line.gap ? `接收缺口 · ${number(line.gap)} B 未进入缓冲区` : '';
+    el.dataset.boundary = [gap, line.session].filter(Boolean).join('   /   ');
+    el.classList.toggle('loss', !!line.gap);
+  }
+  const result = page && $('filter').value;
+  const num = element(result || line.trigger ? 'button' : 'span', line.id, 'number');
+  if (result) {
+    num.dataset.context = line.id;
+    num.title = '查看这行附近的日志';
+    num.tabIndex = index === 0 ? 0 : -1;
+    num.setAttribute('aria-label', `查看第 ${line.id} 行上下文`);
+  } else if (line.trigger) {
+    num.dataset.capture = line.trigger;
+    num.title = `查看快照 #${line.trigger}`;
+    num.setAttribute('aria-label', `第 ${line.id} 行，${num.title}`);
+  }
+  const body = element('span', undefined, 'body');
+  const binary = mode === 'hex';
+  const value = binary ? hex(line.hex) : line.text;
+  const spans = page?.query?.hex === binary ? page.marks?.[index] : null;
+  let pos = 0;
+  if (spans) {
+    for (const [from, to] of spans) {
+      const start = binary ? 3 * from : from,
+        end = binary ? 3 * to - 1 : to;
+      body.append(value.slice(pos, start), element('mark', value.slice(start, end)));
+      pos = end;
+    }
+  }
+  body.append(value.slice(pos) + (line.continued ? ' ↪' : ''));
+  el.append(num, element('span', line.time, 'time'), body);
+  return el;
+}
+function draw(incoming, delta = false) {
+  const rows = $('rows');
+  const gutter = Math.max(5, String(lastID()).length) + 'ch';
+  if (log.style.getPropertyValue('--gutter') !== gutter) log.style.setProperty('--gutter', gutter);
+  if (!delta) rows.replaceChildren();
+  if (incoming.length) {
+    const fragment = document.createDocumentFragment();
+    incoming.forEach((line, index) => fragment.append(row(line, index)));
+    rows.append(fragment);
+  }
+  const tail = mode === 'hex' ? hex(partialHex) : partial;
+  const alert = $('partialAlert');
+  alert.hidden = !tail || !partialRule;
+  if (!alert.hidden) text('partialAlert', `疑似 ${partialRule} · 等待行结束，尚未生成快照`);
+  $('partial').hidden = !tail;
+  text('partial', tail);
+  updateEmpty();
+  pagination();
+  if (!paused) log.scrollTop = log.scrollHeight;
+}
+function searchScope(result) {
+  const count = '已查缓冲区 ' + number(result.scanned) + ' 行';
+  return result.evicted ? count + ' · 已淘汰 ' + number(result.evicted) + ' 行' : count;
+}
+export function updateEmpty() {
+  const empty = !lines.length && !partialHex;
+  $('empty').hidden = !empty;
+  if (!empty) return;
+  if (paused) {
+    text('emptyTitle', page ? '缓冲区内无匹配' : '显示已暂停');
+    text('emptyText', page?.evicted
+      ? '已移出的 ' + number(page.evicted) + ' 行不在搜索范围内。'
+      : page ? '修改搜索条件，或按 Esc 查看最新日志。' : '按 Esc 查看最新日志。');
+    $('emptyAction').hidden = $('emptyOpen').hidden = $('emptyExample').hidden = true;
+  } else {
+    const [title, description] = emptyState();
+    text('emptyTitle', title);
+    text('emptyText', description);
+  }
+}
+export function updateFrame(f, request) {
+  if (request.generation !== generation) return;
+  version = f.version;
+  stats = f.stats;
+  text('rxSummary', `RX ${bytes(stats.rx)}`);
+  text('txSummary', `TX ${bytes(stats.tx)}`);
+  text('bufferStats', `缓冲 ${number(stats.lines)} / 10,000 行 · ${bytes(stats.memory)}`);
+  text(
+    'dropStats',
+    `淘汰 ${number(stats.evicted)} · 丢弃 ${bytes(stats.droppedBytes)}` +
+      (stats.suppressed ? ` · 跳过 ${stats.suppressed} 次触发` : '')
+  );
+  $('dropStats').classList.toggle('loss', !!(stats.droppedBytes || stats.suppressed));
+  $('dropStats').title = $('dropStats').textContent;
+  $('bufferStats').title = $('bufferStats').textContent;
+  if (paused || request.args[3]) return;
+  epoch = f.epoch;
+  if (f.delta) {
+    const cut = f.firstId - lines[0].id;
+    lines.splice(0, cut);
+    for (let i = 0; i < cut; i++) $('rows').firstChild.remove();
+    lines.push(...f.lines);
+  } else {
+    lines = f.lines;
+  }
+  partial = f.partial;
+  partialHex = f.partialHex;
+  partialRule = f.partialRule || '';
+  draw(f.lines, f.delta);
+}
+export function updateRecorder(r) {
+  if (recording !== r.active) {
+    recording = r.active;
+    text('recordLabel', recording ? '停止' : '录制');
+    $('record').classList.toggle('recording', recording);
+    press('record', recording);
+    const label = recording ? '停止录制' : '录制原始字节';
+    $('record').setAttribute('aria-label', label);
+    $('record').title = label + (document.documentElement.dataset.os === 'darwin' ? '  ⌘R' : '  Ctrl+R');
+  }
+  $('recordState').hidden = !r.path;
+  $('recordState').classList.toggle('active', r.active);
+  const file = r.path.split(/[/\\]/).at(-1);
+  text('recordState', `${r.active ? '录制中' : '已停止'} · ${bytes(r.bytes)} · ${file}`);
+  const sidecar = r.index ? ' · 同时保留 ' + r.index : '';
+  if (sidecar) $('recordState').textContent += sidecar;
+  $('recordState').title = r.path + sidecar;
+  $('recordAlert').hidden = !r.error && !r.dropped;
+  text(
+    'recordAlert',
+    [r.error, r.dropped ? `未落盘 ${number(r.dropped)} B` : ''].filter(Boolean).join(' · ')
+  );
+}
+
+function pagination() {
+  const n = lines.length,
+    first = lines[0]?.id || 0,
+    last = lastID();
+  const count = page?.count ?? stats.lines;
+  const offset = page?.offset ?? count - n;
+  $('older').disabled = !n || !!snapshot || offset <= 0;
+  $('newer').disabled = !page || offset + n >= count;
+  let label = n ? `第 ${number(first)}–${number(last)} 行` : '0 行';
+  if (page && $('filter').value)
+    label = n ? `匹配 ${number(offset + 1)}–${number(offset + n)} / ${number(count)} 行` : '0 条匹配';
+  text('pageStatus', label);
+}
+function pause(label = '已暂停显示，接收和捕获继续') {
+  const wasLive = !paused;
+  paused = true;
+  if (wasLive) reading.remember();
+  text('pauseLabel', '恢复');
+  icon($('pause'), 'play');
+  press('pause', true);
+  $('pause').setAttribute('aria-label', '恢复显示');
+  press('follow', false);
+  text('reviewText', label);
+  $('reviewBar').hidden = false;
+  if (wasLive) updateEmpty();
+}
+function invalidate() {
+  generation++;
+  sequence++;
+  clearTimeout(timer);
+  pending = null;
+  matchIndex = -1;
+  $('filter').removeAttribute('aria-invalid');
+}
+export function resume() {
+  invalidate();
+  paused = false;
+  version = 0;
+  snapshot = null;
+  page = null;
+  text('logTitle', '终端');
+  $('filter').value = '';
+  $('filter').disabled = false;
+  text('pauseLabel', '暂停');
+  icon($('pause'), 'pause');
+  press('pause', false);
+  $('pause').setAttribute('aria-label', '暂停显示');
+  press('follow', true);
+  $('reviewBar').hidden = true;
+}
+export function resetView() {
+  resume();
+  lines = [];
+  partial = partialHex = '';
+  draw([]);
+}
+function togglePause() {
+  if (paused) resume();
+  else pause();
+}
+export async function applyView({ format: next, follow, search, lineId }) {
+  if (search || lineId) {
+    const q = search || { around: lineId };
+    const result = await call('Search', q);
+    resume();
+    if (next) format(next);
+    if (search) {
+      $('filter').value = search.text;
+      press('regex', !!search.regex);
+      press('case', !!search.case);
+    }
+    pause('正在回看历史日志');
+    showPage(result, q, sequence, 0);
+    return;
+  }
+  if (follow === true) resume();
+  else if (follow === false && !paused) pause();
+  if (next) format(next);
+}
+export function terminalState() {
+  return {
+    format: mode,
+    follow: !paused,
+    captureId: snapshot?.id || 0,
+    filter: $('filter').value,
+    regex: mode !== 'hex' && pressed('regex'),
+    case: pressed('case'),
+    lineId: Number($('rows').querySelector('.anchor')?.dataset.line || 0),
+    matches: page?.query.text ? page.count : 0,
+    sendMode: $('sendMode').value,
+    ending: $('ending').value,
+  };
+}
+function locate(lineID) {
+  const target = $('rows').querySelector(`[data-line="${lineID}"]`);
+  if (target) {
+    $('rows').querySelector('.anchor')?.classList.remove('anchor');
+    target.classList.add('anchor');
+    if (page?.query.text) {
+      const current = $('rows').querySelector('[data-context][tabindex="0"]');
+      if (current) current.tabIndex = -1;
+      target.querySelector('.number').tabIndex = 0;
+    }
+    reading.center(target);
+  }
+}
+const captureLabel = (c) => `快照 #${c.id} · ${c.rule} · 触发行 ${c.triggerId}`;
+export function inspectCapture(c) {
+  invalidate();
+  pause(captureLabel(c));
+  text('logTitle', '故障上下文');
+  $('filter').value = '';
+  $('filter').disabled = true;
+  page = null;
+  snapshot = c;
+  partial = partialHex = '';
+  lines = c.lines;
+  draw(lines);
+  locate(c.triggerId);
+}
+export function refreshCapture(c) {
+  if (!snapshot || snapshot.complete || snapshot.reason) return;
+  if (snapshot.id !== c.id) {
+    text('reviewText', `${captureLabel(snapshot)} · 已冻结，重新选择此快照可更新`);
+    return;
+  }
+  // Keep existing row nodes and the reader's anchor while the postlude arrives.
+  const added = c.lines.slice(lines.length);
+  snapshot = c;
+  text('reviewText', captureLabel(c));
+  if (!added.length) return;
+  lines = c.lines;
+  draw(added, true);
+  reading.restore();
+}
+
+function scheduleSearch(cursor = {}, delay = 0, step = 0) {
+  clearTimeout(timer);
+  pending = null;
+  matchIndex = -1;
+  $('filter').removeAttribute('aria-invalid');
+  const query = $('filter').value;
+  if (!query && !Object.keys(cursor).length) {
+    resume();
+    return;
+  }
+  pause(query ? '正在搜索缓冲区…' : '正在回看历史日志');
+  const serial = ++sequence;
+  const q = {
+    text: query,
+    hex: mode === 'hex',
+    regex: mode !== 'hex' && pressed('regex'),
+    case: pressed('case'),
+    ...cursor,
+  };
+  timer = setTimeout(() => {
+    pending = { serial, q, step };
+    runSearch().catch(report);
+  }, delay);
+}
+async function runSearch() {
+  if (searching) return;
+  searching = true;
+  try {
+    while (pending) {
+      const { serial, q, step } = pending;
+      pending = null;
+      let result;
+      try {
+        result = await call('Search', q);
+      } catch (error) {
+        if (serial === sequence) {
+          $('filter').setAttribute('aria-invalid', 'true');
+          text('reviewText', '搜索失败，保留上次视图');
+          report(error);
+        }
+        continue;
+      }
+      if (serial !== sequence) continue;
+      clearNotice();
+      if (!result.lines.length && (q.before || q.after)) {
+        text('reviewText', '该页已移出缓冲区，请返回实时视图。');
+        $('older').disabled = $('newer').disabled = true;
+        continue;
+      }
+      showPage(result, q, serial, step);
+    }
+  } finally {
+    searching = false;
+  }
+}
+
+function showPage(result, q, serial, step) {
+  page = result;
+  page.query = q;
+  page.serial = serial;
+  lines = page.lines;
+  partial = partialHex = '';
+  draw(lines);
+  log.scrollTop = q.after || q.text ? 0 : log.scrollHeight;
+  if (q.around) locate(q.around);
+  if (q.text) {
+    text('reviewText', searchScope(page) + (lines.length ? ' · F3 跳转匹配行' : ' · 0 条匹配'));
+    if (step) moveMatch(step);
+  }
+}
+
+function moveMatch(step) {
+  if (!page?.query.text || !lines.length || page.serial !== sequence) return;
+  const next = matchIndex < 0 ? (step > 0 ? 0 : lines.length - 1) : matchIndex + step;
+  if (next >= lines.length || next < 0) {
+    const ahead = step > 0;
+    if (ahead ? $('newer').disabled : $('older').disabled) {
+      notify(ahead ? '已到最后一条匹配' : '已到第一条匹配');
+      return;
+    }
+    const cursor = ahead ? { after: lastID() } : { before: lines[0].id };
+    scheduleSearch({ ...cursor, until: page.until }, 0, step);
+    return;
+  }
+  matchIndex = next;
+  locate(lines[next].id);
+  text(
+    'reviewText',
+    '匹配 ' + number(page.offset + next + 1) + ' / ' + number(page.count) + ' · 按 Enter 查看上下文'
+  );
+}
+
+function format(next) {
+  if (mode === next) return;
+  mode = next;
+  selectSegment($(mode));
+  $('case').hidden = $('regex').hidden = mode === 'hex';
+  $('filter').placeholder = mode === 'hex' ? '搜索字节，如 0D 0A' : '搜索日志';
+  if ($('filter').value) scheduleSearch();
+  const anchor = $('rows').querySelector('.anchor')?.dataset.line;
+  draw(lines);
+  if (anchor) $('rows').querySelector(`[data-line="${anchor}"]`).classList.add('anchor');
+  reading.restore();
+}
+
+function inspectMatch(e) {
+  if (matchIndex < 0) return false;
+  e.preventDefault();
+  $('rows').querySelector('.anchor [data-context]').click();
+  return true;
+}
+
+export function initTerminal() {
+  click('pause', togglePause);
+  click('follow', togglePause);
+  click('resume', resume);
+  click('clear', async () => {
+    await call('Clear');
+    resetView();
+  });
+  click('ascii', () => format('ascii'));
+  click('hex', () => format('hex'));
+  click('older', () => scheduleSearch({ before: lines[0].id, until: page?.until || lastID() }));
+  click('newer', () => scheduleSearch({ after: lastID(), until: page.until }));
+  click('rows', (e) => {
+    const around = +e.target.dataset.context;
+    if (!around) return;
+    $('filter').value = '';
+    scheduleSearch({ around, until: page.until });
+    log.focus({ preventScroll: true });
+  });
+  on('filter', 'input', () => scheduleSearch({}, 160));
+  on('filter', 'keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && !inspectMatch(e)) scheduleSearch();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      clearNotice();
+      resume();
+    }
+  });
+  for (const id of ['case', 'regex']) {
+    click(id, () => {
+      press(id, !pressed(id));
+      if ($('filter').value) scheduleSearch();
+      $('filter').focus();
+    });
+  }
+  log.addEventListener(
+    'wheel',
+    (e) => {
+      if (e.deltaY < 0 && !paused && log.scrollTop > 0) pause();
+    },
+    { passive: true }
+  );
+  log.addEventListener('keydown', (e) => {
+    if (e.target === log && e.key === 'Enter' && !e.isComposing && inspectMatch(e)) return;
+    if (['PageUp', 'ArrowUp', 'Home'].includes(e.key) && !paused && lines.length) pause();
+    if (e.key === 'End' && paused) resume();
+  });
+  log.addEventListener('pointerdown', (e) => {
+    if (e.offsetX >= log.clientWidth && !paused && lines.length) pause();
+  });
+  document.addEventListener('selectionchange', () => {
+    const s = getSelection();
+    if (s && !s.isCollapsed && log.contains(s.anchorNode) && !paused) pause();
+  });
+  document.addEventListener('transport', updateEmpty);
+  document.addEventListener('panels', updateEmpty);
+  document.addEventListener('viewchange', reading.restore);
+  document.addEventListener('connected-request', resume);
+  new ResizeObserver(() => {
+    if (!paused && lines.length) log.scrollTop = log.scrollHeight;
+  }).observe(log);
+  click('record', async () => {
+    clearNotice();
+    $('record').disabled = true;
+    try {
+      if (recording) await call('StopRecording');
+      else await call('Record');
+    } finally {
+      $('record').disabled = false;
+    }
+  });
+  click('emptyOpen', () => $('openLog').click());
+  click('emptyExample', async () => {
+    await call('OpenExample');
+    clearNotice();
+    resetView();
+  });
+  window.mygo.on('mygo:file-drop', async ({ paths }) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (paths.length !== 1) {
+      report('一次只能打开一个日志文件。');
+      return;
+    }
+    if ($('openLog').disabled) {
+      report('请先停止当前连接、录制或读取任务。');
+      return;
+    }
+    const name = paths[0].split(/[/\\]/).at(-1);
+    if (
+      (stats.lines || partialHex) &&
+      !(await confirmAction('打开本地日志', `使用“${name}”替换当前日志？故障快照将保留。`, '打开'))
+    )
+      return;
+    try {
+      await call('OpenDropped', paths[0]);
+      clearNotice();
+      resetView();
+    } catch (err) {
+      report(err);
+    }
+  });
+  click('openLog', async () => {
+    if (
+      (stats.lines || partialHex) &&
+      !(await confirmAction(
+        '打开本地日志',
+        '读取文件会替换当前日志缓冲区，已捕获的快照继续保留。',
+        '选择文件'
+      ))
+    )
+      return;
+    clearNotice();
+    if (await call('OpenLog')) resetView();
+  });
+  click('highlight', () => {
+    $('highlightText').value = prefs.highlights.join('\n');
+    $('highlightDialog').showModal();
+  });
+  click('saveHighlight', async () => {
+    const highlights = $('highlightText')
+      .value.split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    await save({ highlights });
+    $('highlightDialog').close();
+    if (paused && !snapshot && lines.length)
+      scheduleSearch({ before: lastID() + 1, until: page?.until || lastID() });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'F3' && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      if (!$('filter').disabled) $('filter').focus();
+      if ($('filter').value) moveMatch(e.shiftKey ? -1 : 1);
+    }
+    if (e.key === 'Escape' && paused && !document.querySelector('dialog[open]') && !e.defaultPrevented)
+      resume();
+  });
+  pagination();
+}

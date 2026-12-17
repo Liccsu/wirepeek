@@ -1,0 +1,768 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Liccsu/wirepeek/internal/stream"
+	"github.com/Liccsu/wirepeek/internal/transport"
+)
+
+type Stats struct {
+	RX           uint64 `json:"rx"`
+	TX           uint64 `json:"tx"`
+	DroppedBytes uint64 `json:"droppedBytes"`
+	Evicted      uint64 `json:"evicted"`
+	Lines        int    `json:"lines"`
+	Memory       int    `json:"memory"`
+	Suppressed   uint64 `json:"suppressed"`
+}
+type CaptureSummary = stream.CaptureSummary
+
+type CaptureIndex struct {
+	Captures     []CaptureSummary `json:"captures"`
+	LastID       uint64           `json:"lastId"`
+	Cursor       Cursor           `json:"cursor"`
+	Suppressed   uint64           `json:"suppressed"`
+	DroppedBytes uint64           `json:"droppedBytes"`
+}
+type Frame struct {
+	Version     uint64           `json:"version"`
+	Epoch       uint64           `json:"epoch"`
+	FirstID     uint64           `json:"firstId"`
+	Delta       bool             `json:"delta"`
+	Lines       []stream.Line    `json:"lines"`
+	Partial     string           `json:"partial"`
+	PartialHex  string           `json:"partialHex"`
+	PartialRule string           `json:"partialRule,omitempty"`
+	Stats       Stats            `json:"stats"`
+	Captures    []CaptureSummary `json:"captures"`
+	highlights  []*regexp.Regexp
+}
+type View struct {
+	Frame     *Frame           `json:"frame"`
+	Status    transport.Status `json:"status"`
+	Recording Recording        `json:"recording"`
+}
+type packet struct {
+	data     []byte
+	replay   segment
+	received time.Time
+	gap      uint64
+	reset    uint64
+	boundary string
+	meta     map[string]string
+	command  func(*worker)
+	query    bool
+	ack      chan struct{}
+}
+type worker struct {
+	changed             chan struct{} // Shared, one-shot wakeup for log waiters.
+	linkEnd             string
+	ring                *stream.Ring
+	framer              stream.Framer
+	detector            *stream.Detector
+	seq, version, epoch uint64
+	generation          uint64
+	nextGap             uint64
+	reset               uint64
+	nextSession         string
+	received            time.Time
+	stamp               string
+	meta                map[string]string
+	highlights          []*regexp.Regexp
+}
+
+func newLogRing() *stream.Ring { return stream.NewRing(10000, 16<<20) }
+
+func (w *worker) clear(reason string) {
+	w.linkEnd = ""
+	w.ring = newLogRing()
+	w.framer = stream.Framer{}
+	w.detector.Boundary(reason)
+	w.nextGap, w.nextSession = 0, ""
+	w.generation++
+	w.epoch++
+}
+
+func (w *worker) line(b []byte, continued bool) stream.Line {
+	w.seq++
+	if w.stamp == "" && !w.received.IsZero() {
+		w.stamp = w.received.Format("15:04:05.000")
+	}
+	l := stream.MakeLineAt(w.seq, b, continued, w.stamp)
+	l.Gap, l.Session = w.nextGap, w.nextSession
+	w.nextGap, w.nextSession = 0, ""
+	return l
+}
+
+type Engine struct {
+	input           chan packet
+	done            chan struct{}
+	frame           atomic.Pointer[Frame]
+	status          atomic.Pointer[transport.Status]
+	configured      atomic.Pointer[transport.Config]
+	record          atomic.Pointer[recorder]
+	rx, tx, dropped atomic.Uint64
+	control         sync.Mutex
+	cancel          context.CancelFunc
+	sessionDone     chan struct{}
+	linkMu          sync.Mutex
+	link            *connection
+	writeMu         sync.Mutex
+	open            transport.OpenFunc
+	closed          bool
+	searching       atomic.Bool
+}
+type connection struct {
+	transport.Link
+	config   transport.Config // protected by linkMu once published
+	once     sync.Once
+	closeErr error
+	failure  atomic.Pointer[string]
+}
+
+func (c *connection) Close() error {
+	c.once.Do(func() { c.closeErr = c.Link.Close() })
+	return c.closeErr
+}
+
+func New() *Engine { return NewWithOpen(transport.Open) }
+func NewWithOpen(open transport.OpenFunc) *Engine {
+	e := &Engine{input: make(chan packet, 256), done: make(chan struct{}), open: open}
+	e.status.Store(&transport.Status{State: "DISCONNECTED"})
+	e.frame.Store(&Frame{Lines: []stream.Line{}, Captures: []CaptureSummary{}})
+	go e.process()
+	return e
+}
+func (e *Engine) setStatus(s transport.Status) {
+	for {
+		prev := e.status.Load()
+		next := s
+		if (next.State == "LISTENING" || next.State == "CONNECTING") && next.Error == "" {
+			next.Error = prev.Error
+		}
+		if next.State == "" {
+			next = *prev
+			next.Target = s.Target
+		} else if next.State == "CONNECTED" && next.Target == "" {
+			next.Target = prev.Target
+		}
+		if len(next.Target) > 8192 {
+			next.Target = next.Target[len(next.Target)-8192:]
+		}
+		next.At = time.Now().Format(time.RFC3339Nano)
+		if e.status.CompareAndSwap(prev, &next) {
+			return
+		}
+	}
+}
+func (e *Engine) Connect(c transport.Config) error {
+	return e.Open(c, true)
+}
+
+// Open leaves an existing link, listener, import or retry untouched unless
+// replacement was explicitly requested.
+func (e *Engine) Open(c transport.Config, replace bool) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	e.control.Lock()
+	defer e.control.Unlock()
+	if e.closed {
+		return fmt.Errorf("engine closed")
+	}
+	if s := e.status.Load(); !replace && (s.State != "DISCONNECTED" || s.RetryAt != 0) {
+		return fmt.Errorf("LINK_BUSY: %s %s", s.State, s.Endpoint)
+	}
+	e.stop()
+	e.configured.Store(&c)
+	ctx, cancel := context.WithCancel(context.Background())
+	e.cancel = cancel
+	e.sessionDone = make(chan struct{})
+	// A manual connect starts a new session: drop the previous link's error
+	// instead of carrying it into the status bar.
+	e.status.Store(&transport.Status{State: "CONNECTING", Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
+	go e.session(ctx, c, e.sessionDone)
+	return nil
+}
+
+// Configuration returns the last requested link, even after a failed dial.
+// Poll reports the actual state independently.
+func (e *Engine) Configuration() (transport.Config, bool) {
+	c := e.configured.Load()
+	if c == nil {
+		return transport.Config{}, false
+	}
+	return *c, true
+}
+
+func (e *Engine) Disconnect() {
+	e.control.Lock()
+	defer e.control.Unlock()
+	e.stop()
+	if !e.closed {
+		// Publish the final fragment and any truncated capture before returning.
+		e.dispatchLocked(func(*worker) {}, true)
+	}
+}
+func (e *Engine) stop() {
+	if e.cancel != nil {
+		e.cancel()
+		<-e.sessionDone
+		e.cancel = nil
+	}
+}
+func (e *Engine) Close() {
+	e.control.Lock()
+	defer e.control.Unlock()
+	if e.closed {
+		return
+	}
+	e.closed = true
+	e.stop()
+	if r := e.record.Load(); r != nil {
+		r.close()
+	}
+	close(e.input)
+	<-e.done
+}
+func (e *Engine) session(ctx context.Context, c transport.Config, done chan struct{}) {
+	defer close(done)
+	endpoint := c.Metadata()["endpoint"]
+	for {
+		var resets atomic.Uint64
+		report := e.setStatus
+		if c.Kind == "rtt" {
+			report = func(s transport.Status) {
+				e.setStatus(s)
+				if s.TargetReset {
+					// Preserve ordering with already queued bytes. If the queue
+					// is full, the next accepted read carries the same generation.
+					id := resets.Add(1)
+					select {
+					case e.input <- packet{reset: id}:
+					default:
+					}
+				}
+			}
+		}
+		raw, err := e.open(ctx, c, report)
+		var link *connection
+		var gap uint64
+		if raw != nil {
+			link = &connection{Link: raw, config: c}
+		}
+		if err == nil && ctx.Err() == nil {
+			e.linkMu.Lock()
+			e.link = link
+			e.linkMu.Unlock()
+			meta := c.Metadata()
+			if peer, ok := raw.(interface{ RemoteAddr() net.Addr }); ok {
+				meta["peer"] = peer.RemoteAddr().String()
+			}
+			e.input <- packet{boundary: "new connection", meta: meta, reset: resets.Load()}
+			e.setStatus(transport.Status{State: "CONNECTED", Endpoint: endpoint, Peer: meta["peer"]})
+			gap, err = e.read(ctx, link, &resets)
+			if failure := link.failure.Load(); failure != nil {
+				err = errors.Join(err, errors.New(*failure))
+			}
+			e.linkMu.Lock()
+			c = link.config
+			e.link = nil
+			e.linkMu.Unlock()
+		} else if link != nil {
+			err = errors.Join(err, link.Close())
+		}
+		if ctx.Err() != nil {
+			var closeMessage string
+			if link != nil && link.closeErr != nil && !errors.Is(link.closeErr, net.ErrClosed) {
+				closeMessage = transport.Describe(link.closeErr)
+			}
+			e.setStatus(transport.Status{State: "DISCONNECTED", Endpoint: endpoint, Error: closeMessage})
+			e.input <- packet{boundary: "manual disconnect", gap: gap}
+			return
+		}
+		message := transport.Describe(err)
+		retry := c.Reconnect || (c.Kind == "tcp-server" && link != nil)
+		status := transport.Status{State: "DISCONNECTED", Endpoint: endpoint, Error: message}
+		delay := time.Duration(c.ReconnectMS) * time.Millisecond
+		if retry {
+			status.RetryAt = time.Now().Add(delay).UnixMilli()
+		}
+		e.setStatus(status)
+		e.input <- packet{boundary: message, gap: gap}
+		if !retry {
+			return
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			e.setStatus(transport.Status{State: "DISCONNECTED", Endpoint: endpoint})
+			return
+		case <-timer.C:
+		}
+		// Keep the last failure visible while attempting a reconnect.
+		e.setStatus(transport.Status{State: "CONNECTING", Endpoint: endpoint, Error: message})
+	}
+}
+
+func (e *Engine) SetReconnect(enabled bool) error {
+	e.linkMu.Lock()
+	defer e.linkMu.Unlock()
+	if e.link == nil {
+		return fmt.Errorf("DISCONNECTED: 连接已断开")
+	}
+	if e.link.config.Kind == "tcp-server" {
+		return fmt.Errorf("TCP 服务端在客户端退出后自动重新监听")
+	}
+	e.link.config.Reconnect = enabled
+	updated := e.link.config
+	e.configured.Store(&updated)
+	return nil
+}
+
+func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.Uint64) (uint64, error) {
+	stop := make(chan struct{})
+	closed := make(chan error, 1)
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-stop:
+		}
+		closed <- link.Close()
+	}()
+	buf := make([]byte, 32768)
+	var lost, lastReset uint64
+	start := newConnection
+	for {
+		n, err := link.Read(buf)
+		if n > 0 {
+			received := time.Now()
+			b := append([]byte(nil), buf[:n]...)
+			e.rx.Add(uint64(n))
+			reset := resets.Load()
+			if start == 0 && lastReset != reset {
+				start = targetReset
+			}
+			if r := e.record.Load(); r != nil {
+				r.offer(b, start)
+			}
+			start, lastReset = 0, reset
+			select {
+			case e.input <- packet{data: b, received: received, gap: lost, reset: reset}:
+				lost = 0
+			default:
+				e.dropped.Add(uint64(n))
+				lost += uint64(n)
+			}
+		}
+		if err != nil || ctx.Err() != nil {
+			close(stop)
+			closeErr := <-closed
+			if closeErr == net.ErrClosed {
+				closeErr = nil
+			}
+			return lost, errors.Join(err, closeErr)
+		}
+	}
+}
+func (e *Engine) Send(text, mode, ending string) error {
+	return e.send(context.Background(), text, mode, ending, nil)
+}
+
+func (e *Engine) send(ctx context.Context, text, mode, ending string, receipt *Receipt) error {
+	if !e.writeMu.TryLock() {
+		return fmt.Errorf("TX_BUSY: write or exchange in progress")
+	}
+	defer e.writeMu.Unlock()
+	return e.sendLocked(ctx, text, mode, ending, receipt)
+}
+
+func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, receipt *Receipt) error {
+	b, err := stream.Encode(text, mode, ending)
+	if err != nil {
+		return err
+	}
+	e.linkMu.Lock()
+	link := e.link
+	e.linkMu.Unlock()
+	if link == nil {
+		return fmt.Errorf("DISCONNECTED: connect before sending")
+	}
+	if receipt != nil {
+		receipt.Cursor, err = e.Mark()
+		if err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for len(b) > 0 {
+		n, err := link.Write(b)
+		e.tx.Add(uint64(n))
+		if receipt != nil {
+			receipt.Bytes += n
+		}
+		b = b[n:]
+		if err != nil {
+			message := "send: " + transport.Describe(err)
+			link.failure.Store(&message)
+			return errors.Join(errors.New(message), link.Close())
+		}
+		if n == 0 {
+			message := io.ErrShortWrite.Error()
+			link.failure.Store(&message)
+			return errors.Join(io.ErrShortWrite, link.Close())
+		}
+	}
+	return nil
+}
+func (e *Engine) SetSignals(dtr, rts bool) error {
+	if !e.writeMu.TryLock() {
+		return fmt.Errorf("TX_BUSY")
+	}
+	defer e.writeMu.Unlock()
+	e.linkMu.Lock()
+	link := e.link
+	e.linkMu.Unlock()
+	if link == nil {
+		return fmt.Errorf("connect a serial port first")
+	}
+	p, ok := link.Link.(interface {
+		SetDTR(bool) error
+		SetRTS(bool) error
+	})
+	if !ok {
+		return fmt.Errorf("connect a serial port first")
+	}
+	if err := p.SetDTR(dtr); err != nil {
+		return fmt.Errorf("DTR: %s", transport.Describe(err))
+	}
+	var signalErr error
+	if err := p.SetRTS(rts); err != nil {
+		signalErr = fmt.Errorf("DTR 已更新，RTS: %s", transport.Describe(err))
+	}
+	e.linkMu.Lock()
+	link.config.DTR = dtr
+	if signalErr == nil {
+		link.config.RTS = rts
+	}
+	applied := link.config
+	if e.link == link {
+		e.configured.Store(&applied)
+	}
+	e.linkMu.Unlock()
+	metaErr := e.command(func(w *worker) {
+		e.linkMu.Lock()
+		current := e.link == link
+		e.linkMu.Unlock()
+		if current {
+			w.meta = applied.Metadata()
+		}
+	})
+	return errors.Join(signalErr, metaErr)
+}
+func (e *Engine) Poll(version uint64) View {
+	return e.Update(version, 0, 0, false)
+}
+
+// Snapshot returns the current immutable frame without UI decoration.
+// The slices must only be read. Use SearchLogs for owned line headers.
+func (e *Engine) Snapshot() Frame { return *e.frame.Load() }
+
+// Update runs on the caller goroutine. A slow WebView may skip any number of
+// frames. Send the tail from scratch only when its cursor has fallen off.
+func (e *Engine) Update(version, cursor, epoch uint64, paused bool) View {
+	f := e.frame.Load()
+	v := View{Status: *e.status.Load()}
+	if version == 0 || f.Version != version {
+		frame := *f
+		if paused {
+			frame.Lines = nil
+			frame.Partial, frame.PartialHex, frame.PartialRule = "", "", ""
+		} else {
+			if version != 0 && cursor != 0 && epoch == f.Epoch && f.FirstID != 0 && cursor >= f.FirstID-1 && cursor <= f.Lines[len(f.Lines)-1].ID {
+				frame.Delta = true
+				frame.Lines = f.Lines[cursor+1-f.FirstID:]
+			}
+			if len(f.highlights) > 0 && len(frame.Lines) > 0 {
+				frame.Lines = append([]stream.Line(nil), frame.Lines...)
+				highlight(frame.Lines, f.highlights)
+			}
+		}
+		v.Frame = &frame
+	}
+	if r := e.record.Load(); r != nil {
+		v.Recording = r.status()
+	}
+	return v
+}
+
+// CaptureIndex is ordered with Mark and WaitForLog. Reading the last UI frame
+// here would allow a previously observed fault to pass the next test's gate.
+func (e *Engine) CaptureIndex() (CaptureIndex, error) {
+	var index CaptureIndex
+	err := e.dispatch(func(w *worker) {
+		index.Captures, index.LastID = w.detector.Summaries()
+		index.Cursor = Cursor{w.seq, w.framer.PendingBytes(), w.generation}
+		index.Suppressed = w.detector.Suppressed
+		index.DroppedBytes = e.dropped.Load()
+	}, true)
+	return index, err
+}
+
+func (e *Engine) Capture(id uint64) (stream.Capture, error) {
+	var c stream.Capture
+	var ok bool
+	err := e.dispatch(func(w *worker) { c, ok = w.detector.Capture(id) }, true)
+	if err != nil {
+		return stream.Capture{}, err
+	}
+	if !ok {
+		return stream.Capture{}, fmt.Errorf("capture %d expired or missing", id)
+	}
+	return c, nil
+}
+func (e *Engine) Rules(rules []stream.Rule) error {
+	d, err := stream.NewDetector(rules)
+	if err != nil {
+		return err
+	}
+	return e.command(func(w *worker) { w.detector.ReplaceRules(d) })
+}
+func (e *Engine) Highlights(patterns []string) error {
+	if len(patterns) > 16 {
+		return fmt.Errorf("at most 16 highlight rules")
+	}
+	rules := make([]*regexp.Regexp, 0, len(patterns))
+	for _, p := range patterns {
+		if len(p) > 512 {
+			return fmt.Errorf("highlight regex exceeds 512 bytes")
+		}
+		r, err := regexp.Compile(p)
+		if err != nil {
+			return err
+		}
+		rules = append(rules, r)
+	}
+	return e.command(func(w *worker) { w.highlights = rules; w.epoch++ })
+}
+func (e *Engine) Clear() error {
+	return e.command(func(w *worker) { w.clear("日志已清空") })
+}
+func (e *Engine) History(before uint64) ([]stream.Line, error) {
+	page, err := e.Search(Query{Before: before})
+	return page.Lines, err
+}
+func boundLines(lines []stream.Line, budget int) []stream.Line {
+	start := len(lines)
+	for i := len(lines) - 1; i >= 0; i-- {
+		budget -= len(lines[i].Text) + len(lines[i].Hex)
+		if budget < 0 {
+			break
+		}
+		start = i
+	}
+	return lines[start:]
+}
+func highlight(lines []stream.Line, rules []*regexp.Regexp) {
+	for i := range lines {
+		for _, r := range rules {
+			if r.MatchString(lines[i].Text) {
+				lines[i].Highlight = true
+				break
+			}
+		}
+	}
+}
+func (e *Engine) command(fn func(*worker)) error {
+	return e.dispatch(fn, false)
+}
+
+func (e *Engine) dispatch(fn func(*worker), query bool) error {
+	e.control.Lock()
+	defer e.control.Unlock()
+	if e.closed {
+		return fmt.Errorf("engine closed")
+	}
+	e.dispatchLocked(fn, query)
+	return nil
+}
+
+func (e *Engine) dispatchLocked(fn func(*worker), query bool) {
+	done := make(chan struct{})
+	e.input <- packet{command: fn, query: query, ack: done}
+	<-done
+}
+func (e *Engine) StartRecording(path string) error {
+	return e.startRecording(func() (*recorder, error) { return newRecorder(path) })
+}
+
+func (e *Engine) StartRecordingAt(root *os.Root, name string) error {
+	return e.startRecording(func() (*recorder, error) {
+		// The MCP command closes its root as soon as this method returns.
+		dir, err := root.OpenRoot(filepath.Dir(name))
+		if err != nil {
+			return nil, fmt.Errorf("raw log: %w", err)
+		}
+		return newRecorderAt(dir, filepath.Base(name))
+	})
+}
+
+func (e *Engine) startRecording(create func() (*recorder, error)) error {
+	e.control.Lock()
+	defer e.control.Unlock()
+	if e.closed {
+		return fmt.Errorf("engine closed")
+	}
+	if prev := e.record.Load(); prev != nil && prev.active.Load() {
+		return fmt.Errorf("recording already active")
+	}
+	if e.status.Load().State == "IMPORTING" {
+		return fmt.Errorf("读取日志期间无法录制")
+	}
+	r, err := create()
+	if err != nil {
+		return err
+	}
+	if prev := e.record.Swap(r); prev != nil {
+		prev.close()
+	}
+	return nil
+}
+func (e *Engine) StopRecording() {
+	// Draining the old recorder must not hold the session-control lock.
+	// close is idempotent and the recorder pointer remains valid after a swap.
+	if r := e.record.Load(); r != nil {
+		r.close()
+	}
+}
+func (e *Engine) process() {
+	defer close(e.done)
+	d, err := stream.NewDetector(stream.DefaultRules)
+	if err != nil {
+		panic(err)
+	}
+	w := &worker{ring: newLogRing(), detector: d}
+	emit := func(b []byte, continued bool) {
+		l := w.line(b, continued)
+		l.Trigger = w.detector.AddAt(l, w.meta, w.received)
+		w.ring.Add(l)
+	}
+	dirty := true
+	var lastTX, lastDropped uint64
+	publish := func() {
+		if !dirty && lastTX == e.tx.Load() && lastDropped == e.dropped.Load() {
+			return
+		}
+		dirty = false
+		lastTX = e.tx.Load()
+		lastDropped = e.dropped.Load()
+		w.version++
+		summaries, _ := w.detector.Summaries()
+		lines := boundLines(w.ring.Tail(400), 256<<10)
+		var firstID uint64
+		if len(lines) > 0 {
+			firstID = lines[0].ID
+		}
+		partial := w.framer.Preview()
+		var rule string
+		if partial != "" {
+			rule = w.detector.Preview(partial)
+		}
+		e.frame.Store(&Frame{
+			Version: w.version, Epoch: w.epoch, FirstID: firstID, Lines: lines, highlights: w.highlights,
+			Partial: partial, PartialHex: w.framer.PreviewHex(), PartialRule: rule,
+			Stats:    Stats{e.rx.Load(), e.tx.Load(), e.dropped.Load(), w.ring.Evicted, w.ring.Len(), w.ring.Bytes(), w.detector.Suppressed},
+			Captures: summaries,
+		})
+	}
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case p, ok := <-e.input:
+			dirty = dirty || !p.query
+			// Wake all readers without sending any data or waiting on them.
+			// Their scan command will run after this packet has been ingested.
+			if !p.query && w.changed != nil {
+				close(w.changed)
+				w.changed = nil
+			}
+			if !ok {
+				w.framer.Flush(emit)
+				w.detector.Boundary("application closed")
+				publish()
+				return
+			}
+			if p.command != nil {
+				p.command(w)
+				if !p.query {
+					publish()
+				}
+				if p.ack != nil {
+					close(p.ack)
+				}
+				continue
+			}
+			if p.gap > 0 {
+				w.generation++
+				w.detector.Boundary(fmt.Sprintf("INGEST_GAP: %d bytes", p.gap))
+				// A fragment before a dropped block cannot complete a crash window.
+				w.framer.Flush(func(b []byte, _ bool) { w.ring.Add(w.line(b, true)) })
+				w.nextGap += p.gap
+			}
+			if p.boundary != "" {
+				w.framer.Flush(emit)
+				w.detector.Boundary(p.boundary)
+				w.linkEnd = ""
+				if p.meta == nil && w.meta != nil && w.meta["transport"] != "file" {
+					w.linkEnd = p.boundary
+				}
+				w.meta = p.meta
+				w.reset = p.reset
+				if p.meta != nil {
+					w.generation++
+				}
+				if p.meta != nil && w.ring.Len() > 0 {
+					w.nextSession = p.meta["transport"] + " · " + p.meta["endpoint"]
+				}
+				publish()
+				if p.ack != nil {
+					close(p.ack)
+				}
+				continue
+			}
+			if p.replay != 0 || (p.reset > w.reset && w.meta["transport"] == "rtt") {
+				w.generation++
+				w.framer.Flush(emit)
+				if p.replay == newConnection {
+					w.detector.Boundary("new connection")
+					w.nextSession = "新连接 · " + w.meta["endpoint"]
+				} else {
+					w.detector.Boundary("Target reset")
+					w.nextSession = "目标复位 · " + w.meta["endpoint"]
+				}
+				w.reset = p.reset
+			}
+			if len(p.data) > 0 {
+				w.received, w.stamp = p.received, ""
+				w.framer.Feed(p.data, emit)
+			}
+		case <-tick.C:
+			publish()
+		}
+	}
+}

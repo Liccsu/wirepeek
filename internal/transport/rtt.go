@@ -1,0 +1,328 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// RTTBackendJLink runs the bundled OpenOCD with a generated config, so the
+	// user never installs OpenOCD or writes interface/target .cfg files.
+	RTTBackendJLink = "jlink"
+	// RTTBackendOpenOCD runs a caller-supplied OpenOCD with explicit config files.
+	RTTBackendOpenOCD = "openocd"
+	// RTTBackendSocket attaches to an existing raw RTT TCP server.
+	RTTBackendSocket = "socket"
+)
+
+type RTTConfig struct {
+	Backend string `json:"backend"`
+
+	// Bundled backend: these replace interface/target .cfg files.
+	Probe     string `json:"probe"`
+	Transport string `json:"transport"`
+	SpeedKHz  int    `json:"speedKhz"`
+
+	// Caller-supplied backend: explicit executable and config files.
+	Executable string `json:"executable"`
+	Interface  string `json:"interface"`
+	Target     string `json:"target"`
+
+	// Shared by both process backends.
+	ProbeSerial   string `json:"probeSerial"`
+	SearchAddress string `json:"searchAddress"`
+	SearchSize    int    `json:"searchSize"`
+	Channel       int    `json:"channel"`
+}
+
+// probeDrivers maps the UI probe name to an OpenOCD adapter driver.
+var probeDrivers = map[string]string{"jlink": "jlink", "stlink": "st-link", "cmsis-dap": "cmsis-dap"}
+var probeSerialPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
+var resetDiagnostic = regexp.MustCompile(`(?i)\b(target (has |was )?reset|reset (detected|event|asserted))\b`)
+
+func (r RTTConfig) validate(host string) error {
+	if r.Channel < 0 || r.Channel > 255 {
+		return fmt.Errorf("RTT channel must be 0..255")
+	}
+	switch r.Backend {
+	case RTTBackendSocket:
+		return nil
+	case RTTBackendJLink:
+		if host != "127.0.0.1" {
+			return fmt.Errorf("bundled RTT backend listens on 127.0.0.1")
+		}
+		if _, ok := probeDrivers[r.Probe]; !ok {
+			return fmt.Errorf("probe must be jlink, stlink or cmsis-dap")
+		}
+		if r.Transport != "swd" && r.Transport != "jtag" {
+			return fmt.Errorf("transport must be swd or jtag")
+		}
+		if r.SpeedKHz < 100 || r.SpeedKHz > 100000 {
+			return fmt.Errorf("adapter speed must be 100..100000 kHz")
+		}
+	case RTTBackendOpenOCD:
+		if host != "127.0.0.1" {
+			return fmt.Errorf("managed RTT listens on 127.0.0.1")
+		}
+		if r.Executable == "" || r.Interface == "" || r.Target == "" {
+			return fmt.Errorf("OpenOCD executable, interface .cfg and target .cfg required")
+		}
+	default:
+		return fmt.Errorf("unknown RTT backend %q", r.Backend)
+	}
+	if strings.TrimSpace(r.SearchAddress) == "" {
+		return fmt.Errorf("RTT search address required: RAM range must cover the SEGGER RTT control block, e.g. 0x20000000")
+	}
+	addr, err := strconv.ParseUint(r.SearchAddress, 0, 32)
+	if err != nil {
+		return fmt.Errorf("RTT search address: %w", err)
+	}
+	if r.SearchSize < 16 || r.SearchSize > 64<<20 {
+		return fmt.Errorf("RTT search size must be 16..67108864 bytes")
+	}
+	if addr+uint64(r.SearchSize) > 1<<32 {
+		return fmt.Errorf("RTT search range exceeds 32-bit address space")
+	}
+	if r.ProbeSerial != "" && !probeSerialPattern.MatchString(r.ProbeSerial) {
+		return fmt.Errorf("invalid probe serial")
+	}
+	return nil
+}
+
+// RTTArgs builds the OpenOCD command line. The bundled backend declares the
+// adapter and a generic Cortex-M access port inline; the caller-supplied backend
+// loads explicit .cfg files. Both share the RTT setup and server tail.
+func RTTArgs(c Config) []string {
+	_, port, _ := net.SplitHostPort(c.Address) // validated before launch
+	r := c.RTT
+	args := []string{"-c", "gdb port disabled; telnet port disabled; tcl port disabled; bindto 127.0.0.1"}
+	target := "chip.cpu "
+	if r.Backend == RTTBackendOpenOCD {
+		// Target scripts own the core name. Upstream 0.12 also supports
+		// the global RTT command on the currently selected target.
+		target = ""
+		args = append(args, "-f", r.Interface)
+		if r.ProbeSerial != "" {
+			args = append(args, "-c", "adapter serial "+r.ProbeSerial)
+		}
+		args = append(args, "-f", r.Target)
+	} else {
+		args = append(args, "-c", "adapter driver "+probeDrivers[r.Probe])
+		if r.ProbeSerial != "" {
+			args = append(args, "-c", "adapter serial "+r.ProbeSerial)
+		}
+		bus := r.Transport
+		if r.Probe == "stlink" {
+			bus = "dapdirect_" + bus
+		}
+		args = append(args, "-c", "transport select "+bus)
+		args = append(args, "-c", fmt.Sprintf("adapter speed %d", r.SpeedKHz))
+		if r.Transport == "jtag" {
+			args = append(args, "-c", "jtag newtap chip cpu -irlen 4 -expected-id 0")
+		} else {
+			args = append(args, "-c", "swd newdap chip cpu")
+		}
+		args = append(args, "-c", "dap create chip.dap -chain-position chip.cpu")
+		args = append(args, "-c", "target create chip.cpu cortex_m -dap chip.dap")
+	}
+	args = append(args, "-c", "init")
+	return append(args, "-c", fmt.Sprintf("%srtt setup %s %d {SEGGER RTT}; %srtt start; rtt server start %s %d", target, r.SearchAddress, r.SearchSize, target, port, r.Channel))
+}
+
+// diagnosticWriter retains 8 KiB. Driver messages are separate from target bytes.
+type diagnosticWriter struct {
+	mu     sync.Mutex
+	tail   string
+	report func(Status)
+}
+
+func (d *diagnosticWriter) Write(b []byte) (int, error) {
+	const limit = 8 << 10
+	chunk := string(b[max(0, len(b)-limit):])
+	d.mu.Lock()
+	// A pipe read can end in the middle of "Target halted". Include only
+	// the unfinished line, so a later unrelated line cannot replay a reset.
+	prefix := d.tail[strings.LastIndexByte(d.tail, '\n')+1:]
+	d.tail += chunk
+	d.tail = d.tail[max(0, len(d.tail)-limit):]
+	d.mu.Unlock()
+	s := prefix + chunk
+	var status Status
+	for line := range strings.SplitAfterSeq(s[max(0, len(s)-limit):], "\n") {
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "halt") || strings.Contains(lower, "reset") ||
+			strings.Contains(lower, "error") || strings.Contains(lower, "rtt") ||
+			strings.Contains(lower, "resum") || strings.Contains(lower, "running") {
+			status.Target = strings.TrimSpace(line)
+			// Only complete diagnostics can cut a capture. A split pipe write
+			// must not trigger twice, nor should "reset_config" at startup.
+			if strings.HasSuffix(line, "\n") && resetDiagnostic.MatchString(line) {
+				status.TargetReset = true
+			}
+		}
+	}
+	if status.Target != "" {
+		d.report(status)
+	}
+	return len(b), nil
+}
+func (d *diagnosticWriter) text() string { d.mu.Lock(); defer d.mu.Unlock(); return d.tail }
+
+type rttLink struct {
+	Link
+	cancel  context.CancelFunc
+	process *backendProcess
+	diag    *diagnosticWriter
+	once    sync.Once
+	err     error
+}
+type backendProcess struct {
+	done chan struct{}
+	err  error
+}
+
+func (p *backendProcess) failure() error {
+	if p.err != nil {
+		return fmt.Errorf("OpenOCD exited: %w", p.err)
+	}
+	return nil
+}
+
+func (r *rttLink) Close() error {
+	r.once.Do(func() {
+		r.err = r.Link.Close()
+		select {
+		case <-r.process.done:
+			r.err = errors.Join(r.err, r.process.failure())
+			r.cancel()
+		default:
+			r.cancel()
+			<-r.process.done // termination was explicitly requested
+		}
+	})
+	return r.err
+}
+
+// findOpenOCD resolves the backend executable: explicit path, environment
+// override, embedded copy, sibling of this executable, then PATH.
+func findOpenOCD(explicit string) (string, error) {
+	if explicit == "" {
+		explicit = os.Getenv("WIREPEEK_OPENOCD")
+	}
+	if explicit != "" {
+		path, err := exec.LookPath(explicit)
+		if err != nil {
+			return "", fmt.Errorf("OpenOCD %q: %w", explicit, err)
+		}
+		return path, nil
+	}
+	if path, err := bundledOpenOCD(); err != nil {
+		return "", fmt.Errorf("OpenOCD cache: %w", err)
+	} else if path != "" {
+		return path, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("locate wirepeek: %w", err)
+	}
+	candidate := filepath.Join(filepath.Dir(exe), openocdName())
+	if _, err := os.Stat(candidate); err == nil {
+		return exec.LookPath(candidate)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return exec.LookPath(openocdName())
+}
+
+func openRTT(ctx context.Context, c Config, report func(Status)) (Link, error) {
+	if c.RTT.Backend == RTTBackendSocket {
+		return dial(ctx, c)
+	}
+	var explicit string
+	if c.RTT.Backend == RTTBackendOpenOCD {
+		explicit = c.RTT.Executable
+	}
+	executable, err := findOpenOCD(explicit)
+	if err != nil {
+		return nil, err
+	}
+	// Detect an occupied endpoint before starting a backend; never attach to it.
+	probe, err := net.Listen("tcp", c.Address)
+	if err != nil {
+		return nil, err
+	}
+	if err = probe.Close(); err != nil {
+		return nil, err
+	}
+	// The startup select owns cancellation until dial succeeds. Once the
+	// link is live, Close owns process termination, including manual stops.
+	// This keeps an intentional kill distinct from a backend crash.
+	procCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	cmd := exec.CommandContext(procCtx, executable, RTTArgs(c)...)
+	cmd.WaitDelay = 2 * time.Second
+	hideProcess(cmd)
+	diag := &diagnosticWriter{report: report}
+	cmd.Stdout = diag
+	cmd.Stderr = diag
+	if err = cmd.Start(); err != nil {
+		cancel()
+		return nil, err
+	}
+	process := &backendProcess{done: make(chan struct{})}
+	go func() { process.err = cmd.Wait(); close(process.done) }()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	var last error
+	for {
+		select {
+		case <-ctx.Done():
+			cancel()
+			<-process.done
+			return nil, ctx.Err()
+		case <-process.done:
+			cancel()
+			return nil, fmt.Errorf("OpenOCD exited (%v): %s", process.err, diag.text())
+		case <-timer.C:
+			cancel()
+			<-process.done
+			return nil, errors.Join(fmt.Errorf("RTT_STARTUP_TIMEOUT after 10s: %s", diag.text()), last)
+		case <-tick.C:
+			tryCtx, stop := context.WithTimeout(ctx, 250*time.Millisecond)
+			link, err := dial(tryCtx, c)
+			stop()
+			if err != nil {
+				last = err
+				continue
+			}
+			r := &rttLink{Link: link, cancel: cancel, process: process, diag: diag}
+			// A backend exit closes its socket; Read then reports the retained diagnostics.
+			return r, nil
+		}
+	}
+}
+func (r *rttLink) Read(b []byte) (int, error) {
+	n, err := r.Link.Read(b)
+	if err != nil && !errors.Is(err, net.ErrClosed) {
+		timer := time.NewTimer(100 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-r.process.done:
+			err = errors.Join(err, r.process.failure())
+		case <-timer.C:
+		}
+		return n, fmt.Errorf("RTT: %w; %s", err, r.diag.text())
+	}
+	return n, err
+}

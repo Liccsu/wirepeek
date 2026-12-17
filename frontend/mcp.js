@@ -1,0 +1,136 @@
+import { $, call, click, on, pressed, text } from './ui.js';
+import { panel } from './panels.js';
+import { applyConfig } from './connection.js';
+import { applyView, resetView, resume, terminalState } from './terminal.js';
+import { openCapture } from './captures.js';
+
+const modes = { off: '未共享', 'read-only': '只读', control: '完全控制' };
+let current,
+  command,
+  switching = false;
+let link = 0,
+  policy = 0,
+  reset = 0;
+
+function permissions() {
+  const mode = $('mcpMode').value;
+  const sharing = current.mode !== 'off';
+  const scope =
+    mode === 'control'
+      ? '同一系统账户下的应用可读写设备、控制 DTR / RTS、录制日志并修改设置。发送指令可能使设备复位。'
+      : '同一系统账户下的应用可读取日志、快照和连接方案。日志可能包含敏感数据。';
+  text('mcpScope', current.attached && mode !== current.mode ? scope + ' 切换权限将断开当前客户端。' : scope);
+  $('mcpApply').disabled = switching || current.mode === mode;
+  $('mcpApply').hidden = current.mode === mode;
+  $('mcpDone').classList.toggle('primary', current.mode === mode);
+  $('mcpMode').disabled = $('mcpStop').disabled = switching;
+  $('mcpStop').hidden = !sharing;
+  text('mcpApply', sharing ? '切换权限' : mode === 'control' ? '允许完全控制' : '开启只读共享');
+}
+
+function status(s) {
+  if (
+    current &&
+    current.mode === s.mode &&
+    current.attached === s.attached &&
+    current.calls === s.calls &&
+    current.error === s.error
+  )
+    return;
+  current = s;
+  const button = $('mcpButton');
+  const label = s.mode === 'off' ? modes.off : `${s.attached ? '已连接' : '等待客户端'} · ${modes[s.mode]}`;
+  button.dataset.mode = s.mode;
+  button.dataset.attached = $('mcpStatus').dataset.attached = s.attached;
+  button.dataset.error = !!s.error;
+  button.title = `MCP 共享 · ${s.error || label}`;
+  button.setAttribute('aria-label', button.title);
+  text('mcpStatus', label);
+  $('mcpActivity').hidden = !s.calls;
+  text('mcpActivity', `最近调用 ${s.lastTool} · 共 ${s.calls} 次`);
+  $('mcpError').hidden = !s.error;
+  text('mcpError', s.error);
+  permissions();
+}
+
+async function switchMode(mode) {
+  switching = true;
+  $('mcpDialog').querySelector('.dialog-error')?.remove();
+  permissions();
+  try {
+    status(await call('SetMCPMode', mode));
+  } finally {
+    switching = false;
+    permissions();
+  }
+}
+
+export function initMCP() {
+  click('mcpButton', async () => {
+    const config = await call('MCPConfig');
+    command = config.command;
+    text('mcpRoot', config.root);
+    $('mcpMode').value = config.status.mode === 'off' ? 'read-only' : config.status.mode;
+    status(config.status);
+    permissions();
+    text('mcpCopyLabel', '复制');
+    $('mcpDialog').showModal();
+  });
+  on('mcpMode', 'change', permissions);
+  click('mcpApply', () => switchMode($('mcpMode').value));
+  click('mcpStop', () => switchMode('off'));
+  on('mcpFormat', 'change', () => text('mcpCopyLabel', '复制'));
+  click('mcpCopy', async () => {
+    const args = ['mcp', '--attach'];
+    const config =
+      $('mcpFormat').value === 'toml'
+        ? `[mcp_servers.wirepeek]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}\n`
+        : JSON.stringify({ mcpServers: { wirepeek: { command, args } } }, null, 2);
+    await call('Copy', config);
+    text('mcpCopyLabel', '已复制');
+  });
+}
+
+// Only touch the connection form after a remote operation. Polling must not
+// overwrite a port or address the user is editing while disconnected.
+export async function syncRemote(remote) {
+  if (!switching) status(remote.mcp);
+  const changed = remote.link !== link;
+  if (changed || remote.policy !== policy) {
+    const config = await call('LinkConfig');
+    if (config.kind) applyConfig(config);
+    link = remote.link;
+    policy = remote.policy;
+    if (changed) resume();
+  }
+  if (remote.reset !== reset) {
+    reset = remote.reset;
+    resetView();
+  }
+  return changed;
+}
+
+export async function applyCommand({ id, request }) {
+  let error = '';
+  try {
+    if (request.captureId) await openCapture(request.captureId);
+    await applyView(request);
+    if (request.sendMode) $('sendMode').value = request.sendMode;
+    if (request.ending) $('ending').value = request.ending;
+    if (request.sendMode || request.ending) $('ending').dispatchEvent(new Event('change'));
+    if (request.connections !== undefined) panel('left', request.connections);
+    if (request.inspector !== undefined) panel('right', request.inspector);
+  } catch (err) {
+    error = String(err.message || err);
+  }
+  await call(
+    'ViewApplied',
+    id,
+    {
+      ...terminalState(),
+      connections: pressed('toggleLeft'),
+      inspector: pressed('captures'),
+    },
+    error
+  );
+}
