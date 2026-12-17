@@ -107,4 +107,4 @@ Windows PowerShell 在仓库根目录执行。脚本先运行本机测试，再�
 
 `-TargetOS` 默认 `windows`，`-TargetArch` 默认 `amd64`，`-OutputDir` 默认 `bin`，相对路径以仓库根目录为准。首次构建需要下载 Go 依赖。Linux 和 macOS 可直接运行 `go build -trimpath -tags mygo_noinspector,mygo_nodownload -o wirepeek .`。
 
-[开发路线](docs/roadmap.md) · [持续集成与发布](docs/ci.md) · [验证记录](docs/verification.md) · [MIT](LICENSE) · [第三方组件、来源及许可](THIRD_PARTY_NOTICES.txt)
+[开发路线](https://github.com/Liccsu/wirepeek/blob/dev/docs/roadmap.md) · [持续集成与发布](https://github.com/Liccsu/wirepeek/blob/dev/docs/ci.md) · [验证记录](docs/verification.md) · [MIT](LICENSE) · [第三方组件、来源及许可](THIRD_PARTY_NOTICES.txt)

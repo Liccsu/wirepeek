@@ -24,8 +24,12 @@ func TestRawReplayHonorsConnections(t *testing.T) {
 	}
 	e := New()
 	defer e.Close()
-	if err := errors.Join(e.StartRecordingAt(root, name), root.Close()); err != nil {
+	started, err := e.StartRecordingAt(root, name)
+	if err := errors.Join(err, root.Close()); err != nil {
 		t.Fatal(err)
+	}
+	if filepath.Base(started.Path) != name || !started.Active {
+		t.Fatal(started)
 	}
 	l := listen(t)
 	for _, data := range []string{"Hard", "", "Fault\n", "HardFault\n", "next"} {
