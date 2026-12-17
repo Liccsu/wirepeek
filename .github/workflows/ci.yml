@@ -1,0 +1,145 @@
+name: WirePeek CI
+on:
+  push:
+    branches: [dev, main]
+    tags: ['v*']
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wirepeek-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  test:
+    name: Test and build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, target: windows-amd64, exe: bin/wirepeek-windows-amd64.exe }
+          - { os: ubuntu-24.04, target: linux-amd64, exe: bin/wirepeek }
+          - { os: macos-15, target: darwin-arm64, exe: bin/wirepeek }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Verify Windows backend
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/prepare-openocd.ps1
+      - name: Check host and dependencies
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test "$(go env GOOS)-$(go env GOARCH)" = "$TARGET"
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+      - name: Test engine, transports, MCP and frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet -tags desktoptest,soak ./...
+          go test -count=1 -timeout=3m ./...
+          node --test scripts/*.test.mjs
+      - name: Race detector and sustained capture
+        if: runner.os == 'Linux'
+        run: |
+          go test -race -count=1 -timeout=5m ./...
+          go test -tags soak -run '^TestSustainedCapture$' -count=1 -timeout=120s -v ./internal/engine
+      - name: Verify Windows distribution
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/verify.ps1
+          ./scripts/build.ps1
+      - name: Build Unix distribution
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+          CGO_ENABLED: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bin
+          go build -trimpath -tags mygo_noinspector,mygo_nodownload -o bin/wirepeek .
+          tar -czf "bin/wirepeek-$TARGET.tar.gz" README.md LICENSE THIRD_PARTY_NOTICES.txt \
+            docs/mcp.md docs/verification.md examples/mcp_harness.py examples/uart-fault.txt -C bin wirepeek
+          cd bin
+          shasum -a 256 "wirepeek-$TARGET.tar.gz" > "wirepeek-$TARGET.tar.gz.sha256"
+      - name: Exercise packaged MCP server over loopback
+        shell: bash
+        env:
+          EXE: ${{ matrix.exe }}
+        run: |
+          set -euo pipefail
+          python examples/mcp_harness.py --wirepeek "$EXE" --output artifacts
+          python scripts/wirepeek_edge_cases.py --wirepeek "$EXE" --rounds 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wirepeek-${{ matrix.target }}
+          path: |
+            bin/wirepeek-${{ matrix.target }}.zip*
+            bin/wirepeek-${{ matrix.target }}.tar.gz*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'Liccsu/wirepeek'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the tagged main commit and matching package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_REF^{commit}")"
+          test "v$(jq -er '.version' mygo.json)" = "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wirepeek-*
+          path: dist
+          merge-multiple: true
+      - name: Verify archives and publish GitHub Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets=()
+          for name in wirepeek-windows-amd64.zip wirepeek-linux-amd64.tar.gz wirepeek-darwin-arm64.tar.gz; do
+            test -s "$name"
+            test "$(sha256sum "$name")" = "$(tr -d '\r' < "$name.sha256")"
+            assets+=("$name" "$name.sha256")
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${assets[@]}"
