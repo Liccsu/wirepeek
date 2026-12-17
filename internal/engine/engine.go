@@ -607,10 +607,11 @@ func (e *Engine) dispatchLocked(fn func(*worker), query bool) {
 	<-done
 }
 func (e *Engine) StartRecording(path string) error {
-	return e.startRecording(func() (*recorder, error) { return newRecorder(path) })
+	_, err := e.startRecording(func() (*recorder, error) { return newRecorder(path) })
+	return err
 }
 
-func (e *Engine) StartRecordingAt(root *os.Root, name string) error {
+func (e *Engine) StartRecordingAt(root *os.Root, name string) (Recording, error) {
 	return e.startRecording(func() (*recorder, error) {
 		// The MCP command closes its root as soon as this method returns.
 		dir, err := root.OpenRoot(filepath.Dir(name))
@@ -621,33 +622,42 @@ func (e *Engine) StartRecordingAt(root *os.Root, name string) error {
 	})
 }
 
-func (e *Engine) startRecording(create func() (*recorder, error)) error {
+func (e *Engine) startRecording(create func() (*recorder, error)) (Recording, error) {
 	e.control.Lock()
-	defer e.control.Unlock()
 	if e.closed {
-		return fmt.Errorf("engine closed")
+		e.control.Unlock()
+		return Recording{}, fmt.Errorf("engine closed")
 	}
 	if prev := e.record.Load(); prev != nil && prev.active.Load() {
-		return fmt.Errorf("recording already active")
+		e.control.Unlock()
+		return Recording{}, fmt.Errorf("recording already active")
 	}
 	if e.status.Load().State == "IMPORTING" {
-		return fmt.Errorf("读取日志期间无法录制")
+		e.control.Unlock()
+		return Recording{}, fmt.Errorf("读取日志期间无法录制")
 	}
 	r, err := create()
 	if err != nil {
-		return err
+		e.control.Unlock()
+		return Recording{}, err
 	}
-	if prev := e.record.Swap(r); prev != nil {
+	prev := e.record.Swap(r)
+	e.control.Unlock()
+	// A previous stop can still be flushing to disk. Never sample the
+	// global recorder again for this request, even if another start wins.
+	if prev != nil {
 		prev.close()
 	}
-	return nil
+	return r.status(), nil
 }
-func (e *Engine) StopRecording() {
+func (e *Engine) StopRecording() Recording {
 	// Draining the old recorder must not hold the session-control lock.
 	// close is idempotent and the recorder pointer remains valid after a swap.
 	if r := e.record.Load(); r != nil {
 		r.close()
+		return r.status()
 	}
+	return Recording{}
 }
 func (e *Engine) process() {
 	defer close(e.done)

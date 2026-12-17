@@ -70,12 +70,16 @@ func (s *service) importLog(ctx context.Context, start func() error) (any, error
 
 func (s *service) files() {
 	tool(s, "start_recording", "Record exact incoming bytes in a new file under root. Can start before connecting. Never overwrites.", control, func(_ context.Context, in FileInput) (any, error) {
-		err := s.file(in.Name, false, func(r *os.Root) error { return s.Engine.StartRecordingAt(r, in.Name) })
-		return s.current().Recording, err
+		var started engine.Recording
+		err := s.file(in.Name, false, func(r *os.Root) error {
+			var err error
+			started, err = s.Engine.StartRecordingAt(r, in.Name)
+			return err
+		})
+		return started, err
 	})
 	tool(s, "stop_recording", "Flush and close the current RX file. Treat write errors or lost bytes as failure.", control, func(_ context.Context, _ empty) (any, error) {
-		s.Engine.StopRecording()
-		r := s.current().Recording
+		r := s.Engine.StopRecording()
 		if r.Error != "" || r.Dropped != 0 {
 			return nil, fmt.Errorf("RECORDING_FAILED: %s, written=%d dropped=%d", r.Error, r.Bytes, r.Dropped)
 		}

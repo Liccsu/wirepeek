@@ -223,8 +223,12 @@ def no_lf(call, root, rounds):
         conn.sendall(b"HardFault PC=deadbeef")
         preview = call("wait_for_log", text="HardFault")["partial"]
         time.sleep(0.55)  # 仅测 550 ms 静默时的产品行为，不用于同步自动化基线。
-        rule = call("get_log_stats").get("partialRule")
         pending = len(call("list_captures")["captures"])
+        deadline = time.monotonic() + 1
+        rule = call("get_log_stats").get("partialRule")
+        while not rule and time.monotonic() < deadline:
+            time.sleep(0.025)
+            rule = call("get_log_stats").get("partialRule")
         conn.sendall(b"\n")
         call("wait_for_capture", rule="HardFault", onTrigger=True, timeoutMs=1500)
     after = len(call("list_captures")["captures"])

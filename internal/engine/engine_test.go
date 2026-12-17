@@ -344,17 +344,32 @@ func TestSlowFlushDoesNotHoldSessionControl(t *testing.T) {
 	r := newWriterRecorder("test", w, nil)
 	e.record.Store(r)
 	r.offer([]byte("pending"), 0)
-	done := make(chan struct{})
-	go func() { e.StopRecording(); close(done) }()
+	stopped := make(chan Recording, 1)
+	go func() { stopped <- e.StopRecording() }()
 	<-w.entered
-	canControl := e.control.TryLock()
-	if canControl {
+	path := filepath.Join(t.TempDir(), "next.raw")
+	release := sync.OnceFunc(func() { close(w.release) })
+	defer release()
+	waitFor(t, "previous writer stopped accepting", func() bool { return !r.active.Load() })
+	started := make(chan error, 1)
+	go func() { started <- e.StartRecording(path) }()
+	waitFor(t, "new recorder while previous file drains", func() bool {
+		if e.record.Load() == r || !e.control.TryLock() {
+			return false
+		}
 		e.control.Unlock()
+		return true
+	})
+	release()
+	previous := <-stopped
+	if err := <-started; err != nil {
+		t.Fatal(err)
 	}
-	close(w.release)
-	<-done
-	if !canControl || r.status().Bytes != 7 {
-		t.Fatalf("control blocked or wrong written count: %+v", r.status())
+	if previous.Path != "test" || previous.Bytes != 7 || previous.Active {
+		t.Fatalf("stopped the wrong recorder: %+v", previous)
+	}
+	if next := e.Poll(0).Recording; next.Path != path || !next.Active || next.Bytes != 0 {
+		t.Fatal(next)
 	}
 }
 
