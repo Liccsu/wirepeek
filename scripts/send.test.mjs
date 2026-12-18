@@ -356,3 +356,89 @@ test('collapse and hidden document prevent another scheduled query', async (t) =
     get('previewDialog').close();
   }
 });
+
+async function addStep(data, pattern) {
+  const { sendStatus } = await import('../frontend/send.js');
+  sendStatus(true, 91);
+  input.value = data;
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'raw';
+  await input.events.input();
+  result = { bytes: data.length, hex: Buffer.from(data).toString('hex') };
+  await size.events.click();
+  get('exchange').open = true;
+  get('expectText').value = pattern;
+  get('expectMode').value = 'text';
+  get('expectTimeout').value = '500';
+  result = undefined;
+  await get('addStep').events.click();
+}
+
+test('staged commands retain separate assertions and run only in explicit order', async () => {
+  const n = calls.length;
+  await addStep('A','READY');
+  await addStep('B','DONE');
+  assert.ok(calls.slice(n).every(([m]) => ['Terminal.ValidateExchange', 'Terminal.PreviewSend'].includes(m)));
+  assert.match(get('stepList').textContent, /READY[\s\S]+DONE/);
+  get('expectText').value = 'changed';
+  result = { ...success, sent:{ bytes: 1 } };
+  const run = get('runSteps').events.click();
+  await get('runSteps').events.click();
+  await run;
+  const sent = calls.slice(n).filter(([m]) => m === 'Terminal.Exchange');
+  assert.deepEqual(sent.map(([,r]) => [r.command.data,r.expect.text,r.connectionId]), [['A','READY',91],['B','DONE',91]]);
+  assert.equal(get('runSteps').disabled, true);
+  get('previewDialog').close();
+});
+
+test('failed step prevents every subsequent write; replacement clears pending steps', async () => {
+  await addStep('A','READY');
+  await addStep('B','DONE');
+  const n = calls.length;
+  result = { sent: {bytes:1}, error:'deadline', timeout:true };
+  await get('runSteps').events.click();
+  assert.equal(calls.length,n+1);
+  assert.match(get('exchangeResult').textContent,/1\/2.*超时/);
+  get('previewDialog').close();
+  await addStep('C','OK');
+  const { sendStatus } = await import('../frontend/send.js');
+  sendStatus(true,92);
+  assert.equal(get('stepList').textContent,'');
+  assert.equal(get('runSteps').disabled,true);
+  get('previewDialog').close();
+});
+
+test('a late successful first step cannot resume a stopped or replaced sequence', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  for (const replace of [false, true]) {
+    await addStep('A','READY');
+    await addStep('B','DONE');
+    const n = calls.length;
+    const pending = Promise.withResolvers();
+    result = pending.promise;
+    const run = get('runSteps').events.click();
+    if (replace) sendStatus(true, 93);
+    else await get('stopQueries').events.click();
+    pending.resolve({ ...success, sent: {bytes: 1} });
+    await run;
+    assert.equal(calls.length, n + 1);
+    assert.equal(get('stepList').textContent,'');
+    get('previewDialog').close();
+  }
+});
+
+test('queue limits apply to both step count and encoded bytes', async () => {
+  for (let i = 0; i < 16; i++) await addStep('A',String(i));
+  assert.equal(get('addStep').disabled, true);
+  const n = calls.length;
+  await get('addStep').events.click();
+  assert.equal(calls.length, n);
+  await get('clearSteps').events.click();
+  await addStep('A'.repeat(65536),'FIRST');
+  await addStep('AB','SECOND');
+  await addStep('C','REJECTED');
+  assert.match(get('stepList').textContent,/SECOND/);
+  assert.doesNotMatch(get('stepList').textContent,/REJECTED/);
+  await get('clearSteps').events.click();
+  get('previewDialog').close();
+});

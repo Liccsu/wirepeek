@@ -230,3 +230,22 @@ func TestDesktopExchangeTimeoutEvidence(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestValidateExchangeDoesNotSend(t *testing.T) {
+	term := new(Terminal)
+	req := ExchangeRequest{ConnectionID: 42, TimeoutMS: 1000, Expect: engine.Query{Text: "^OK$", Regex: true}}
+	if err := term.ValidateExchange(req); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []engine.Query{{}, {Text: "[", Regex: true}, {Hex: true, Text: "ZZ"}, {Text: strings.Repeat("x", 513)}} {
+		req.Expect = q
+		if err := term.ValidateExchange(req); err == nil {
+			t.Fatal(q)
+		}
+	}
+	req.Expect = engine.Query{Text: "OK"}
+	req.TimeoutMS = 0
+	if err := term.ValidateExchange(req); err == nil {
+		t.Fatal("invalid timeout")
+	}
+}
