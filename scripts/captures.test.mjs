@@ -211,3 +211,14 @@ test('file captures identify the trigger line and separate import time from live
   assert.match($('captureList').firstChild.text, /主机接收 [0-9]{2}:[0-9]{2}:04$/);
   assert.doesNotMatch($('captureMeta').textContent, /导入时间/);
 });
+
+test('host spans distinguish a single read from missing timestamps', async () => {
+  const c = capture(52, 1);
+  await publish({ ...c, beforeMs: 35, afterMs: 0 });
+  assert.equal($('captureSpan').hidden, false);
+  assert.equal($('captureSpan').textContent, '主机接收跨度 · 前 35 ms · 后 0 ms');
+  await publish({ ...c, id: 53, beforeMs: 0 });
+  assert.equal($('captureSpan').textContent, '主机接收跨度 · 前 0 ms · 后 —');
+  await publish(capture(54));
+  assert.equal($('captureSpan').hidden, true);
+});

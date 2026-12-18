@@ -56,6 +56,9 @@ function show(c) {
   $('completion').classList.toggle('complete', full);
   text('beforeCount', `前 ${c.before} / 100 行`);
   text('afterCount', `后 ${c.after} / 30 行`);
+  const span = (ms) => (ms == null ? '—' : `${ms} ms`);
+  $('captureSpan').hidden = c.beforeMs == null && c.afterMs == null;
+  text('captureSpan', `主机接收跨度 · 前 ${span(c.beforeMs)} · 后 ${span(c.afterMs)}`);
   $('beforeMeter').value = c.before;
   $('afterMeter').value = c.after;
   text('triggerLine', `第 ${c.triggerId} 行`);
