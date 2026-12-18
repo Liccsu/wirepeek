@@ -153,3 +153,23 @@ test('changing profile discards pending CRC edits and sends without the old chec
   await submit('sendForm');
   assert.deepEqual(calls.at(-1), ['Terminal.Send', 'B', 'ascii', 'raw']);
 });
+
+test('switching targets drops drafts and history, including late successful writes', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  sendStatus(true);
+  input.value = 'write A';
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const sending = get('sendForm').events.submit({ preventDefault() {} });
+  get('historyDialog').showModal();
+  get('profileDialog').showModal();
+  resetSendOptions('B');
+  pending.resolve();
+  await sending;
+  assert.equal(get('historyDialog').open, false);
+  assert.equal(get('profileDialog').open, false);
+  assert.equal(get('history').disabled, true);
+  assert.equal(input.value, '');
+  await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+  assert.equal(input.value, '');
+});

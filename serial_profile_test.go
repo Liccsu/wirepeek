@@ -50,3 +50,18 @@ func TestBoundProfileSaveChecksFreshScan(t *testing.T) {
 		t.Fatal("unrelated edit scanned a port", err, scans)
 	}
 }
+
+func TestProfileCommandsCannotMoveToNewTarget(t *testing.T) {
+	p := workspace.Profile{Name: "A", Config: transport.Config{Kind: "tcp-client", Address: "127.0.0.1:1"}, Commands: []workspace.Command{{Data: "erase", Mode: "ascii", Ending: "lf"}}}
+	scan := func() ([]transport.PortInfo, error) { t.Fatal("unexpected scan"); return nil, nil }
+	next := p
+	next.Config.Address = "127.0.0.1:2"
+	if err := checkProfileBindings([]workspace.Profile{p}, []workspace.Profile{next}, scan); err == nil {
+		t.Fatal("commands moved to another device")
+	}
+	next = p
+	next.Config.Reconnect = true
+	if err := checkProfileBindings([]workspace.Profile{p}, []workspace.Profile{next}, scan); err != nil {
+		t.Fatal(err)
+	}
+}

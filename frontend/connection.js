@@ -17,7 +17,7 @@ import {
 } from './ui.js';
 import { selectSegment } from './motion.js';
 import { portLabel, scanPorts } from './ports.js';
-import { resetSendOptions } from './send.js';
+import { reconcileSendProfile, resetSendDraft, resetSendOptions, selectSendProfile } from './send.js';
 import { panel } from './panels.js';
 
 const names = { serial: '串口', rtt: 'RTT', 'tcp-client': 'TCP 客户端', 'tcp-server': 'TCP 服务端' };
@@ -110,6 +110,7 @@ async function refreshPorts() {
     detected = result.ports;
     listPorts(result.selected);
     if (chosen && !result.selected) {
+      resetSendOptions();
       $('portIdentity').hidden = false;
       text('portIdentity', '端口或设备信息已变化，请重新选择。');
     }
@@ -291,11 +292,12 @@ function restore(profile) {
   applyConfig(profile.config);
   $('sendMode').value = profile.mode;
   $('ending').value = profile.ending;
-  resetSendOptions();
+  resetSendOptions(profile.name);
   $('connect').focus();
   notify(`已载入“${profile.name}”`);
 }
 function profiles() {
+  reconcileSendProfile();
   text('profileCount', prefs.profiles.length);
   const list = $('profileList');
   list.replaceChildren();
@@ -312,14 +314,14 @@ function profiles() {
     const content = element('span');
     content.append(element('span', p.name), element('small', summary));
     entry.append(content);
-    entry.disabled = busy;
+    entry.disabled = busy || $('linkSettings').disabled;
     entry.onclick = () => restore(p);
     const remove = element('button', undefined, 'icon');
     icon(remove, 'trash-2');
     remove.title = `删除 ${p.name}`;
     remove.setAttribute('aria-label', remove.title);
     remove.onclick = async () => {
-      if (!(await confirmAction('删除连接方案', `删除“${p.name}”及其连接参数？`, '删除'))) return;
+      if (!(await confirmAction('删除连接方案', `删除“${p.name}”及其连接参数和全部收藏命令？`, '删除'))) return;
       try {
         await save({ profiles: prefs.profiles.filter((item) => item.name !== p.name) });
         profiles();
@@ -366,11 +368,20 @@ function resumeTiming(s) {
     : s.state === 'CONNECTED' ? '等待数据' : '未收到可见数据';
   text('resumeTiming', `主机时间 · 让出 ${clock(start)} 至恢复 ${clock(end)}，${gap}。${rx}`);
 }
+function lockTarget(locked) {
+  $('linkSettings').disabled = locked;
+  for (const el of document.querySelectorAll('.profile')) el.disabled = locked;
+}
 export function connectionStatus(s, recording, changed) {
   const retry = !!s.retryAt,
     active = s.state !== 'DISCONNECTED' || retry;
   const importing = s.state === 'IMPORTING';
   const live = s.state === 'CONNECTED';
+  if (current.peer && (s.peer !== current.peer || !live)) {
+    if (kind() === 'tcp-server') resetSendOptions();
+    else resetSendDraft();
+  }
+  if (!submitting && $('linkSettings').disabled !== active) lockTarget(active);
   if (changed || current.state !== s.state || current.peer !== s.peer) {
     $('linkSettings').hidden = $('options').hidden = live;
     $('activeLink').hidden = !live;
@@ -396,11 +407,9 @@ export function connectionStatus(s, recording, changed) {
   if (busy !== active) {
     busy = active;
     if (!active && !s.source && kind() === 'serial') refreshPorts().catch(report);
-    $('linkSettings').disabled = active;
     $('policy').disabled = active && !live;
     $('connect').hidden = active;
     $('disconnect').hidden = !active;
-    for (const el of document.querySelectorAll('.profile')) el.disabled = active;
   }
   $('applySignals').hidden = !live || kind() !== 'serial';
   $('dtr').disabled = $('rts').disabled = active && !live;
@@ -465,10 +474,16 @@ export function initConnections(startup) {
   on('timedCapture', 'change', captureHint);
   captureHint();
   document.addEventListener('settingschange', profiles);
+  on('linkSettings', 'input', ({ target }) => {
+    if (target.matches('#ports, #port, #bindSerial, #address, #tcpMode, #rttBackend, #rttFields *'))
+      resetSendOptions();
+  });
   $('rttBackend').options[0].textContent = bundled ? '内置探针 · Cortex-M' : '系统 OpenOCD · Cortex-M';
   for (const el of document.querySelectorAll('[data-kind]')) {
     el.onclick = () => {
-      $('kind').value = el.dataset.kind === 'tcp-client' ? $('tcpMode').value : el.dataset.kind;
+      const next = el.dataset.kind === 'tcp-client' ? $('tcpMode').value : el.dataset.kind;
+      if (next !== kind()) resetSendOptions();
+      $('kind').value = next;
       fields();
     };
   }
@@ -523,6 +538,7 @@ export function initConnections(startup) {
     clearNotice();
     submitting = true;
     $('connect').disabled = true;
+    lockTarget(true);
     try {
       if (canResume()) await call('ResumeSerial', config(), current.at);
       else await call('Connect', config());
@@ -582,14 +598,21 @@ export function initConnections(startup) {
   });
   on('profileForm', 'submit', async (e) => {
     e.preventDefault();
+    if (!$('profileDialog').open) return;
+    const request = draft;
     const name = $('profileName').value.trim();
     if (!name) throw new Error('请输入方案名称');
     const p = { name, ...draft };
-    const previous = prefs.profiles.find((item) => item.name === name)?.config.serialBinding;
+    const existing = prefs.profiles.find((item) => item.name === name);
+    if (existing?.commands) p.commands = existing.commands;
+    const previous = existing?.config.serialBinding;
     if (previous && previous !== p.config.serialBinding)
       throw new Error('同名方案已绑定其他身份，请另存或先删除原方案。');
     await save({ profiles: [p, ...prefs.profiles.filter((item) => item.name !== name)] });
-    $('profileDialog').close();
+    if (request === draft && $('profileDialog').open) {
+      selectSendProfile(name);
+      $('profileDialog').close();
+    }
     profiles();
     notify(`已保存“${name}”`);
   });

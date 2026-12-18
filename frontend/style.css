@@ -314,9 +314,9 @@ dialog textarea { font: .8125rem/1.7 var(--mono); padding: 12px; resize: vertica
 pre { font: .8125rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
 dl { display: grid; grid-template-columns: 1fr auto; gap: 12px }
 dd { text-align: right }
-#historyList { max-height: 56vh; overflow: auto; margin-top: 12px }
-#historyList button { width: 100%; flex-direction: column; align-items: flex-start; height: auto; margin: 5px 0; padding-block: 9px }
-#historyList code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font: .875rem var(--mono) }
+.command-list { overflow-wrap: anywhere; max-height: 56vh; overflow: auto; margin-top: 12px }
+.command-list button:first-child { flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; height: auto; margin: 5px 0; padding-block: 9px }
+.command-list code { white-space: pre; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font: .875rem var(--mono) }
 
 .appearance { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px }
 .appearance legend { margin-bottom: 10px }

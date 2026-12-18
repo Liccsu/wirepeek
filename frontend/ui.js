@@ -87,7 +87,10 @@ let revision;
 // when this request starts, so a divider release and a theme change can overlap.
 let writing = Promise.resolve();
 export function save(change) {
+  const baseProfiles = prefs.profiles;
   const task = writing.then(async () => {
+    if (change.profiles && baseProfiles !== prefs.profiles)
+      throw new Error('方案已更新，请重试。');
     const next = { ...prefs, ...change };
     revision = await call('SaveSettings', next, revision);
     prefs = next;
