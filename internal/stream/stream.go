@@ -96,9 +96,13 @@ func (r *Ring) Before(id uint64, n int) []Line {
 	return out
 }
 
-// Framer keeps partial UTF-8 bytes until LF, disconnect, or a bounded split.
+// Framer keeps partial characters until LF, disconnect, or a bounded split.
 // Raw bytes are always preserved in Hex, including CR and LF.
-type Framer struct{ pending []byte }
+type Framer struct {
+	// Configure before feeding the first byte. Flush before changing codecs.
+	Codec   TextCodec
+	pending []byte
+}
 
 func (f *Framer) Feed(b []byte, emit func([]byte, bool)) {
 	for len(b) != 0 {
@@ -117,7 +121,7 @@ func (f *Framer) Feed(b []byte, emit func([]byte, bool)) {
 		f.pending = append(f.pending, b[:n]...)
 		b = b[n:]
 		if len(f.pending) == MaxLineBytes {
-			cut := completePrefix(f.pending)
+			cut := f.Codec.completePrefix(f.pending)
 			emit(f.pending[:cut], true)
 			f.pending = append(f.pending[:0], f.pending[cut:]...)
 		}
@@ -143,12 +147,12 @@ func (f *Framer) Flush(emit func([]byte, bool)) {
 		f.pending = f.pending[:0]
 	}
 }
-func (f *Framer) Preview() string    { return PreviewText(f.pending) }
+func (f *Framer) Preview() string    { return f.Codec.PreviewText(f.pending) }
 func (f *Framer) PreviewHex() string { return hex.EncodeToString(f.pending) }
 func (f *Framer) PendingBytes() int  { return len(f.pending) }
 
 // PreviewText defers incomplete UTF-8 at the end of a live byte stream.
-func PreviewText(b []byte) string { return display(b[:completePrefix(b)]) }
+func PreviewText(b []byte) string { return TextCodec{}.PreviewText(b) }
 func display(b []byte) string {
 	s := string(bytes.TrimSuffix(bytes.TrimSuffix(b, []byte{'\n'}), []byte{'\r'}))
 	return strings.Map(func(r rune) rune {
@@ -168,7 +172,12 @@ func MakeLine(id uint64, b []byte, continued bool) Line {
 // MakeLineAt accepts a timestamp shared by all lines of a received chunk.
 // A raw file has no capture clock and supplies an empty stamp.
 func MakeLineAt(id uint64, b []byte, continued bool, stamp string) Line {
-	text := display(b)
+	return TextCodec{}.MakeLineAt(id, b, continued, stamp)
+}
+
+func (c TextCodec) MakeLineAt(id uint64, b []byte, continued bool, stamp string) Line {
+	decoded, _ := c.decode(b, true)
+	text := display(decoded)
 	lower := strings.ToLower(text)
 	level := "info"
 	switch {
@@ -183,13 +192,25 @@ func MakeLineAt(id uint64, b []byte, continued bool, stamp string) Line {
 }
 
 func Encode(text, mode, ending string) ([]byte, error) {
+	return TextCodec{}.encode(text, mode, ending)
+}
+
+func (c TextCodec) encode(text, mode, ending string) ([]byte, error) {
 	if len(text) > 65536 {
 		return nil, fmt.Errorf("send exceeds 64 KiB")
 	}
 	var b []byte
 	switch mode {
 	case "ascii":
-		b = []byte(text)
+		if c.charset == nil {
+			b = []byte(text)
+		} else {
+			var err error
+			b, err = c.EncodeText(text)
+			if err != nil {
+				return nil, err
+			}
+		}
 	case "hex":
 		clean := strings.Map(func(r rune) rune {
 			if unicode.IsSpace(r) {
