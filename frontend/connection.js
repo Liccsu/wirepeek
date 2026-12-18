@@ -29,7 +29,7 @@ let addressKey = '',
 let current = { state: 'DISCONNECTED' };
 let connectedAt = 0, releasedAt = '';
 // Keep the expected key across refreshes and explicit port changes.
-let serialBinding = '';
+let serialBinding = '', releasedBinding = '';
 let detected = null,
   scanFailed = false,
   scannedAt = 0;
@@ -57,7 +57,14 @@ function selectedBinding() {
   const match = detected?.find((p) => p.name === $('ports').value);
   return match && !match.uncertain ? match.binding || '' : '';
 }
+function canResume() {
+  return kind() === 'serial' && current.canResume && !!serialBinding && serialBinding === releasedBinding;
+}
+function connectLabel() {
+  text('connectText', kind() === 'tcp-server' ? '开始监听' : canResume() ? '恢复监听' : '连接');
+}
 function bindingFields() {
+  connectLabel();
   const key = selectedBinding();
   $('bindSerial').checked = !!serialBinding;
   $('bindSerial').disabled = !serialBinding && (!key || scanFailed || $('refreshPorts').disabled);
@@ -168,7 +175,7 @@ function fields() {
       ? '探针、芯片和通道由外部 RTT 服务配置。'
       : `${direct ? driver : '外部 OpenOCD'} 使用本机回环地址。搜索范围须覆盖固件中的 SEGGER RTT 控制块。`
   );
-  text('connectText', k === 'tcp-server' ? '开始监听' : '连接');
+  connectLabel();
   policyFields();
   if (serial) refreshPorts().catch(report);
   else $('releaseNotice').hidden = true;
@@ -345,6 +352,19 @@ function linkSummary(s) {
     ...fields.flatMap(([key, value]) => [element('dt', key), element('dd', value)])
   );
 }
+const clock = (ms) => new Date(ms).toLocaleTimeString('zh-CN', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hour12: false,
+});
+function resumeTiming(s) {
+  const { releasedAtMs: start, resumedAtMs: end, firstRxAtMs: first } = s;
+  $('resumeTiming').hidden = !end;
+  if (!end) return;
+  const gap = end >= start ? `未观测 ${((end - start) / 1000).toFixed(3)} 秒` : '主机时钟已回拨';
+  const rx = first
+    ? `首批可见数据 ${clock(first)}${first >= end ? `（恢复后 ${first - end} ms）` : '（主机时钟已回拨）'}`
+    : s.state === 'CONNECTED' ? '等待数据' : '未收到可见数据';
+  text('resumeTiming', `主机时间 · 让出 ${clock(start)} 至恢复 ${clock(end)}，${gap}。${rx}`);
+}
 export function connectionStatus(s, recording, changed) {
   const retry = !!s.retryAt,
     active = s.state !== 'DISCONNECTED' || retry;
@@ -368,7 +388,10 @@ export function connectionStatus(s, recording, changed) {
         .join(':')
     );
   }
+  if (s.resumedAtMs !== current.resumedAtMs || s.firstRxAtMs !== current.firstRxAtMs ||
+      s.state !== current.state) resumeTiming(s);
   current = s;
+  connectLabel();
   if (busy !== active) {
     busy = active;
     if (!active && !s.source && kind() === 'serial') refreshPorts().catch(report);
@@ -500,7 +523,8 @@ export function initConnections(startup) {
     submitting = true;
     $('connect').disabled = true;
     try {
-      await call('Connect', config());
+      if (canResume()) await call('ResumeSerial', config(), current.at);
+      else await call('Connect', config());
       document.dispatchEvent(new Event('connected-request'));
     } finally {
       submitting = false;
@@ -509,6 +533,7 @@ export function initConnections(startup) {
   click('releaseSerial', async () => {
     if (submitting || !busy || kind() !== 'serial') return;
     const { endpoint, at } = current;
+    const binding = serialBinding;
     submitting = true;
     clearNotice();
     $('releaseSerial').disabled = $('disconnect').disabled = true;
@@ -516,6 +541,7 @@ export function initConnections(startup) {
       await call('ReleaseSerial', endpoint, at);
       // A remote operation may already have replaced the released session.
       if ((busy && current.at !== at) || kind() !== 'serial') return;
+      releasedBinding = binding;
       listPorts('');
       releasedAt = at;
       $('releaseNotice').hidden = false;
