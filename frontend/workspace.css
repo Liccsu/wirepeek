@@ -427,3 +427,8 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 .evidence-line.trigger { padding-block: 6px; font-weight: 550 }
 .evidence-line.trigger span { color: var(--error) }
 #export { flex: none; margin: 12px; border-radius: 11px }
+
+#exchange { margin-top: 12px }
+#exchange summary { cursor: pointer; color: var(--accent) }
+#expectFields { display: grid; gap: 10px; margin-top: 12px }
+#exchangeResult { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20vh; overflow: auto; user-select: text }

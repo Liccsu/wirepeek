@@ -33,6 +33,7 @@ type Config struct {
 	RTT                RTTConfig     `json:"rtt"`
 }
 type Status struct {
+	ConnectionID uint64 `json:"-"` // Desktop write guard, local to this process.
 	CanResume    bool   `json:"canResume,omitempty"`
 	ReleasedAtMS int64  `json:"releasedAtMs,omitempty"`
 	ResumedAtMS  int64  `json:"resumedAtMs,omitempty"`

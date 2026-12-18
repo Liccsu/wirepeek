@@ -352,6 +352,22 @@
     <div class="between"><h2 id="previewHeading">发送字节预览</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
     <p class="hint" id="previewSummary" role="status"></p>
     <pre id="previewHex" tabindex="0" aria-label="十六进制字节"></pre>
+    <details id="exchange">
+      <summary>发送一次并等回复</summary>
+      <form id="exchangeForm" autocomplete="off">
+        <fieldset id="expectFields">
+          <label>匹配内容<input id="expectText" placeholder="例如 READY" maxlength="512" required spellcheck="false"></label>
+          <div class="pair">
+            <label>匹配方式<select id="expectMode"><option value="text">文本</option><option value="regex">正则</option><option value="hex">HEX</option></select></label>
+            <label>超时 (ms)<input id="expectTimeout" type="number" min="1" max="120000" value="1000" required></label>
+          </div>
+          <label class="check"><input type="checkbox" id="expectComplete" checked>只匹配完整行</label>
+        </fieldset>
+        <p class="hint">文本和正则忽略大小写。仅匹配写入前游标之后的数据，异步上报也可能命中。超时不能中断驱动正在执行的写入。关闭窗口不会撤销写入。</p>
+        <div class="actions"><button type="button" id="exchangeButton" class="primary" disabled>发送一次并等待</button></div>
+      </form>
+      <p id="exchangeResult" role="status"></p>
+    </details>
   </dialog>
   <dialog id="historyDialog" aria-labelledby="historyHeading">
     <div class="between"><h2 id="historyHeading">收藏与发送历史</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>

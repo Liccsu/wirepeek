@@ -6,6 +6,7 @@ function get(id) {
   if (!nodes.has(id)) nodes.set(id, {
     events: {}, value: '', open: false,
     addEventListener(name, handler) { this.events[name] = handler; },
+    reportValidity() { return true; },
     setCustomValidity(message) { this.error = message; },
     setAttribute(name, value) { this[name] = value; }, focus() {}, setSelectionRange() {},
     showModal() { this.open = true; },
@@ -99,7 +100,7 @@ test('CRC range and order follow preview, send, history and edited drafts', asyn
   assert.deepEqual(calls.at(-1), ['Terminal.PreviewSendCRC', input.value, 'hex', 'raw', option]);
   assert.match(get('previewSummary').textContent, /C5 CD/);
   get('previewDialog').close();
-  sendStatus(true);
+  sendStatus(true, 42);
   await submit('sendForm');
   assert.deepEqual(calls.at(-1), ['Terminal.SendCRC', '01 03 00 00 00 0A', 'hex', 'raw', option]);
   await get('crcButton').events.click();
@@ -149,14 +150,14 @@ test('changing profile discards pending CRC edits and sends without the old chec
   await size.events.click();
   assert.deepEqual(calls.at(-1), ['Terminal.PreviewSend', 'B', 'ascii', 'raw']);
   get('previewDialog').close();
-  sendStatus(true);
+  sendStatus(true, 42);
   await submit('sendForm');
   assert.deepEqual(calls.at(-1), ['Terminal.Send', 'B', 'ascii', 'raw']);
 });
 
 test('switching targets drops drafts and history, including late successful writes', async () => {
   const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
-  sendStatus(true);
+  sendStatus(true, 42);
   input.value = 'write A';
   const pending = Promise.withResolvers();
   result = pending.promise;
@@ -172,4 +173,65 @@ test('switching targets drops drafts and history, including late successful writ
   assert.equal(input.value, '');
   await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
   assert.equal(input.value, '');
+});
+
+test('explicit exchange uses a live preview once and displays a timeout receipt', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  input.value = 'status';
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'crlf';
+  await input.events.input();
+  sendStatus(true, 42);
+  result = { bytes: 8, hex: '73 74 61 74 75 73 0D 0A' };
+  await size.events.click();
+  get('expectText').value = '^READY$';
+  get('expectMode').value = 'regex';
+  get('expectComplete').checked = true;
+  get('expectTimeout').value = '1000';
+  const count = calls.length;
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const start = () => get('exchangeButton').events.click();
+  const run = start();
+  await start();
+  await get('sendForm').events.submit({ preventDefault() {} });
+  assert.equal(calls.length, count + 1);
+  assert.equal(calls.at(-1)[0], 'Terminal.Exchange');
+  assert.equal(calls.at(-1)[1].connectionId, 42);
+  assert.equal(calls.at(-1)[1].expect.regex, true);
+  assert.equal(calls.at(-1)[1].completeOnly, true);
+  pending.resolve({ sent: {bytes: 8}, elapsedMs: 1001, error: 'deadline', timeout: true });
+  await run;
+  assert.match(get('exchangeResult').textContent, /8 B.*1001 ms.*超时.*未重发/);
+  await start();
+  assert.equal(calls.length, count + 1);
+  get('previewDialog').close();
+});
+
+test('disconnect invalidates an armed exchange even after reconnect', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  input.value = 'status';
+  await input.events.input();
+  result = { bytes: 8, hex: '73 74 61 74 75 73 0D 0A' };
+  await size.events.click();
+  const count = calls.length;
+  sendStatus(false);
+  sendStatus(true, 42);
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, count);
+  get('previewDialog').close();
+});
+
+test('a new connection invalidates a preview even without a disconnected poll', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  sendStatus(true, 42);
+  input.value = 'status';
+  await input.events.input();
+  result = { bytes: 8, hex: '73 74 61 74 75 73 0D 0A' };
+  await size.events.click();
+  const count = calls.length;
+  sendStatus(true, 43);
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, count);
+  get('previewDialog').close();
 });

@@ -57,11 +57,11 @@ async function poll() {
   const request = pollRequest();
   let delay = 100;
   try {
-    const { status, recording, frame, revision, remote } = await call('Poll', ...request.args);
+    const { status, recording, frame, revision, remote, connectionId } = await call('Poll', ...request.args);
     await syncSettings(revision);
     const changed = await syncRemote(remote);
     connectionStatus(status, recording, changed);
-    sendStatus(status.state === 'CONNECTED');
+    sendStatus(status.state === 'CONNECTED', connectionId);
     updateRecorder(recording);
     throughput(frame?.stats, status.state === 'CONNECTED');
     if (frame) {
@@ -70,7 +70,7 @@ async function poll() {
     } else if (!$('empty').hidden) updateEmpty();
     if (remote.command) await applyCommand(remote.command);
   } catch (err) {
-    sendStatus(false);
+    sendStatus(false, 0);
     text('status', 'IPC ERROR');
     $('status').parentElement.dataset.state = 'DISCONNECTED';
     report(err);
