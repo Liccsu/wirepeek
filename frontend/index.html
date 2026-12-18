@@ -353,7 +353,7 @@
     <p class="hint" id="previewSummary" role="status"></p>
     <pre id="previewHex" tabindex="0" aria-label="十六进制字节"></pre>
     <details id="exchange">
-      <summary>发送一次并等回复</summary>
+      <summary>发送并等回复</summary>
       <form id="exchangeForm" autocomplete="off">
         <fieldset id="expectFields">
           <label>匹配内容<input id="expectText" placeholder="例如 READY" maxlength="512" required spellcheck="false"></label>
@@ -362,9 +362,19 @@
             <label>超时 (ms)<input id="expectTimeout" type="number" min="1" max="120000" value="1000" required></label>
           </div>
           <label class="check"><input type="checkbox" id="expectComplete" checked>只匹配完整行</label>
+          <label class="check"><input type="checkbox" id="periodic">周期查询</label>
+          <fieldset id="periodFields" disabled hidden>
+            <div class="pair">
+              <label>总次数（含首次）<input type="number" id="periodCount" min="2" max="1000" value="5" required></label>
+              <label>成功后间隔 (ms)<input type="number" id="periodDelay" min="100" max="60000" value="1000" required></label>
+            </div>
+            <p class="hint">仅用于允许重复的查询。每次命中后再计时，失败、收起或关闭即停止后续发送。</p>
+          </fieldset>
         </fieldset>
         <p class="hint">文本和正则忽略大小写。仅匹配写入前游标之后的数据，异步上报也可能命中。超时不能中断驱动正在执行的写入。关闭窗口不会撤销写入。</p>
-        <div class="actions"><button type="button" id="exchangeButton" class="primary" disabled>发送一次并等待</button></div>
+        <div class="actions">
+          <button type="button" id="stopQueries" class="danger" hidden>停止后续查询</button>
+          <button type="button" id="exchangeButton" class="primary" disabled>发送一次并等待</button></div>
       </form>
       <p id="exchangeResult" role="status" tabindex="0"></p>
       <details id="exchangeRaw" hidden>

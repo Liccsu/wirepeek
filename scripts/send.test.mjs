@@ -243,3 +243,116 @@ test('a new connection invalidates a preview even without a disconnected poll', 
   assert.equal(calls.length, count);
   get('previewDialog').close();
 });
+
+async function beginSeries() {
+  const { sendStatus } = await import('../frontend/send.js');
+  sendStatus(true, 81);
+  input.value = 'status';
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'crlf';
+  await input.events.input();
+  result = { bytes: 8, hex: '73 74 61 74 75 73 0D 0A' };
+  await size.events.click();
+  assert.equal(get('periodic').checked, false);
+  get('exchange').open = true;
+  get('periodic').checked = true;
+  await get('periodic').events.change();
+  get('periodCount').value = '3';
+  get('periodDelay').value = '100';
+  get('expectText').value = '^READY$';
+  return calls.length;
+}
+const success = { sent: { bytes: 8 }, elapsedMs: 2, match: { line: { id: 5, text: 'READY' } } };
+const turn = () => new Promise(setImmediate);
+
+test('periodic queries wait after each match and never overlap or burst', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const n = await beginSeries();
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const run = get('exchangeButton').events.click();
+  t.mock.timers.tick(10000);
+  await turn();
+  assert.equal(calls.length, n + 1);
+  result = success;
+  pending.resolve(success);
+  await turn();
+  t.mock.timers.tick(99);
+  await turn();
+  assert.equal(calls.length, n + 1);
+  t.mock.timers.tick(5000);
+  await turn();
+  assert.equal(calls.length, n + 2);
+  t.mock.timers.tick(100);
+  await run;
+  assert.deepEqual(calls.slice(n), Array(3).fill(calls[n]));
+  assert.equal(calls[n][1].connectionId, 81);
+  assert.equal(get('exchangeButton').disabled, true);
+  get('previewDialog').close();
+});
+
+test('partial write, timeout and IPC failure each terminate a series', async () => {
+  for (const reply of [{...success, sent: {bytes: 2}}, {sent: {bytes:8}, error:'deadline', timeout:true}, null]) {
+    const n = await beginSeries();
+    result = reply;
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, n + 1);
+    assert.equal(get('stopQueries').hidden, true);
+    get('previewDialog').close();
+  }
+});
+
+test('stop during a wait, close, disconnect and peer change prevent any later writes', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  for (const action of ['waiting', 'delay', 'close', 'disconnect', 'replace']) {
+    const n = await beginSeries();
+    const pending = Promise.withResolvers();
+    result = action === 'waiting' ? pending.promise : success;
+    const run = get('exchangeButton').events.click();
+    await turn();
+    if (action === 'close') {
+      get('previewDialog').close();
+      await get('previewDialog').events.close();
+    } else if (action === 'disconnect') {
+      sendStatus(false);
+      sendStatus(true, 81);
+    } else if (action === 'replace') sendStatus(true, 82);
+    else await get('stopQueries').events.click();
+    pending.resolve(success);
+    await run;
+    assert.equal(calls.length, n + 1, action);
+    get('previewDialog').close();
+  }
+});
+
+test('period bounds fail closed before writing, even without native form validation', async () => {
+  for (const [count, delay] of [[1, 100], [1001, 100], [2.5, 100], [2, 99], [2, 60001], [2, 100.1]]) {
+    const n = await beginSeries();
+    get('periodCount').value = String(count);
+    get('periodDelay').value = String(delay);
+    result = success;
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, n);
+    get('previewDialog').close();
+  }
+});
+
+test('collapse and hidden document prevent another scheduled query', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const action of ['collapse', 'hidden']) {
+    const n = await beginSeries();
+    result = success;
+    const run = get('exchangeButton').events.click();
+    await turn();
+    if (action === 'collapse') {
+      get('exchange').open = false;
+      await get('exchange').events.toggle();
+      get('exchange').open = true;
+    } else document.hidden = true;
+    t.mock.timers.tick(1000);
+    await run;
+    document.hidden = false;
+    assert.equal(calls.length, n + 1);
+    get('previewDialog').close();
+  }
+});
