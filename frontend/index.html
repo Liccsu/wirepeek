@@ -65,10 +65,11 @@
             <fieldset id="serialFields">
               <div class="between"><label for="ports">端口</label><span id="portCount" class="muted" role="status"></span></div>
               <div class="row port-field">
-                <select id="ports" required><option value="" disabled selected>选择串口</option><option value="@manual">手动输入…</option></select>
+                <select id="ports" required aria-describedby="portIdentity"><option value="" disabled selected>选择串口</option><option value="@manual">手动输入…</option></select>
                 <button class="icon outlined" type="button" id="refreshPorts" data-icon="refresh-cw" title="刷新串口列表" aria-label="刷新串口列表"></button>
               </div>
               <input id="port" placeholder="输入串口名或设备路径" aria-label="手动输入串口" spellcheck="false" required hidden disabled>
+              <div class="hint" id="portIdentity" role="status" hidden></div>
               <label>波特率
                 <select id="baudPreset">
                   <option>300</option><option>600</option><option>1200</option><option>2400</option>
