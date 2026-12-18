@@ -92,7 +92,7 @@
   .format { width: max(98px, 5.5rem) }
   .find .icon { width: clamp(27px, 1.6rem, 36px); height: clamp(27px, 1.6rem, 36px) }
   .find { padding-left: 7px; gap: 1px }
-  #sendButton span, #sendText:valid + #sendSize { display: none }
+  #sendButton span { display: none }
   #sendButton { width: 36px; height: 36px; padding: 0; border-radius: 50% }
   .line, #partial { padding-inline: 4px 8px; column-gap: 1ch }
   .empty button { padding-inline: 10px }

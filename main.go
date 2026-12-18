@@ -175,6 +175,21 @@ func (t *Terminal) Signals(dtr, rts bool) error                { return t.core.S
 func (t *Terminal) Clear() error                               { return t.core.Clear() }
 func (t *Terminal) Search(q engine.Query) (engine.Page, error) { return t.core.Search(q) }
 func (t *Terminal) Capture(id uint64) (stream.Capture, error)  { return t.core.Capture(id) }
+
+type SendPreview struct {
+	Bytes int    `json:"bytes"`
+	Hex   string `json:"hex"`
+}
+
+// PreviewSend uses the wire encoder without acquiring a link or writing.
+func (t *Terminal) PreviewSend(text, mode, ending string) (SendPreview, error) {
+	b, err := stream.Encode(text, mode, ending)
+	if err != nil {
+		return SendPreview{}, err
+	}
+	return SendPreview{Bytes: len(b), Hex: fmt.Sprintf("% X", b)}, nil
+}
+
 func (t *Terminal) Copy(text string) error {
 	return mygo.Clipboard.Write(transfer.TextData(text))
 }
