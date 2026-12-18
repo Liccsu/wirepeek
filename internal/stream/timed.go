@@ -20,10 +20,27 @@ func NewTimedDetector(rules []Rule) (*Detector, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.timed = &timedHistory{}
-	d.previous = NewRing(timedHistoryLines, 2<<20)
-	d.readTimes = make([]time.Time, timedHistoryLines)
+	d.SetTimed(true)
 	return d, nil
+}
+
+func (d *Detector) Timed() bool { return d.timed != nil }
+
+// SetTimed changes only the history used by future triggers. Retained
+// captures, rules and ID sequence survive a change of connection profile.
+func (d *Detector) SetTimed(enabled bool) {
+	if enabled == d.Timed() {
+		return
+	}
+	d.Boundary("capture mode changed")
+	size := historyLines
+	d.timed = nil
+	if enabled {
+		size = timedHistoryLines
+		d.timed = &timedHistory{}
+	}
+	d.previous = NewRing(size, 2<<20)
+	d.readTimes = make([]time.Time, size)
 }
 
 // Advance also closes silent windows. Never pass a wall-clock tick that

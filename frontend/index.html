@@ -129,6 +129,10 @@
               </fieldset>
               <p class="hint" id="rttHint"></p>
             </fieldset>
+            <label class="switch" title="实时故障快照按主机接收时间保留前 2 秒和后 1 秒">
+              按时长捕获故障<input id="timedCapture" type="checkbox" role="switch" aria-describedby="timedHint">
+            </label>
+            <p class="hint" id="timedHint" hidden>前 2 秒、后 1 秒，达到容量上限会截断。导入文件仍按行捕获。</p>
           </fieldset>
           <div class="row signals" id="signals">
             <label class="check"><input type="checkbox" id="dtr">DTR</label>
@@ -242,7 +246,7 @@
       </div>
       <div id="captureBlank">
         <h3 id="detectionStatus">等待触发</h3>
-        <p class="hint">命中规则后，保留前 100 行、触发行和后 30 行。</p>
+        <p id="captureHint" class="hint">命中规则后，保留前 100 行、触发行和后 30 行。</p>
         <div id="ruleList"></div>
         <button class="outlined" id="blankRules">编辑触发规则</button>
       </div>

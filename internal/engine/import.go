@@ -119,6 +119,8 @@ func (e *Engine) importFile(ctx context.Context, f logSource, state transport.St
 	}
 	e.input <- packet{command: func(w *worker) {
 		w.clear("打开日志")
+		// Raw logs and examples have no receive clock.
+		w.detector.SetTimed(false)
 		w.meta = map[string]string{"transport": "file", "endpoint": name, "boundary_index": state.IndexState, "imported_at": importedAt}
 	}}
 	// Read the length seen at open, even if another program keeps appending.

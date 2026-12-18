@@ -136,3 +136,30 @@ func TestTimedEvictionExpires(t *testing.T) {
 		t.Fatal(cs)
 	}
 }
+
+func TestTimedModeChangePreservesRulesAndHistory(t *testing.T) {
+	d, err := NewDetector([]Rule{{Name: "custom", Pattern: "^Oops$"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(1, 0)
+	add := func(id uint64, text string) uint64 { return d.AddAt(MakeLineAt(id, []byte(text), false, ""), nil, at) }
+	add(1, "before")
+	add(2, "Oops")
+	d.SetTimed(true)
+	if add(3, "Oops") != 2 {
+		t.Fatal("trigger ID or custom rule lost")
+	}
+	d.SetTimed(true)
+	add(4, "after")
+	d.SetTimed(false)
+	if add(5, "Oops") != 3 {
+		t.Fatal("lost next ID")
+	}
+	cs := d.Captures()
+	if len(cs) != 3 || cs[0].Before != 1 || cs[0].Timed || cs[0].Reason != "capture mode changed" ||
+		!cs[1].Timed || cs[1].Before != 0 || cs[1].After != 1 || cs[1].Reason != "capture mode changed" ||
+		cs[2].Before != 0 || cs[2].Timed {
+		t.Fatal(cs)
+	}
+}

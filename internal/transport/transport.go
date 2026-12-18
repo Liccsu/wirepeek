@@ -15,6 +15,7 @@ import (
 )
 
 type Config struct {
+	TimedCapture       bool      `json:"timedCapture,omitempty"`
 	Kind               string    `json:"kind"`
 	Address            string    `json:"address"`
 	Port               string    `json:"port"`
