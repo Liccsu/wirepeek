@@ -102,19 +102,44 @@ func TestTCPServerReacceptAndCancel(t *testing.T) {
 	defer e.Close()
 	cfg := config(address)
 	cfg.Kind = "tcp-server"
+	cfg.ReconnectMS = 60000 // Longer than waitFor: clean EOF must bypass the retry timer.
 	if err := e.Connect(cfg); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
-		waitFor(t, "listening", func() bool { return e.Poll(0).Status.State == "LISTENING" })
-		c, err := net.Dial("tcp", address)
+	listening := func() bool { return e.Poll(0).Status.State == "LISTENING" }
+	waitFor(t, "initial listener", listening)
+	const sessions = 100
+	var late int
+	for i := range sessions {
+		c, err := net.DialTimeout("tcp", address, time.Second)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(i, err)
 		}
 		waitFor(t, "server connected", func() bool { return e.Poll(0).Status.State == "CONNECTED" })
-		write(t, c, []byte("client\n"))
+		write(t, c, []byte([]string{"Hard", "Fault\n"}[i%2]))
 		if err = c.Close(); err != nil {
 			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if !listening() {
+			late++
+			waitFor(t, "relisten after EOF", listening)
+		}
+		if s := e.Poll(0).Status; s.Error != "" || s.RetryAt != 0 {
+			t.Fatal(i, s)
+		}
+	}
+	t.Logf("listening at 50 ms check: %d/%d", sessions-late, sessions)
+	if err := e.command(func(*worker) {}); err != nil {
+		t.Fatal(err)
+	}
+	f := e.Snapshot()
+	if len(f.Captures) != 0 || len(f.Lines) != sessions || f.Stats.DroppedBytes != 0 {
+		t.Fatal(len(f.Captures), len(f.Lines), f.Stats)
+	}
+	for i, line := range f.Lines {
+		if line.Text != []string{"Hard", "Fault"}[i%2] || (i > 0 && line.Session == "") {
+			t.Fatal(i, line)
 		}
 	}
 	e.Disconnect()
@@ -122,6 +147,59 @@ func TestTCPServerReacceptAndCancel(t *testing.T) {
 		t.Fatal("server still connected")
 	}
 }
+
+type failedServerClose struct{ net.Conn }
+
+func (c failedServerClose) Close() error {
+	_ = c.Conn.Close()
+	return fmt.Errorf("injected close failure")
+}
+
+func TestTCPServerEOFWithCloseErrorBacksOff(t *testing.T) {
+	server, peer := net.Pipe()
+	defer peer.Close()
+	e := NewWithOpen(func(context.Context, transport.Config, func(transport.Status)) (transport.Link, error) {
+		return failedServerClose{server}, nil
+	})
+	defer e.Close()
+	cfg := config("127.0.0.1:9000")
+	cfg.Kind, cfg.ReconnectMS = "tcp-server", 60000
+	if err := e.Connect(cfg); err != nil {
+		t.Fatal(err)
+	}
+	write(t, peer, []byte("HardFault"))
+	if err := peer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "close error retry", func() bool { return e.Poll(0).Status.RetryAt != 0 })
+	if s := e.Poll(0).Status; !strings.Contains(s.Error, "injected close failure") {
+		t.Fatal(s)
+	}
+	waitFor(t, "final fragment", func() bool {
+		caps := e.Snapshot().Captures
+		return len(caps) == 1 && caps[0].Reason != ""
+	})
+	if c := e.Snapshot().Captures[0]; c.Complete || !strings.Contains(c.Reason, "injected close failure") {
+		t.Fatal(c)
+	}
+}
+
+func TestTCPServerBindFailureStillBacksOff(t *testing.T) {
+	l := listen(t)
+	e := New()
+	defer e.Close()
+	cfg := config(l.Addr().String())
+	cfg.Kind, cfg.Reconnect, cfg.ReconnectMS = "tcp-server", true, 60000
+	if err := e.Connect(cfg); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "bind failure", func() bool { return e.Poll(0).Status.RetryAt != 0 })
+	s := e.Poll(0).Status
+	if s.State != "DISCONNECTED" || !strings.Contains(s.Error, "EADDRINUSE") || time.Until(time.UnixMilli(s.RetryAt)) < 30*time.Second {
+		t.Fatal(s)
+	}
+}
+
 func TestRefusalAndAutomaticReconnect(t *testing.T) {
 	l := listen(t)
 	address := l.Addr().String()
