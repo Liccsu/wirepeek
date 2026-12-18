@@ -8,6 +8,8 @@ let index = 0,
   sending = false,
   previewing = false,
   previewDraft = null,
+  connectionId = 0,
+  armed = false,
   connected = false;
 function command() {
   return { data: input.value, mode: $('sendMode').value, ending: $('ending').value, crc };
@@ -36,6 +38,8 @@ function updateSize() {
   const c = command();
   if (previewDraft && !same(c, previewDraft)) {
     previewDraft = null;
+    armed = false;
+    sendStatus(connected);
     text('previewHex', '');
     text('previewSummary', '内容或格式已变化，请重新预览。');
   }
@@ -61,11 +65,16 @@ function updateSize() {
 async function preview() {
   if (previewing || $('sendSize').disabled) return;
   const c = command(), dialog = $('previewDialog');
+  armed = connected && !!connectionId && !sending;
+  $('exchange').open = false;
+  $('expectFields').disabled = false;
+  text('exchangeResult', armed ? '' : '请连接后重新预览。');
   text('previewSummary', '正在编码…');
   text('previewHex', '');
   dialog.showModal();
   previewDraft = c;
   previewing = $('sendSize').disabled = true;
+  sendStatus(connected);
   try {
     const result = await invoke('PreviewSend', c);
     if (!dialog.open || previewDraft !== c) return;
@@ -75,9 +84,11 @@ async function preview() {
     text('previewHex', result.hex);
     $('previewHex').scrollTop = 0;
   } catch (err) {
+    armed = false;
     if (dialog.open && previewDraft === c) text('previewSummary', String(err?.message || err));
   } finally {
     previewing = false;
+    sendStatus(connected);
     updateSize();
   }
 }
@@ -107,6 +118,8 @@ export function resetSendOptions(name = '') {
   for (const id of ['crcDialog', 'historyDialog', 'previewDialog', 'profileDialog']) {
     if ($(id).open) $(id).close();
   }
+  armed = false;
+  $('expectText').value = '';
   history.length = index = 0;
   input.value = '';
   crc = draft = previewDraft = null;
@@ -156,10 +169,59 @@ function showCommands() {
   text('recentTitle', history.length ? '本次发送' : '暂无发送历史');
   $('historyList').replaceChildren(...[...history].reverse().map((item, i) => row(item, false, i)));
 }
-export function sendStatus(live) {
+export function sendStatus(live, id = connectionId) {
+  if (id !== connectionId) armed = false;
+  connectionId = id;
   connected = live;
+  if (!live) armed = false;
+  $('exchangeButton').disabled = !armed || sending || previewing || !connected;
   $('sendButton').disabled = sending || !connected;
   $('sendButton').title = live ? '发送  Enter' : '连接设备后发送';
+}
+function remember(c) {
+  const last = history.at(-1);
+  if (!same(last, c)) {
+    history.push(c);
+    if (history.length > 100) history.shift();
+  }
+  $('history').disabled = false;
+  index = history.length;
+  draft = null;
+}
+
+async function exchange() {
+  const c = previewDraft, target = generation;
+  if (!$('previewDialog').open || !c || !same(command(), c) || $('exchangeButton').disabled) return;
+  if (!$('exchangeForm').reportValidity()) return;
+  const mode = $('expectMode').value;
+  const req = {
+    connectionId, command: c, timeoutMs: Number($('expectTimeout').value), completeOnly: $('expectComplete').checked,
+    expect: { text: $('expectText').value, regex: mode === 'regex', hex: mode === 'hex' },
+  };
+  armed = false;
+  sending = $('expectFields').disabled = true;
+  sendStatus(connected);
+  text('previewSummary', '已请求发送一次，正在等待新回复…');
+  text('exchangeResult', '');
+  try {
+    const r = await call('Exchange', req);
+    const header = `写入 ${r.sent.bytes} B · 主机观测 ${r.elapsedMs} ms`;
+    const outcome = r.error ? `${r.timeout ? '等待超时' : r.error}，未重发`
+      : `命中第 ${r.match.line.id} 行${r.match.partial ? '（未结束）' : ''}`;
+    const summary = `${header} · ${outcome}`;
+    if (target === generation && req.connectionId === connectionId && r.match) remember(c);
+    if (!$('previewDialog').open || previewDraft !== c || target !== generation || req.connectionId !== connectionId) {
+      report('上次发送 · ' + summary);
+      return;
+    }
+    text('previewSummary', header);
+    text('exchangeResult', summary + (r.match ? '\n' + (r.match.matchedHex || '所在行（可能含旧前缀） · ' + r.match.line.text) : ''));
+  } catch (err) {
+    report('无法确认写入结果，未重发。' + String(err?.message || err));
+  } finally {
+    sending = false;
+    sendStatus(connected);
+  }
 }
 export function initSend() {
   $('history').disabled = true;
@@ -184,9 +246,13 @@ export function initSend() {
     $('crcDialog').close();
     updateSize();
   });
+  on('exchangeForm', 'submit', (e) => e.preventDefault());
+  click('exchangeButton', exchange);
   on('previewDialog', 'close', () => {
     if ($('previewDialog').open) return;
     previewDraft = null;
+    armed = false;
+    sendStatus(connected);
     text('previewHex', '');
   });
   on('sendMode', 'change', () => {
@@ -209,14 +275,7 @@ export function initSend() {
     try {
       await invoke('Send', c);
       if (target !== generation) return;
-      const last = history.at(-1);
-      if (!same(last, c)) {
-        history.push(c);
-        if (history.length > 100) history.shift();
-      }
-      $('history').disabled = false;
-      index = history.length;
-      draft = null;
+      remember(c);
       if (same(command(), c)) input.value = '';
       updateSize();
       input.focus();

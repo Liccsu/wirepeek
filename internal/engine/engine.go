@@ -123,6 +123,7 @@ type Engine struct {
 	control         sync.Mutex
 	cancel          context.CancelFunc
 	sessionDone     chan struct{}
+	lastLinkID      atomic.Uint64
 	linkMu          sync.Mutex
 	link            *connection
 	writeMu         sync.Mutex
@@ -131,6 +132,7 @@ type Engine struct {
 	searching       atomic.Bool
 }
 type connection struct {
+	id uint64
 	transport.Link
 	config   transport.Config // protected by linkMu once published
 	once     sync.Once
@@ -353,6 +355,7 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 		}
 		if err == nil && ctx.Err() == nil {
 			e.linkMu.Lock()
+			link.id = e.lastLinkID.Add(1)
 			e.link = link
 			e.linkMu.Unlock()
 			meta := c.Metadata()
@@ -363,7 +366,7 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 			if timed {
 				e.gapPending.Store(0)
 			}
-			e.setStatus(transport.Status{State: "CONNECTED", Endpoint: endpoint, Peer: meta["peer"]})
+			e.setStatus(transport.Status{State: "CONNECTED", ConnectionID: link.id, Endpoint: endpoint, Peer: meta["peer"]})
 			gap, ended, err = e.read(ctx, link, &resets, timed)
 			if failure := link.failure.Load(); failure != nil {
 				err = errors.Join(err, errors.New(*failure))
@@ -532,10 +535,10 @@ func (e *Engine) send(ctx context.Context, text, mode, ending string, crc *strea
 		return fmt.Errorf("TX_BUSY: write or exchange in progress")
 	}
 	defer e.writeMu.Unlock()
-	return e.sendLocked(ctx, text, mode, ending, crc, receipt)
+	return e.sendLocked(ctx, text, mode, ending, crc, receipt, 0)
 }
 
-func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt) error {
+func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt, expectedID uint64) error {
 	b, err := stream.EncodeWithCRC(text, mode, ending, crc)
 	if err != nil {
 		return err
@@ -546,16 +549,27 @@ func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc 
 	if link == nil {
 		return fmt.Errorf("DISCONNECTED: connect before sending")
 	}
+	if expectedID != 0 && link.id != expectedID {
+		return fmt.Errorf("连接已变化，请重新预览")
+	}
 	if receipt != nil {
 		receipt.Cursor, err = e.Mark()
 		if err != nil {
 			return err
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	total := len(b)
 	for len(b) > 0 {
+		if err := ctx.Err(); err != nil {
+			if len(b) == total {
+				return err
+			}
+			// Never append another request to an abandoned partial frame.
+			failure := fmt.Errorf("send: partial frame: %w", err)
+			message := failure.Error()
+			link.failure.Store(&message)
+			return errors.Join(failure, link.Close())
+		}
 		n, err := link.Write(b)
 		e.tx.Add(uint64(n))
 		if receipt != nil {

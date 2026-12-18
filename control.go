@@ -14,6 +14,7 @@ import (
 )
 
 type DesktopFrame struct {
+	ConnectionID uint64 `json:"connectionId"`
 	engine.View
 	Revision uint64      `json:"revision"`
 	Remote   remoteState `json:"remote"`
