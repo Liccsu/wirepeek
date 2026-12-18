@@ -41,7 +41,7 @@ globalThis.document = Object.assign(new Element(), {
   createElement: () => new Element(), createElementNS: () => new Element(),
   createTextNode: String, createDocumentFragment: () => Object.assign(new Element(), { fragment: true }),
 });
-globalThis.Option = class {};
+globalThis.Option = class { constructor(text) { this.text = text; } };
 globalThis.ResizeObserver = class { observe() {} };
 globalThis.matchMedia = () => new Element();
 globalThis.getComputedStyle = () => ({ fontSize: '16px' });
@@ -192,4 +192,22 @@ test('only a full 100 + 1 + 30 window gets the success badge', async (t) => {
   await publish(capture(13));
   check('已完成', true);
   assert.equal($('reason').hidden, true);
+});
+
+test('file captures identify the trigger line and separate import time from live RX', async () => {
+  const file = capture(50);
+  file.metadata = { transport: 'file', endpoint: 'fault.raw', imported_at: '2026-12-18T02:03:04Z' };
+  captures.set(file.id, file);
+  updateCaptures([{ id: 50, rule: file.rule, triggerId: 101, at: '' }]);
+  await nextTurn();
+  assert.equal($('captureList').firstChild.text, '#50  HardFault · 文件 · 日志行 #101');
+  assert.match($('captureMeta').textContent, /文件 · fault.raw · 导入时间 .+$/);
+  assert.doesNotMatch($('captureMeta').textContent, /Invalid Date/);
+
+  const live = capture(51);
+  captures.set(live.id, live);
+  updateCaptures([{ id: 51, rule: live.rule, triggerId: 101, at: '2026-12-18T02:03:04Z' }]);
+  await nextTurn();
+  assert.match($('captureList').firstChild.text, /主机接收 [0-9]{2}:[0-9]{2}:04$/);
+  assert.doesNotMatch($('captureMeta').textContent, /导入时间/);
 });

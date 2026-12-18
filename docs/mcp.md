@@ -70,6 +70,8 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 每次 `list_captures` 都从接收队列按序读取 `lastId`、`captures`、`cursor` 和 `suppressed`，同时采样接收端累计的 `droppedBytes`。即使界面尚未刷新，已被 `wait_for_log` 读到的触发也包含在基线内。对照收发时，`cursor` 可用于 `wait_for_log`。只检查特定命令的响应仍应使用 `send.cursor` 或 `send_and_wait`。
 
+实时快照的 `at`（摘要）与 `triggeredAt`（详情和导出）取自触发段最后一次主机读取，不能代表设备故障发生时刻。导入 RAW、文本和示例时这两个字段均为空字符串，用 `triggerId` 定位应用内日志行。编号跨导入递增，长行可能分段，不能直接当作文件物理行号。详情的 `metadata.imported_at` 只表示主机开始导入的时间（RFC 3339）。
+
 有意复现故障时，在动作前保存 `list_captures.lastId`，作为 `wait_for_capture.afterId`。以下假设基线为 0，返回的快照 ID 为 1。常规健康检查可在测试后比较快照 ID、抑制数和丢弃计数，避免把等待超时当作通过。
 
 ```jsonl
