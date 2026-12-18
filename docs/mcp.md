@@ -72,6 +72,8 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 实时快照的 `at`（摘要）与 `triggeredAt`（详情和导出）取自触发段最后一次主机读取，不能代表设备故障发生时刻。导入 RAW、文本和示例时这两个字段均为空字符串，用 `triggerId` 定位应用内日志行。编号跨导入递增，长行可能分段，不能直接当作文件物理行号。详情的 `metadata.imported_at` 只表示主机开始导入的时间（RFC 3339）。
 
+`get_capture` 与快照 JSON 中可选的 `beforeMs`、`afterMs` 分别表示最早保留行至触发段、触发段至最后保留行的主机读取时间差。按整个窗口计算，分页不改变数值。同一次读取或不足 1 ms 时为 0。对应侧没有行、缺失时钟或端点时间倒退时省略。该值不含最后一次读取后的静默时间，也不表示设备端的耗时。
+
 有意复现故障时，在动作前保存 `list_captures.lastId`，作为 `wait_for_capture.afterId`。以下假设基线为 0，返回的快照 ID 为 1。常规健康检查可在测试后比较快照 ID、抑制数和丢弃计数，避免把等待超时当作通过。
 
 ```jsonl

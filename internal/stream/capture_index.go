@@ -1,6 +1,9 @@
 package stream
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 type CaptureSummary struct {
 	ID        uint64 `json:"id"`
@@ -30,18 +33,34 @@ func (d *Detector) Summaries() ([]CaptureSummary, uint64) {
 	return out, d.next
 }
 
+// Materialize optional values only on detail reads. A zero span is valid
+// when several lines arrived in the same read. Never parse display clocks.
+func readSpan(start, end time.Time) *int64 {
+	if start.IsZero() || end.IsZero() || end.Before(start) {
+		return nil
+	}
+	ms := end.Sub(start).Milliseconds()
+	return &ms
+}
+
+func (c Capture) withSpans() Capture {
+	c.BeforeMS = readSpan(c.firstRead, c.triggerRead)
+	c.AfterMS = readSpan(c.triggerRead, c.lastRead)
+	return c
+}
+
 // Capture returns a read-only snapshot. Only active windows can still grow.
 func (d *Detector) Capture(id uint64) (Capture, bool) {
 	for _, c := range d.active {
 		if c.ID == id {
 			cp := *c
 			cp.Lines = slices.Clone(c.Lines)
-			return cp, true
+			return cp.withSpans(), true
 		}
 	}
 	for _, c := range d.completed {
 		if c.ID == id {
-			return c, true
+			return c.withSpans(), true
 		}
 	}
 	return Capture{}, false

@@ -42,11 +42,14 @@ func NewRing(lines, bytes int) *Ring {
 	return &Ring{items: make([]Line, lines), maxBytes: bytes}
 }
 func cost(l Line) int { return len(l.Text) + len(l.Hex) + len(l.Time) + len(l.Session) + 112 }
-func (r *Ring) Add(l Line) {
+func (r *Ring) Add(l Line) { r.add(l) }
+
+// add returns the slot for companion data, or -1 for a rejected line.
+func (r *Ring) add(l Line) int {
 	n := cost(l)
 	if n > r.maxBytes {
 		r.Evicted++
-		return
+		return -1
 	}
 	for r.count > 0 && (r.count == len(r.items) || r.bytes+n > r.maxBytes) {
 		r.bytes -= cost(r.items[r.head])
@@ -55,9 +58,11 @@ func (r *Ring) Add(l Line) {
 		r.count--
 		r.Evicted++
 	}
-	r.items[(r.head+r.count)%len(r.items)] = l
+	slot := (r.head + r.count) % len(r.items)
+	r.items[slot] = l
 	r.count++
 	r.bytes += n
+	return slot
 }
 func (r *Ring) Tail(n int) []Line {
 	n = min(n, r.count)
@@ -235,7 +240,13 @@ type Capture struct {
 	Complete    bool              `json:"complete"`
 	Reason      string            `json:"reason"`
 	Metadata    map[string]string `json:"metadata"`
+	BeforeMS    *int64            `json:"beforeMs,omitempty"`
+	AfterMS     *int64            `json:"afterMs,omitempty"`
+
+	firstRead, triggerRead, lastRead time.Time
 }
+
+const historyLines = 100
 
 // Detector limits simultaneous windows to 4 and retained captures to 16.
 type Detector struct {
@@ -243,6 +254,7 @@ type Detector struct {
 	builtins   bool
 	tail       string
 	previous   *Ring
+	readTimes  [historyLines]time.Time
 	active     []*Capture
 	completed  []Capture
 	next       uint64
@@ -250,7 +262,7 @@ type Detector struct {
 }
 
 func NewDetector(rules []Rule) (*Detector, error) {
-	d := &Detector{previous: NewRing(100, 2<<20), builtins: slices.Equal(rules, DefaultRules)}
+	d := &Detector{previous: NewRing(historyLines, 2<<20), builtins: slices.Equal(rules, DefaultRules)}
 	if len(rules) > 32 {
 		return nil, fmt.Errorf("at most 32 trigger rules")
 	}
@@ -273,6 +285,7 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 	active := d.active[:0]
 	for _, c := range d.active {
 		c.Lines = append(c.Lines, l)
+		c.lastRead = received
 		c.After++
 		if c.After == 30 {
 			c.Complete = true
@@ -293,13 +306,20 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 		} else {
 			d.next++
 			l.Trigger = d.next
-			before := d.previous.Tail(100)
+			before := d.previous.Tail(historyLines)
 			// A raw file has no receive clock. Import time belongs in metadata only.
 			var triggeredAt string
 			if !received.IsZero() {
 				triggeredAt = received.Format(time.RFC3339Nano)
 			}
-			d.active = append(d.active, &Capture{ID: d.next, Rule: name, TriggeredAt: triggeredAt, TriggerID: l.ID, Before: len(before), Lines: append(before, l), Metadata: meta})
+			c := &Capture{
+				ID: d.next, Rule: name, TriggeredAt: triggeredAt, TriggerID: l.ID,
+				Before: len(before), Lines: append(before, l), Metadata: meta, triggerRead: received,
+			}
+			if c.Before > 0 {
+				c.firstRead = d.readTimes[d.previous.head]
+			}
+			d.active = append(d.active, c)
 		}
 	}
 	d.tail = ""
@@ -307,7 +327,9 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 	if l.Continued && !strings.HasSuffix(l.Hex, "0d") {
 		d.tail = l.Text[max(0, len(l.Text)-triggerOverlap):]
 	}
-	d.previous.Add(l)
+	if slot := d.previous.add(l); slot >= 0 {
+		d.readTimes[slot] = received
+	}
 	return l.Trigger
 }
 
@@ -371,7 +393,7 @@ func (d *Detector) Boundary(reason string) {
 		d.save(*c)
 	}
 	d.active = nil
-	d.previous = NewRing(100, 2<<20)
+	d.previous = NewRing(historyLines, 2<<20)
 }
 func (d *Detector) SetRules(rules []Rule) error {
 	next, err := NewDetector(rules)
@@ -393,6 +415,9 @@ func (d *Detector) Captures() []Capture {
 		cp := *c
 		cp.Lines = append([]Line{}, c.Lines...)
 		out = append(out, cp)
+	}
+	for i := range out {
+		out[i] = out[i].withSpans()
 	}
 	return out
 }
