@@ -17,7 +17,12 @@ type CRC16Modbus struct {
 // EncodeWithCRC appends two checksum bytes after the entire encoded frame,
 // never inside the covered range. A nil option preserves ordinary sends.
 func EncodeWithCRC(text, mode, ending string, option *CRC16Modbus) ([]byte, error) {
-	b, err := Encode(text, mode, ending)
+	return TextCodec{}.EncodeWithCRC(text, mode, ending, option)
+}
+
+// EncodeWithCRC transcodes only text before applying endings and CRC.
+func (c TextCodec) EncodeWithCRC(text, mode, ending string, option *CRC16Modbus) ([]byte, error) {
+	b, err := c.encode(text, mode, ending)
 	if err != nil || option == nil {
 		return b, err
 	}
