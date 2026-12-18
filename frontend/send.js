@@ -1,4 +1,4 @@
-import { $, call, clearNotice, click, element, on, text } from './ui.js';
+import { $, call, clearNotice, click, element, on, prefs, report, save, text } from './ui.js';
 
 const input = $('sendText');
 const history = [];
@@ -14,7 +14,7 @@ function command() {
 }
 function same(a, b) {
   return a && a.data === b.data && a.mode === b.mode && a.ending === b.ending &&
-    a.crc?.order === b.crc?.order && a.crc?.start === b.crc?.start && a.crc?.end === b.crc?.end;
+    a.crc?.order === b.crc?.order && a.crc?.start === b.crc?.start && (a.crc?.end ?? null) === (b.crc?.end ?? null);
 }
 function invoke(method, c) {
   return c.crc ? call(method + 'CRC', c.data, c.mode, c.ending, c.crc)
@@ -81,13 +81,80 @@ async function preview() {
     updateSize();
   }
 }
-// CRC belongs to the current draft and history entry, not a connection profile.
-export function resetSendOptions() {
-  if ($('crcDialog').open) $('crcDialog').close();
-  crc = null;
-  draft = null;
-  index = history.length;
+let profileName = '', profileTarget, generation = 0, saving = false;
+const activeProfile = () => prefs?.profiles.find((p) => p.name === profileName);
+// Desktop drafts omit zero-value fields that Go adds on settings refresh.
+function targetKey(profile) {
+  if (!profile) return;
+  const c = profile.config;
+  const rtt = Object.entries(c.rtt || {}).filter(([, value]) => value).sort();
+  return JSON.stringify([c.kind, c.address || '', c.serialBinding || c.port || '', rtt]);
+}
+export function reconcileSendProfile() {
+  if (profileName && targetKey(activeProfile()) !== profileTarget) resetSendOptions();
+  else if ($('historyDialog').open) showCommands();
+}
+export function selectSendProfile(name) {
+  profileName = name;
+  profileTarget = targetKey(activeProfile());
+  $('history').disabled = !history.length && !activeProfile()?.commands?.length;
+}
+export function resetSendDraft() {
+  resetSendOptions(profileName);
+}
+export function resetSendOptions(name = '') {
+  generation++;
+  for (const id of ['crcDialog', 'historyDialog', 'previewDialog', 'profileDialog']) {
+    if ($(id).open) $(id).close();
+  }
+  history.length = index = 0;
+  input.value = '';
+  crc = draft = previewDraft = null;
+  selectSendProfile(name);
   updateSize();
+}
+function showCommands() {
+  const profile = activeProfile(), favorites = profile?.commands || [];
+  text('favoriteTitle', profile ? `收藏到“${profile.name}” · ${favorites.length}/32` : '载入或保存连接方案后可收藏');
+  function row(item, favorite, i) {
+    const line = element('div', undefined, 'row');
+    const entry = element('button');
+    entry.append(
+      element('code', item.data || '空行'),
+      element('span', `${item.mode === 'hex' ? 'HEX' : '文本'} · ${item.ending.toUpperCase()}${item.crc ? ' · ' + crcLabel(item.crc) : ''}`, 'muted')
+    );
+    entry.onclick = () => {
+      if (index === history.length) draft = command();
+      index = favorite ? history.length : history.length - i - 1;
+      $('historyDialog').close();
+      fill(item);
+    };
+    line.append(entry);
+    if (!profile) return line;
+    const exists = favorites.some((other) => same(item, other));
+    const action = element('button', favorite ? '移除' : exists ? '已收藏' : '收藏');
+    action.disabled = !favorite && (exists || favorites.length >= 32);
+    action.onclick = async () => {
+      if (saving || profile !== activeProfile()) return;
+      saving = true;
+      clearNotice();
+      try {
+        const commands = favorite ? favorites.filter((c) => c !== item) : [...favorites, item];
+        await save({ profiles: prefs.profiles.map((p) => p === profile ? { ...p, commands } : p) });
+        selectSendProfile(profileName);
+        if ($('historyDialog').open) showCommands();
+      } catch (err) {
+        report(err);
+      } finally {
+        saving = false;
+      }
+    };
+    line.append(action);
+    return line;
+  }
+  $('favoriteList').replaceChildren(...favorites.map((item, i) => row(item, true, i)));
+  text('recentTitle', history.length ? '本次发送' : '暂无发送历史');
+  $('historyList').replaceChildren(...[...history].reverse().map((item, i) => row(item, false, i)));
 }
 export function sendStatus(live) {
   connected = live;
@@ -136,11 +203,12 @@ export function initSend() {
     if (sending || !connected) return;
     if (!updateSize()) return;
     clearNotice();
-    const c = command();
+    const c = command(), target = generation;
     sending = true;
     sendStatus(connected);
     try {
       await invoke('Send', c);
+      if (target !== generation) return;
       const last = history.at(-1);
       if (!same(last, c)) {
         history.push(c);
@@ -165,22 +233,8 @@ export function initSend() {
     fill(history[index] || draft);
   });
   click('history', () => {
-    $('historyList').replaceChildren(
-      ...[...history].reverse().map((item, i) => {
-        const entry = element('button');
-        entry.append(
-          element('code', item.data || '空行'),
-          element('span', `${item.mode === 'hex' ? 'HEX' : '文本'} · ${item.ending.toUpperCase()}${item.crc ? ' · ' + crcLabel(item.crc) : ''}`, 'muted')
-        );
-        entry.onclick = () => {
-          if (index === history.length) draft = command();
-          index = history.length - i - 1;
-          $('historyDialog').close();
-          fill(item);
-        };
-        return entry;
-      })
-    );
+    clearNotice();
+    showCommands();
     $('historyDialog').showModal();
   });
   updateSize();

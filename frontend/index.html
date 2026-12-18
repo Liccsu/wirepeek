@@ -233,7 +233,7 @@
           <i data-icon="chevron-right"></i>
           <input id="sendText" placeholder="发送内容" spellcheck="false" aria-label="发送内容" aria-describedby="sendSize" maxlength="65536">
           <button type="button" id="sendSize" class="muted" title="预览发送字节" aria-haspopup="dialog"></button>
-          <button type="button" id="history" title="发送历史  ↑ ↓" data-icon="history" class="icon" aria-label="发送历史"></button>
+          <button type="button" id="history" title="收藏与发送历史  ↑ ↓" data-icon="history" class="icon" aria-label="收藏与发送历史"></button>
         </div>
         <button type="button" id="crcButton" class="subtle" aria-haspopup="dialog" aria-pressed="false" title="设置 CRC16-Modbus">CRC</button>
         <select id="sendMode" aria-label="发送编码"><option value="ascii">文本</option><option value="hex">HEX</option></select>
@@ -354,9 +354,15 @@
     <pre id="previewHex" tabindex="0" aria-label="十六进制字节"></pre>
   </dialog>
   <dialog id="historyDialog" aria-labelledby="historyHeading">
-    <div class="between"><h2 id="historyHeading">发送历史</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
-    <p class="hint">选择一条记录填入发送栏。发送前可编辑。</p>
-    <div id="historyList"></div>
+    <div class="between"><h2 id="historyHeading">收藏与发送历史</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
+    <p class="hint">点击命令仅填入，不发送。收藏会明文保存在本机，请勿收藏密钥。</p>
+    <div class="command-list">
+      <p id="favoriteTitle"></p>
+      <div id="favoriteList"></div>
+      <p id="recentTitle"></p>
+      <div id="historyList"></div>
+    </div>
+    <div class="actions"></div>
   </dialog>
   <dialog id="viewDialog" aria-labelledby="viewHeading">
     <h2 id="viewHeading">显示设置</h2>

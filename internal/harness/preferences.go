@@ -129,6 +129,7 @@ func publicSettings(cfg workspace.Settings) workspace.Settings {
 	cfg.Profiles = slices.Clone(cfg.Profiles)
 	for i, p := range cfg.Profiles {
 		cfg.Profiles[i].Config = publicConfig(p.Config)
+		cfg.Profiles[i].Commands = nil
 	}
 	return cfg
 }
@@ -152,6 +153,9 @@ func (s *service) preferences() {
 			if i >= 0 && !in.Replace {
 				return fmt.Errorf("PROFILE_EXISTS: %q", p.Name)
 			}
+			if i >= 0 && len(cfg.Profiles[i].Commands) > 0 {
+				return fmt.Errorf("PROFILE_COMMANDS: 请在桌面端更新含收藏命令的方案")
+			}
 			// Inline MCP fields cannot express a desktop USB binding.
 			if i >= 0 && cfg.Profiles[i].Config.SerialBinding != "" {
 				return fmt.Errorf("SERIAL_IDENTITY: 请在桌面端更新已绑定的串口方案")
@@ -174,6 +178,9 @@ func (s *service) preferences() {
 			i := slices.IndexFunc(cfg.Profiles, func(p workspace.Profile) bool { return p.Name == in.Name })
 			if i < 0 {
 				return fmt.Errorf("PROFILE_NOT_FOUND: %q", in.Name)
+			}
+			if len(cfg.Profiles[i].Commands) > 0 {
+				return fmt.Errorf("PROFILE_COMMANDS: 请在桌面端删除含收藏命令的方案")
 			}
 			cfg.Profiles = slices.Delete(slices.Clone(cfg.Profiles), i, i+1)
 			return nil

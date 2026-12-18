@@ -104,12 +104,22 @@ func checkProfileBindings(old, next []workspace.Profile, scan func() ([]transpor
 	var ports []transport.PortInfo
 	for _, profile := range next {
 		c := profile.Config
+		unchanged := false
 		for _, prior := range old {
-			if prior.Name == profile.Name && prior.Config.SerialBinding != "" && prior.Config.SerialBinding != c.SerialBinding {
+			if prior.Name != profile.Name {
+				continue
+			}
+			prev := prior.Config
+			unchanged = prev == c
+			if len(prior.Commands) > 0 && (prev.Kind != c.Kind || prev.Address != c.Address || prev.RTT != c.RTT ||
+				prev.SerialBinding != c.SerialBinding || prev.SerialBinding == "" && prev.Port != c.Port) {
+				return fmt.Errorf("此方案含收藏命令，请为不同设备另存方案")
+			}
+			if prev.SerialBinding != "" && prev.SerialBinding != c.SerialBinding {
 				return transport.ErrSerialIdentity
 			}
 		}
-		if c.SerialBinding == "" || slices.Contains(old, profile) {
+		if c.SerialBinding == "" || unchanged {
 			continue
 		}
 		if ports == nil {

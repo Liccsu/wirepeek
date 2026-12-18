@@ -1,5 +1,5 @@
 // Package workspace persists only explicitly supported display and connection
-// fields. Log data and sent commands never enter this file.
+// fields. Only explicitly saved commands belong in a profile.
 package workspace
 
 import (
@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -18,11 +19,19 @@ import (
 
 const maxFileBytes = 256 << 10
 
+type Command struct {
+	Data   string              `json:"data"`
+	Mode   string              `json:"mode"`
+	Ending string              `json:"ending"`
+	CRC    *stream.CRC16Modbus `json:"crc,omitempty"`
+}
+
 type Profile struct {
-	Name   string           `json:"name"`
-	Config transport.Config `json:"config"`
-	Mode   string           `json:"mode"`
-	Ending string           `json:"ending"`
+	Commands []Command        `json:"commands,omitempty"`
+	Name     string           `json:"name"`
+	Config   transport.Config `json:"config"`
+	Mode     string           `json:"mode"`
+	Ending   string           `json:"ending"`
 }
 
 type Settings struct {
@@ -73,12 +82,34 @@ func (s Settings) Validate() error {
 	if len(s.Profiles) > 24 {
 		return fmt.Errorf("最多保存 24 个连接")
 	}
+	commandBytes := 0
 	seen := make(map[string]bool)
 	for _, p := range s.Profiles {
 		if strings.TrimSpace(p.Name) == "" || len(p.Name) > 128 || seen[p.Name] {
 			return fmt.Errorf("连接名称为空、过长或重复")
 		}
 		seen[p.Name] = true
+		if len(p.Commands) > 32 {
+			return fmt.Errorf("每个方案最多收藏 32 条命令")
+		}
+		for i, c := range p.Commands {
+			commandBytes += len(c.Data)
+			if commandBytes > maxFileBytes {
+				return fmt.Errorf("收藏命令超过工作区大小限制")
+			}
+			// A single-line input strips CR/LF on restore. Only Ending may add them.
+			if strings.ContainsAny(c.Data, "\r\n") {
+				return fmt.Errorf("收藏命令中不能直接包含换行符")
+			}
+			if _, err := stream.EncodeWithCRC(c.Data, c.Mode, c.Ending, c.CRC); err != nil {
+				return fmt.Errorf("方案 %s 的第 %d 条收藏命令格式无效", p.Name, i+1)
+			}
+			for _, prior := range p.Commands[:i] {
+				if reflect.DeepEqual(prior, c) {
+					return fmt.Errorf("命令已收藏")
+				}
+			}
+		}
 		if err := p.Config.Validate(); err != nil {
 			return fmt.Errorf("%s: %w", p.Name, err)
 		}

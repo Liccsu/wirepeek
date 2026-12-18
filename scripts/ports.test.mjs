@@ -52,8 +52,13 @@ async function mockConnections() {
     querySelector() { return null; }
     querySelectorAll() { return []; }
     setAttribute() {}
+    setCustomValidity(message) { this.error = message; }
     replaceChildren(...items) { this.options = items; }
-    append(el) { this.firstChild = el; }
+    append(el) { this.firstChild ??= el; this.lastChild = el; }
+    focus() {}
+    setSelectionRange() {}
+    showModal() { this.open = true; }
+    close() { this.open = false; }
     add() {}
     prepend() {}
   }
@@ -107,6 +112,7 @@ test('delayed refresh cannot submit a stale port or a display label', async () =
   get('ports').value = get('ports').options[1].value;
   await submit();
   assert.deepEqual(sent, [['Terminal.Connect', 'COM7']]);
+  assert.equal(get('linkSettings').disabled, true);
 });
 
 test('release waits for confirmation and clears the port without scheduling a connect', async () => {
@@ -223,4 +229,81 @@ test('bound release waits for explicit resume and distinguishes silence from fir
   assert.match(get('resumeTiming').textContent, /首.*50 ms/);
   connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
   assert.equal(get('resumeTiming').hidden, true);
+});
+
+test('a remote profile replacement or deletion cannot inherit the current commands', async () => {
+  const { get } = mock;
+  const { prefs } = await import('../frontend/ui.js');
+  const { resetSendOptions } = await import('../frontend/send.js');
+  const profile = { name: 'A', config: { kind: 'tcp-client', address: 'localhost:1' } };
+  prefs.profiles = [profile];
+  resetSendOptions('A');
+  get('sendText').value = 'erase';
+  prefs.profiles = [{ ...profile, config: { ...profile.config, address: 'localhost:2' } }];
+  await document.events.settingschange();
+  assert.equal(get('sendText').value, '');
+  resetSendOptions('A');
+  get('sendText').value = 'status';
+  prefs.profiles = [];
+  await document.events.settingschange();
+  assert.equal(get('sendText').value, '');
+});
+
+test('a replacement TCP peer cannot inherit a draft', () => {
+  const { get, connectionStatus } = mock;
+  get('kind').value = 'tcp-server';
+  const live = { state: 'CONNECTED', at: new Date().toISOString(), error: '', endpoint: '127.0.0.1:5000', peer: '127.0.0.1:1111' };
+  connectionStatus(live, {}, true);
+  get('sendText').value = 'write';
+  connectionStatus({ ...live, peer: '127.0.0.1:1112' }, {}, false);
+  assert.equal(get('sendText').value, '');
+});
+
+test('favorites persist only by choice and restore CRC without a write', async () => {
+  const { get, sent } = mock;
+  const ui = await import('../frontend/ui.js');
+  const { initSend, resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  ui.prefs.profiles = [{ name: 'A', config: { kind: 'tcp-client', address: 'localhost:1' } }];
+  initSend();
+  resetSendOptions('A');
+  sendStatus(true);
+  get('sendText').value = '01 03';
+  get('sendMode').value = 'hex';
+  get('ending').value = 'raw';
+  await get('crcButton').events.click();
+  get('crcEnabled').checked = true;
+  get('crcOrder').value = 'little';
+  await get('crcForm').events.submit({ preventDefault() {} });
+  await get('sendForm').events.submit({ preventDefault() {} });
+  assert.equal(ui.prefs.profiles[0].commands, undefined);
+  const count = sent.length;
+  await get('history').events.click();
+  await get('historyList').options[0].lastChild.onclick();
+  assert.equal(ui.prefs.profiles[0].commands[0].crc.order, 'little');
+  assert.equal(get('historyList').options[0].lastChild.disabled, true);
+  resetSendOptions('A');
+  assert.equal(get('history').disabled, false);
+  await get('history').events.click();
+  get('favoriteList').options[0].firstChild.onclick();
+  assert.equal(get('sendText').value, '01 03');
+  assert.equal(get('sendSize').textContent, '4 B');
+  await get('history').events.click();
+  await get('favoriteList').options[0].lastChild.onclick();
+  assert.deepEqual(ui.prefs.profiles[0].commands, []);
+  assert.deepEqual(sent.slice(count).map(([method]) => method), ['Terminal.SaveSettings', 'Terminal.SaveSettings']);
+});
+
+test('TCP client disconnect clears draft but keeps favorites for the configured endpoint', async () => {
+  const { get, connectionStatus } = mock;
+  const ui = await import('../frontend/ui.js');
+  const { resetSendOptions } = await import('../frontend/send.js');
+  get('kind').value = 'tcp-client';
+  ui.prefs.profiles[0].commands = [{ mode: 'ascii', data: 'status', ending: 'raw' }];
+  resetSendOptions('A');
+  const live = { state: 'CONNECTED', at: new Date().toISOString(), error: '', peer: '127.0.0.1:1' };
+  connectionStatus(live, {}, true);
+  get('sendText').value = 'write';
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  assert.equal(get('sendText').value, '');
+  assert.equal(get('history').disabled, false);
 });
