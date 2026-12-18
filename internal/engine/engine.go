@@ -296,6 +296,14 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 			e.input <- packet{boundary: "manual disconnect", gap: gap}
 			return
 		}
+		// A clean client FIN ends one session, not the server. Queue the
+		// boundary before accepting more bytes and keep the listener busy
+		// to other Open calls. Joined write/close failures still back off.
+		if c.Kind == "tcp-server" && link != nil && err == io.EOF {
+			e.setStatus(transport.Status{State: "CONNECTING", Endpoint: endpoint})
+			e.input <- packet{boundary: "EOF", gap: gap}
+			continue
+		}
 		message := transport.Describe(err)
 		retry := c.Reconnect || (c.Kind == "tcp-server" && link != nil)
 		status := transport.Status{State: "DISCONNECTED", Endpoint: endpoint, Error: message}
@@ -374,8 +382,8 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 		if err != nil || ctx.Err() != nil {
 			close(stop)
 			closeErr := <-closed
-			if closeErr == net.ErrClosed {
-				closeErr = nil
+			if closeErr == nil || closeErr == net.ErrClosed {
+				return lost, err
 			}
 			return lost, errors.Join(err, closeErr)
 		}
