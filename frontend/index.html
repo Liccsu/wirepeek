@@ -232,7 +232,7 @@
         <div class="send-input">
           <i data-icon="chevron-right"></i>
           <input id="sendText" placeholder="发送内容" spellcheck="false" aria-label="发送内容" aria-describedby="sendSize" maxlength="65536">
-          <span id="sendSize" class="muted"></span>
+          <button type="button" id="sendSize" class="muted" title="预览发送字节" aria-haspopup="dialog"></button>
           <button type="button" id="history" title="发送历史  ↑ ↓" data-icon="history" class="icon" aria-label="发送历史"></button>
         </div>
         <select id="sendMode" aria-label="发送编码"><option value="ascii">文本</option><option value="hex">HEX</option></select>
@@ -332,6 +332,11 @@
     <h2 id="confirmHeading"></h2>
     <p class="hint" id="confirmMessage"></p>
     <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button id="confirmAction" value="confirm" class="danger"></button></form>
+  </dialog>
+  <dialog id="previewDialog" class="wide" aria-labelledby="previewHeading">
+    <div class="between"><h2 id="previewHeading">发送字节预览</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
+    <p class="hint" id="previewSummary" role="status"></p>
+    <pre id="previewHex" tabindex="0" aria-label="十六进制字节"></pre>
   </dialog>
   <dialog id="historyDialog" aria-labelledby="historyHeading">
     <div class="between"><h2 id="historyHeading">发送历史</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
