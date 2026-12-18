@@ -16,16 +16,17 @@ import (
 const MaxLineBytes = 4096
 
 type Line struct {
-	ID        uint64 `json:"id"`
-	Time      string `json:"time"`
-	Text      string `json:"text"`
-	Hex       string `json:"hex"`
-	Level     string `json:"level"`
-	Continued bool   `json:"continued"`
-	Highlight bool   `json:"highlight"`
-	Trigger   uint64 `json:"trigger,omitempty"`
-	Gap       uint64 `json:"gap,omitempty"`
-	Session   string `json:"session,omitempty"`
+	ID        uint64    `json:"id"`
+	Time      string    `json:"time"`
+	Text      string    `json:"text"`
+	Hex       string    `json:"hex"`
+	Level     string    `json:"level"`
+	Continued bool      `json:"continued"`
+	Highlight bool      `json:"highlight"`
+	Codec     TextCodec `json:"-"` // Retained lines can belong to an earlier session.
+	Trigger   uint64    `json:"trigger,omitempty"`
+	Gap       uint64    `json:"gap,omitempty"`
+	Session   string    `json:"session,omitempty"`
 }
 
 // Ring is owned by the ingest worker. UI readers only see immutable frames.
@@ -188,7 +189,7 @@ func (c TextCodec) MakeLineAt(id uint64, b []byte, continued bool, stamp string)
 	case strings.Contains(lower, "debug"):
 		level = "debug"
 	}
-	return Line{ID: id, Time: stamp, Text: text, Hex: hex.EncodeToString(b), Level: level, Continued: continued}
+	return Line{ID: id, Codec: c, Time: stamp, Text: text, Hex: hex.EncodeToString(b), Level: level, Continued: continued}
 }
 
 func Encode(text, mode, ending string) ([]byte, error) {
@@ -202,7 +203,7 @@ func (c TextCodec) encode(text, mode, ending string) ([]byte, error) {
 	var b []byte
 	switch mode {
 	case "ascii":
-		if c.charset == nil {
+		if c.kind == 0 {
 			b = []byte(text)
 		} else {
 			var err error

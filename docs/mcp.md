@@ -107,6 +107,7 @@ Linux 上，桌面刷新串口和 MCP `list_ports` 只读取 `/dev` 的目录信
 
 - 对在桌面勾选“绑定串口身份”并保存的方案，使用 `connect` 的 `profile` 参数。每次打开前核对指定端口，身份不唯一、缺失或变化时返回 `SERIAL_IDENTITY` 并停止重试。不要改用内联端口参数绕过核验。端口变更后在桌面核对并选择新端口。未绑定的旧方案仍只按端口名打开。
 - `get_settings` 和连接状态仅显示 `"serialBinding":"bound"`，此标记不能作为绑定凭据。工作区保存 SHA-256 摘要，短序列号仍可能被猜出。MCP 的 `save_profile` 不覆盖已绑定方案，修改时请使用桌面端。
+- `connect` 的内联参数或 `save_profile.config` 可传 `receiveEncoding`，值为 `utf-8`（默认）、`gbk` 或 `gb18030`。按名称连接时沿用方案值。文本搜索、等待和故障规则使用接收编码，跨游标字符不计入新回复。HEX、录制和游标均按原始字节。接收编码不会改变发送内容。
 - `connect` 的内联参数或 `save_profile.config` 可传 `"timedCapture":true`，实时捕获改用主机接收时刻前 2 秒、后 1 秒。省略或为 false 时按 100 + 1 + 30 行。按名称连接时沿用方案值，重连保持原模式。导入文件和示例总是用行数。历史快照保留生成时的模式和编号。
 - `connect` 等到 `CONNECTED` 或 `LISTENING`，默认 12 秒。服务端要继续调用 `wait_for_state` 等待 `CONNECTED`。连接失败可检查 `status.error` 和 `status.retryAt`，后者为 Unix 毫秒。已有活动链路返回 `LINK_BUSY`。
 - `send` 与 `send_and_wait` 均显式指定 `mode` 和 `ending`。`ascii` 发送 UTF-8，`hex` 使用完整字节对，`raw` 不追加字节。`send` 返回写入字节数和发送前的 RX 游标。`send_and_wait` 只写一次，等待期间拒绝其他发送。

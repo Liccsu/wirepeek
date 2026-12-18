@@ -50,7 +50,7 @@ func (e *Engine) exchangeFailure(start CaptureIndex) *ExchangeFailure {
 				f.Captures = append(f.Captures, s)
 			}
 		}
-		// One extra header accounts for a marked UTF-8 prefix moved to the
+		// One extra header accounts for a marked character prefix moved to the
 		// following segment by the framer. Decode outside the ingest worker.
 		count := min(w.seq-c.Line, uint64(w.ring.Len()), recentLimit+1)
 		f.Truncated = count < w.seq-c.Line
@@ -60,7 +60,7 @@ func (e *Engine) exchangeFailure(start CaptureIndex) *ExchangeFailure {
 		lines = w.ring.Slice(w.ring.Len()-int(count), w.ring.Len())
 		if w.framer.PendingBytes() > 0 {
 			partial = w.seq + 1
-			lines = append(lines, stream.Line{ID: partial, Hex: w.framer.PreviewHex()})
+			lines = append(lines, stream.Line{ID: partial, Codec: w.framer.Codec, Hex: w.framer.PreviewHex()})
 		}
 	}, true)
 	if err != nil || f.Unavailable {
@@ -76,15 +76,15 @@ func (e *Engine) exchangeFailure(start CaptureIndex) *ExchangeFailure {
 			continue
 		}
 		pending := line.ID == partial
-		body := textAfterMark(b, offset, pending)
+		body := line.Codec.TextAfterMark(b, offset, pending)
 		segment := ReplySegment{ID: line.ID, Hex: line.Hex[2*offset:], Partial: pending}
 		switch {
 		case pending:
-			segment.Text = stream.PreviewText(body)
+			segment.Text = line.Codec.PreviewText(body)
 		case offset == 0:
 			segment.Text = line.Text
 		default:
-			segment.Text = stream.MakeLineAt(line.ID, body, line.Continued, line.Time).Text
+			segment.Text = line.Codec.MakeLineAt(line.ID, body, line.Continued, line.Time).Text
 		}
 		f.Recent = append(f.Recent, segment)
 		offset = 0

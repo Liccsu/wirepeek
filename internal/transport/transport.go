@@ -11,10 +11,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Liccsu/wirepeek/internal/stream"
 	"go.bug.st/serial"
 )
 
 type Config struct {
+	ReceiveEncoding    string        `json:"receiveEncoding,omitempty"`
 	SerialBinding      SerialBinding `json:"serialBinding,omitempty"`
 	TimedCapture       bool          `json:"timedCapture,omitempty"`
 	Kind               string        `json:"kind"`
@@ -55,6 +57,9 @@ type Link interface{ io.ReadWriteCloser }
 type OpenFunc func(context.Context, Config, func(Status)) (Link, error)
 
 func (c Config) Validate() error {
+	if _, err := stream.NewTextCodec(c.ReceiveEncoding); err != nil {
+		return err
+	}
 	if c.SerialBinding != "" && (c.Kind != "serial" || !c.SerialBinding.valid()) {
 		return ErrSerialIdentity
 	}
@@ -94,6 +99,9 @@ func (c Config) Validate() error {
 }
 func (c Config) Metadata() map[string]string {
 	m := map[string]string{"transport": c.Kind, "endpoint": c.Address, "keepalive_seconds": strconv.Itoa(c.KeepAliveSeconds), "idle_timeout_seconds": strconv.Itoa(c.IdleTimeoutSeconds)}
+	if c.ReceiveEncoding != "" {
+		m["receive_encoding"] = c.ReceiveEncoding
+	}
 	if c.Kind == "serial" {
 		m["endpoint"] = c.Port
 		m["baud"] = strconv.Itoa(c.Baud)

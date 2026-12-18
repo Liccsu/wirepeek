@@ -191,6 +191,7 @@ function config() {
     server = k === 'tcp-server';
   const c = {
     kind: k,
+    receiveEncoding: $('receiveEncoding').value || 'utf-8',
     timedCapture: $('timedCapture').checked,
     reconnect: !server && $('reconnect').checked,
     reconnectMs: $('reconnectMs').disabled ? 1500 : +$('reconnectMs').value,
@@ -241,7 +242,7 @@ function describe(c) {
   const endpoint = c.kind === 'serial'
     ? `${c.port} · ${c.baud} ${c.dataBits}${c.parity[0].toUpperCase()}${c.stopBits}`
     : `${names[c.kind]} · ${c.address}`;
-  return [endpoint, c.serialBinding && '已绑定身份', c.timedCapture && '按时长捕获'].filter(Boolean).join(' · ');
+  return [endpoint, c.serialBinding && '已绑定身份', c.receiveEncoding && c.receiveEncoding !== 'utf-8' && c.receiveEncoding.toUpperCase(), c.timedCapture && '按时长捕获'].filter(Boolean).join(' · ');
 }
 function captureHint() {
   const timed = $('timedCapture').checked;
@@ -251,6 +252,7 @@ function captureHint() {
     : '命中规则后，保留前 100 行、触发行和后 30 行。');
 }
 export function applyConfig(c) {
+  $('receiveEncoding').value = c.receiveEncoding || 'utf-8';
   $('timedCapture').checked = !!c.timedCapture;
   captureHint();
   $('kind').value = c.kind;
@@ -349,6 +351,7 @@ function linkSummary(s) {
     if (s.peer && s.peer !== s.endpoint) fields.push(['对端', s.peer]);
     fields.push(['TCP 保活', c.keepAliveSeconds ? `${c.keepAliveSeconds} s` : '关闭']);
   }
+  fields.push(['接收编码', (c.receiveEncoding || 'utf-8').toUpperCase()]);
   fields.push(['故障捕获', c.timedCapture ? '前 2 秒 / 后 1 秒' : '前 100 行 / 后 30 行']);
   fields.push(['空闲超时', c.idleTimeoutSeconds ? `${c.idleTimeoutSeconds} s` : '关闭']);
   $('linkDetails').replaceChildren(

@@ -26,6 +26,7 @@ type probe struct {
 }
 
 type LinkOptions struct {
+	ReceiveEncoding    string `json:"receiveEncoding,omitempty" jsonschema:"Receive text only: utf-8 (default), gbk, gb18030"`
 	TimedCapture       *bool  `json:"timedCapture,omitempty" jsonschema:"Capture by host receive time (2 s before and 1 s after) instead of line count. Live links only."`
 	Kind               string `json:"kind,omitempty" jsonschema:"serial, tcp-client, tcp-server or rtt"`
 	Address            string `json:"address,omitempty" jsonschema:"Explicit host:port or bind_addr:port for TCP and RTT"`
@@ -44,7 +45,7 @@ type LinkOptions struct {
 }
 
 func (in LinkOptions) config() (transport.Config, error) {
-	c := transport.Config{TimedCapture: in.TimedCapture != nil && *in.TimedCapture, Kind: in.Kind, Address: in.Address, Port: in.Port, Baud: in.Baud, DataBits: in.DataBits, Parity: in.Parity, StopBits: in.StopBits,
+	c := transport.Config{ReceiveEncoding: in.ReceiveEncoding, TimedCapture: in.TimedCapture != nil && *in.TimedCapture, Kind: in.Kind, Address: in.Address, Port: in.Port, Baud: in.Baud, DataBits: in.DataBits, Parity: in.Parity, StopBits: in.StopBits,
 		DTR: in.DTR, RTS: in.RTS, Reconnect: in.Reconnect, ReconnectMS: in.ReconnectMS, IdleTimeoutSeconds: in.IdleTimeoutSeconds}
 	if c.ReconnectMS == 0 {
 		c.ReconnectMS = 1500
