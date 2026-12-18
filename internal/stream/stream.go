@@ -41,7 +41,7 @@ func NewRing(lines, bytes int) *Ring {
 	}
 	return &Ring{items: make([]Line, lines), maxBytes: bytes}
 }
-func cost(l Line) int { return len(l.Text) + len(l.Hex) + len(l.Time) + len(l.Session) + 112 }
+func cost(l Line) int      { return len(l.Text) + len(l.Hex) + len(l.Time) + len(l.Session) + 112 }
 func (r *Ring) Add(l Line) { r.add(l) }
 
 // add returns the slot for companion data, or -1 for a rejected line.
@@ -52,10 +52,7 @@ func (r *Ring) add(l Line) int {
 		return -1
 	}
 	for r.count > 0 && (r.count == len(r.items) || r.bytes+n > r.maxBytes) {
-		r.bytes -= cost(r.items[r.head])
-		r.items[r.head] = Line{}
-		r.head = (r.head + 1) % len(r.items)
-		r.count--
+		r.pop()
 		r.Evicted++
 	}
 	slot := (r.head + r.count) % len(r.items)
@@ -63,6 +60,12 @@ func (r *Ring) add(l Line) int {
 	r.count++
 	r.bytes += n
 	return slot
+}
+func (r *Ring) pop() {
+	r.bytes -= cost(r.items[r.head])
+	r.items[r.head] = Line{}
+	r.head = (r.head + 1) % len(r.items)
+	r.count--
 }
 func (r *Ring) Tail(n int) []Line {
 	n = min(n, r.count)
@@ -243,6 +246,10 @@ type Capture struct {
 	BeforeMS    *int64            `json:"beforeMs,omitempty"`
 	AfterMS     *int64            `json:"afterMs,omitempty"`
 
+	Timed        bool   `json:"timed,omitempty"`
+	BeforeReason string `json:"beforeReason,omitempty"`
+
+	afterBytes                       int
 	firstRead, triggerRead, lastRead time.Time
 }
 
@@ -254,7 +261,8 @@ type Detector struct {
 	builtins   bool
 	tail       string
 	previous   *Ring
-	readTimes  [historyLines]time.Time
+	readTimes  []time.Time
+	timed      *timedHistory
 	active     []*Capture
 	completed  []Capture
 	next       uint64
@@ -262,7 +270,7 @@ type Detector struct {
 }
 
 func NewDetector(rules []Rule) (*Detector, error) {
-	d := &Detector{previous: NewRing(historyLines, 2<<20), builtins: slices.Equal(rules, DefaultRules)}
+	d := &Detector{readTimes: make([]time.Time, historyLines), previous: NewRing(historyLines, 2<<20), builtins: slices.Equal(rules, DefaultRules)}
 	if len(rules) > 32 {
 		return nil, fmt.Errorf("at most 32 trigger rules")
 	}
@@ -282,18 +290,34 @@ func (d *Detector) Add(l Line, meta map[string]string) uint64 {
 	return d.AddAt(l, meta, time.Time{})
 }
 func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uint64 {
+	if d.timed != nil {
+		d.prepareTime(received)
+	}
 	active := d.active[:0]
 	for _, c := range d.active {
+		if d.timed != nil {
+			if c.After == timedAfterLines {
+				c.Reason = "line limit"
+			} else if c.afterBytes+cost(l) > timedAfterBytes {
+				c.Reason = "byte limit"
+			}
+			if c.Reason != "" {
+				d.save(*c)
+				continue
+			}
+			c.afterBytes += cost(l)
+		}
 		c.Lines = append(c.Lines, l)
 		c.lastRead = received
 		c.After++
-		if c.After == 30 {
+		if d.timed == nil && c.After == 30 {
 			c.Complete = true
 			d.save(*c)
 		} else {
 			active = append(active, c)
 		}
 	}
+	clear(d.active[len(active):])
 	d.active = active
 	if name := d.match(l.Text); name != "" {
 		// The default Watchdog rule also matches routine feed messages.
@@ -306,7 +330,7 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 		} else {
 			d.next++
 			l.Trigger = d.next
-			before := d.previous.Tail(historyLines)
+			before, reason := d.history(received)
 			// A raw file has no receive clock. Import time belongs in metadata only.
 			var triggeredAt string
 			if !received.IsZero() {
@@ -314,12 +338,18 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 			}
 			c := &Capture{
 				ID: d.next, Rule: name, TriggeredAt: triggeredAt, TriggerID: l.ID,
+				Timed: d.timed != nil, BeforeReason: reason,
 				Before: len(before), Lines: append(before, l), Metadata: meta, triggerRead: received,
 			}
 			if c.Before > 0 {
 				c.firstRead = d.readTimes[d.previous.head]
 			}
-			d.active = append(d.active, c)
+			if c.Timed && received.IsZero() {
+				c.Reason = "missing clock"
+				d.save(*c)
+			} else {
+				d.active = append(d.active, c)
+			}
 		}
 	}
 	d.tail = ""
@@ -327,9 +357,7 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 	if l.Continued && !strings.HasSuffix(l.Hex, "0d") {
 		d.tail = l.Text[max(0, len(l.Text)-triggerOverlap):]
 	}
-	if slot := d.previous.add(l); slot >= 0 {
-		d.readTimes[slot] = received
-	}
+	d.remember(l, received)
 	return l.Trigger
 }
 
@@ -393,7 +421,13 @@ func (d *Detector) Boundary(reason string) {
 		d.save(*c)
 	}
 	d.active = nil
-	d.previous = NewRing(historyLines, 2<<20)
+	if d.timed != nil {
+		*d.timed = timedHistory{}
+		clear(d.previous.items)
+		d.previous.count, d.previous.bytes, d.previous.head = 0, 0, 0
+	} else {
+		d.previous = NewRing(historyLines, 2<<20)
+	}
 }
 func (d *Detector) SetRules(rules []Rule) error {
 	next, err := NewDetector(rules)

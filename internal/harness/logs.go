@@ -182,6 +182,9 @@ func (s *service) logs() {
 				if !in.OnTrigger && !c.Complete && c.Reason == "" {
 					return nil, false, nil
 				}
+				if in.RequireComplete && c.Timed {
+					return nil, false, fmt.Errorf("CAPTURE_TRUNCATED: #%d timed window cannot verify strict line counts", c.ID)
+				}
 				if in.RequireComplete && (!c.Complete || c.Before != 100 || c.After != 30) {
 					return nil, false, fmt.Errorf("CAPTURE_TRUNCATED: #%d before=%d/100 after=%d/30 %s", c.ID, c.Before, c.After, c.Reason)
 				}

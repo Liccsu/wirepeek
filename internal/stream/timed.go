@@ -1,0 +1,113 @@
+package stream
+
+import "time"
+
+const (
+	timedHistoryLines = 8192
+	timedAfterLines   = 4096
+	timedAfterBytes   = 1 << 20
+)
+
+// Only the ingest owner may advance this clock. A watermark means all
+// fragments with earlier receive times have already been processed.
+type timedHistory struct {
+	start, watermark, evicted time.Time
+	reason                    string
+}
+
+func NewTimedDetector(rules []Rule) (*Detector, error) {
+	d, err := NewDetector(rules)
+	if err != nil {
+		return nil, err
+	}
+	d.timed = &timedHistory{}
+	d.previous = NewRing(timedHistoryLines, 2<<20)
+	d.readTimes = make([]time.Time, timedHistoryLines)
+	return d, nil
+}
+
+// Advance also closes silent windows. Never pass a wall-clock tick that
+// can overtake queued input. The right endpoint is exclusive.
+func (d *Detector) Advance(at time.Time) {
+	if d.timed == nil || at.IsZero() {
+		return
+	}
+	if at.Before(d.timed.watermark) {
+		d.Boundary("clock regression")
+	}
+	if d.timed.start.IsZero() {
+		// Never join a clockless continuation to the first live fragment.
+		d.tail = ""
+		d.timed.start = at
+	}
+	d.timed.watermark = at
+	active := d.active[:0]
+	for _, c := range d.active {
+		if at.Sub(c.triggerRead) >= time.Second {
+			c.Complete = true
+			d.save(*c)
+		} else {
+			active = append(active, c)
+		}
+	}
+	clear(d.active[len(active):])
+	d.active = active
+}
+
+func (d *Detector) prepareTime(at time.Time) {
+	if at.IsZero() {
+		if !d.timed.watermark.IsZero() {
+			d.Boundary("missing clock")
+		}
+		return
+	}
+	d.Advance(at)
+	r := d.previous
+	for r.count > 0 && at.Sub(d.readTimes[r.head]) > 2*time.Second {
+		r.pop()
+	}
+}
+
+// Drop expired entries before enforcing capacity, so unrelated old
+// evictions do not mark a later sparse window incomplete.
+func (d *Detector) remember(l Line, at time.Time) {
+	r := d.previous
+	if d.timed != nil {
+		if at.IsZero() {
+			return
+		}
+		for r.count > 0 && (r.count == len(r.items) || r.bytes+cost(l) > r.maxBytes) {
+			d.timed.evicted = d.readTimes[r.head]
+			d.timed.reason = "byte limit"
+			if r.count == len(r.items) {
+				d.timed.reason = "line limit"
+			}
+			r.pop()
+		}
+		if cost(l) > r.maxBytes {
+			d.timed.evicted = at
+			d.timed.reason = "byte limit"
+			return
+		}
+	}
+	if slot := r.add(l); slot >= 0 {
+		d.readTimes[slot] = at
+	}
+}
+
+func (d *Detector) history(at time.Time) ([]Line, string) {
+	r := d.previous
+	if d.timed == nil {
+		return r.Tail(historyLines), ""
+	}
+	if at.IsZero() {
+		return nil, "missing clock"
+	}
+	reason := ""
+	if !d.timed.evicted.IsZero() && at.Sub(d.timed.evicted) <= 2*time.Second {
+		reason = d.timed.reason
+	} else if at.Sub(d.timed.start) < 2*time.Second {
+		reason = "short history"
+	}
+	return r.Tail(r.count), reason
+}
