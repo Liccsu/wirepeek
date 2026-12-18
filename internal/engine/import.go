@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Liccsu/wirepeek/internal/stream"
 	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
@@ -119,6 +120,7 @@ func (e *Engine) importFile(ctx context.Context, f logSource, state transport.St
 	}
 	e.input <- packet{command: func(w *worker) {
 		w.clear("打开日志")
+		w.framer.Codec = stream.TextCodec{}
 		// Raw logs and examples have no receive clock.
 		w.detector.SetTimed(false)
 		w.meta = map[string]string{"transport": "file", "endpoint": name, "boundary_index": state.IndexState, "imported_at": importedAt}

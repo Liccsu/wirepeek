@@ -90,7 +90,7 @@ func newLogRing() *stream.Ring { return stream.NewRing(10000, 16<<20) }
 func (w *worker) clear(reason string) {
 	w.linkEnd = ""
 	w.ring = newLogRing()
-	w.framer = stream.Framer{}
+	w.framer = stream.Framer{Codec: w.framer.Codec}
 	w.detector.Boundary(reason)
 	w.nextGap, w.nextSession = 0, ""
 	w.generation++
@@ -102,7 +102,7 @@ func (w *worker) line(b []byte, continued bool) stream.Line {
 	if w.stamp == "" && !w.received.IsZero() {
 		w.stamp = w.received.Format("15:04:05.000")
 	}
-	l := stream.MakeLineAt(w.seq, b, continued, w.stamp)
+	l := w.framer.Codec.MakeLineAt(w.seq, b, continued, w.stamp)
 	l.Gap, l.Session = w.nextGap, w.nextSession
 	w.nextGap, w.nextSession = 0, ""
 	return l
@@ -915,6 +915,8 @@ func (e *Engine) process() {
 				w.detector.Boundary(p.boundary)
 				if p.meta != nil {
 					w.detector.SetTimed(p.timed)
+					// Config.Validate checked this before the link opened.
+					w.framer.Codec, _ = stream.NewTextCodec(p.meta["receive_encoding"])
 				}
 				w.linkEnd = ""
 				if p.meta == nil && w.meta != nil && w.meta["transport"] != "file" {

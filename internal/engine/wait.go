@@ -125,7 +125,7 @@ func (e *Engine) scan(c *Cursor, first, partial bool) (scanBatch, error) {
 		batch.changed = w.changed
 		batch.linkEnd = w.linkEnd
 		if partial && w.framer.PendingBytes() > 0 {
-			batch.partial = stream.Line{ID: w.seq + 1, Text: w.framer.Preview(), Hex: w.framer.PreviewHex(),
+			batch.partial = stream.Line{ID: w.seq + 1, Text: w.framer.Preview(), Codec: w.framer.Codec, Hex: w.framer.PreviewHex(),
 				Session: w.nextSession, Gap: w.nextGap}
 		}
 	}, true)
@@ -156,25 +156,6 @@ func (e *Engine) WaitForLog(ctx context.Context, q Query, from *Cursor, complete
 		return Match{}, err
 	}
 	return e.waitForLog(ctx, m, from, completeOnly)
-}
-
-// A mark can bisect a rune. Its trailing bytes are new for Hex, but decoding
-// them alone would invent replacement characters at the start of a reply.
-func textAfterMark(b []byte, offset int, partial bool) []byte {
-	if offset == len(b) || utf8.RuneStart(b[offset]) {
-		return b[offset:]
-	}
-	for i := offset - 1; i >= max(0, offset-utf8.UTFMax+1); i-- {
-		if !utf8.RuneStart(b[i]) {
-			continue
-		}
-		if partial && !utf8.FullRune(b[i:]) {
-			return nil
-		}
-		_, size := utf8.DecodeRune(b[i:])
-		return b[max(offset, i+size):]
-	}
-	return b[offset:]
 }
 
 func (e *Engine) waitForLog(ctx context.Context, m lineMatcher, from *Cursor, completeOnly bool) (Match, error) {
@@ -225,16 +206,16 @@ func (e *Engine) waitForLog(ctx context.Context, m lineMatcher, from *Cursor, co
 					if err != nil {
 						return Match{}, err
 					}
-					body = textAfterMark(body, c.PartialBytes, partial)
+					body = line.Codec.TextAfterMark(body, c.PartialBytes, partial)
 					if !partial && len(body) == 0 {
 						// The segment only finished an old rune, not an empty reply.
 						c.Line, c.PartialBytes = line.ID, 0
 						continue
 					}
 					if partial {
-						suffix.Text = stream.PreviewText(body)
+						suffix.Text = line.Codec.PreviewText(body)
 					} else {
-						suffix.Text = stream.MakeLineAt(line.ID, body, false, line.Time).Text
+						suffix.Text = line.Codec.MakeLineAt(line.ID, body, false, line.Time).Text
 					}
 				}
 			}

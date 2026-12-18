@@ -10,7 +10,23 @@ import (
 
 // TextCodec is immutable. The zero value is the original UTF-8 path.
 type TextCodec struct {
-	charset encoding.Encoding
+	kind uint8
+}
+
+const (
+	gbk = iota + 1
+	gb18030
+)
+
+func (c TextCodec) charset() encoding.Encoding {
+	switch c.kind {
+	case gbk:
+		return simplifiedchinese.GBK
+	case gb18030:
+		return simplifiedchinese.GB18030
+	default:
+		return nil
+	}
 }
 
 func NewTextCodec(name string) (TextCodec, error) {
@@ -18,9 +34,9 @@ func NewTextCodec(name string) (TextCodec, error) {
 	case "", "utf-8":
 		return TextCodec{}, nil
 	case "gbk":
-		return TextCodec{simplifiedchinese.GBK}, nil
+		return TextCodec{gbk}, nil
 	case "gb18030":
-		return TextCodec{simplifiedchinese.GB18030}, nil
+		return TextCodec{gb18030}, nil
 	default:
 		return TextCodec{}, fmt.Errorf("unknown text encoding %q", name)
 	}
@@ -35,10 +51,10 @@ func (c TextCodec) EncodeText(text string) ([]byte, error) {
 	if !utf8.ValidString(text) {
 		return nil, fmt.Errorf("invalid UTF-8 input")
 	}
-	if c.charset == nil {
+	if c.kind == 0 {
 		return []byte(text), nil
 	}
-	b, err := c.charset.NewEncoder().Bytes([]byte(text))
+	b, err := c.charset().NewEncoder().Bytes([]byte(text))
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +78,7 @@ func (c TextCodec) gbWidth(b []byte) int {
 	if b[1] >= 0x40 && b[1] <= 0xfe && b[1] != 0x7f {
 		return 2
 	}
-	if c.charset != simplifiedchinese.GB18030 || b[1] < '0' || b[1] > '9' {
+	if c.kind != gb18030 || b[1] < '0' || b[1] > '9' {
 		return 1
 	}
 	if len(b) < 3 {
@@ -89,14 +105,14 @@ func (c TextCodec) gbWidth(b []byte) int {
 // Decode only complete units for live previews. At EOF, incomplete leads
 // become replacement characters and the remaining bytes are reconsidered.
 func (c TextCodec) decode(raw []byte, final bool) ([]byte, int) {
-	if c.charset == nil {
+	if c.kind == 0 {
 		if !final {
 			raw = raw[:completePrefix(raw)]
 		}
 		return raw, len(raw)
 	}
 	dst := make([]byte, 3*len(raw))
-	d := c.charset.NewDecoder()
+	d := c.charset().NewDecoder()
 	used, n := 0, 0
 	for used < len(raw) {
 		if raw[used] < 0x80 {
@@ -126,7 +142,7 @@ func (c TextCodec) PreviewText(raw []byte) string {
 }
 
 func (c TextCodec) completePrefix(raw []byte) int {
-	if c.charset == nil {
+	if c.kind == 0 {
 		return completePrefix(raw)
 	}
 	used := 0
@@ -138,4 +154,42 @@ func (c TextCodec) completePrefix(raw []byte) int {
 		used += width
 	}
 	return used
+}
+
+// TextAfterMark skips a character split by the cursor. Its trailing bytes are new for Hex, but decoding
+// them alone would invent replacement characters at the start of a reply.
+func (c TextCodec) TextAfterMark(b []byte, offset int, partial bool) []byte {
+	if offset < 0 || offset > len(b) {
+		return nil
+	}
+	if c.kind != 0 {
+		// GB trail bytes can look like ASCII or lead bytes. Scan from the
+		// start of this bounded segment to disambiguate them.
+		pos := 0
+		for pos < offset {
+			width := c.gbWidth(b[pos:])
+			if width == 0 {
+				if partial {
+					return nil
+				}
+				width = 1
+			}
+			pos += width
+		}
+		return b[pos:]
+	}
+	if offset == len(b) || utf8.RuneStart(b[offset]) {
+		return b[offset:]
+	}
+	for i := offset - 1; i >= max(0, offset-utf8.UTFMax+1); i-- {
+		if !utf8.RuneStart(b[i]) {
+			continue
+		}
+		if partial && !utf8.FullRune(b[i:]) {
+			return nil
+		}
+		_, size := utf8.DecodeRune(b[i:])
+		return b[max(offset, i+size):]
+	}
+	return b[offset:]
 }

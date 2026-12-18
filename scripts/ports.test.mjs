@@ -163,10 +163,11 @@ test('bound settings survive profile load, COM replacement and explicit port mig
   setDevices([first]);
   connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
   await new Promise(setImmediate);
-  applyConfig({ kind: 'serial', port: a.name, serialBinding: first.binding, baud: 115200, parity: 'none' });
+  applyConfig({ kind: 'serial', receiveEncoding: 'gbk', port: a.name, serialBinding: first.binding, baud: 115200, parity: 'none' });
   await new Promise(setImmediate);
   assert.equal(get('bindSerial').checked, true);
   await submit();
+  assert.equal(configs.at(-1).receiveEncoding, 'gbk');
   assert.equal(configs.at(-1).serialBinding, first.binding);
   const count = configs.length;
   setDevices([second, { ...first, name: 'COM12' }]);
