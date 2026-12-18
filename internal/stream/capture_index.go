@@ -6,18 +6,20 @@ import (
 )
 
 type CaptureSummary struct {
-	ID        uint64 `json:"id"`
-	Rule      string `json:"rule"`
-	At        string `json:"at"`
-	Complete  bool   `json:"complete"`
-	Before    int    `json:"before"`
-	After     int    `json:"after"`
-	Reason    string `json:"reason"`
-	TriggerID uint64 `json:"triggerId"`
+	ID           uint64 `json:"id"`
+	Rule         string `json:"rule"`
+	At           string `json:"at"`
+	Complete     bool   `json:"complete"`
+	Before       int    `json:"before"`
+	After        int    `json:"after"`
+	Reason       string `json:"reason"`
+	TriggerID    uint64 `json:"triggerId"`
+	Timed        bool   `json:"timed,omitempty"`
+	BeforeReason string `json:"beforeReason,omitempty"`
 }
 
 func (c *Capture) summary() CaptureSummary {
-	return CaptureSummary{c.ID, c.Rule, c.TriggeredAt, c.Complete, c.Before, c.After, c.Reason, c.TriggerID}
+	return CaptureSummary{c.ID, c.Rule, c.TriggeredAt, c.Complete, c.Before, c.After, c.Reason, c.TriggerID, c.Timed, c.BeforeReason}
 }
 
 // Summaries snapshots only metadata, without copying in-progress evidence on
