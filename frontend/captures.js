@@ -43,8 +43,13 @@ function show(c) {
   $('captureMeta').title = Object.entries(meta)
     .map(([k, v]) => `${k} = ${v}`)
     .join('\n');
-  text('completion', c.complete ? '已完成' : c.reason ? '已截断' : '捕获中');
-  $('completion').classList.toggle('complete', c.complete);
+  // complete marks the end of post-trigger collection. Match MCP requireComplete for success.
+  const full = c.complete && c.before === 100 && c.after === 30;
+  let status = '捕获中';
+  if (full) status = '已完成';
+  else if (c.reason || c.complete) status = c.after === 30 ? '前文不足' : '已截断';
+  text('completion', status);
+  $('completion').classList.toggle('complete', full);
   text('beforeCount', `前 ${c.before} / 100 行`);
   text('afterCount', `后 ${c.after} / 30 行`);
   $('beforeMeter').value = c.before;

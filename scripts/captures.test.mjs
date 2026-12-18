@@ -63,17 +63,17 @@ initUI({ settings: { rules: [], highlights: [] } });
 initPanels();
 initCaptures([]);
 
-function capture(id, after = 30) {
+function capture(id, after = 30, before = 100) {
   return {
-    id, after, complete: after === 30, rule: 'HardFault', before: 100, triggerId: 101,
-    lines: Array.from({ length: 101 + after }, (_, i) => ({
+    id, after, complete: after === 30, rule: 'HardFault', before, triggerId: before + 1,
+    lines: Array.from({ length: before + 1 + after }, (_, i) => ({
       id: i + 1, text: 'capture-' + id, hex: '41', time: '12:00:00',
     })),
   };
 }
 async function publish(...items) {
   for (const c of items) captures.set(c.id, c);
-  updateCaptures(items.map(({ id, after }) => ({ id, after, at: 0, rule: 'HardFault' })));
+  updateCaptures(items.map(({ lines, ...summary }) => ({ ...summary, at: 0 })));
   await nextTurn();
 }
 function select(id) {
@@ -162,4 +162,34 @@ test('a pending rule shows a provisional alert and can be withdrawn', () => {
   assert.match($('partialAlert').textContent, /疑似 HardFault/);
   updateFrame({ ...frame, version: 2 }, pollRequest());
   assert.equal($('partialAlert').hidden, true);
+});
+
+test('only a full 100 + 1 + 30 window gets the success badge', async (t) => {
+  const badge = $('completion');
+  const toggle = t.mock.method(badge.classList, 'toggle');
+  function check(status, full = false) {
+    assert.equal(badge.textContent, status);
+    assert.deepEqual(toggle.mock.calls.at(-1).arguments, ['complete', full]);
+  }
+
+  await publish(capture(9));
+  check('已完成', true);
+  await publish(capture(10, 29, 99));
+  check('捕获中');
+  await publish(capture(10, 30, 99));
+  check('前文不足');
+  assert.equal($('beforeCount').textContent, '前 99 / 100 行');
+  assert.equal($('afterCount').textContent, '后 30 / 30 行');
+  await publish(capture(11, 30, 0));
+  check('前文不足');
+
+  const partial = capture(12, 2);
+  await publish(partial);
+  check('捕获中');
+  await publish({ ...partial, reason: 'manual disconnect' });
+  check('已截断');
+  assert.equal($('reason').textContent, '手动断开');
+  await publish(capture(13));
+  check('已完成', true);
+  assert.equal($('reason').hidden, true);
 });
