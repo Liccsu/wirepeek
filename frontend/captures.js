@@ -32,6 +32,39 @@ function displayRules() {
 function locate() {
   reading.center($('snapshot').querySelector('.trigger'), 0.42);
 }
+const explain = (reason) =>
+  ({
+    'manual disconnect': '手动断开',
+    'trigger rules changed': '触发规则已修改',
+    'new connection': '已切换连接',
+    'short history': '观察时间不足',
+    'byte limit': '达到字节上限',
+    'line limit': '达到行数上限',
+    'pending fragment': '截止时末行未结束',
+    'missing clock': '无接收时钟',
+    'clock regression': '接收时间回退',
+    'Target reset': '目标复位',
+  })[reason] || reason;
+
+function coverage(c) {
+  let status = '捕获中';
+  if (c.timed) {
+    if (c.reason) status = '已截断';
+    else if (c.complete) status = c.beforeReason ? '前文不足' : '已完成';
+    const reason = [
+      c.beforeReason && `前文：${explain(c.beforeReason)}`,
+      c.reason && `后文：${explain(c.reason)}`,
+    ].filter(Boolean).join(' · ');
+    return { status, reason, before: `前 2 秒 · ${c.before} 行`, after: `后 1 秒 · ${c.after} 行` };
+  }
+  if (c.complete && c.before === 100 && c.after === 30) status = '已完成';
+  else if (c.reason || c.complete) status = c.after === 30 ? '前文不足' : '已截断';
+  return { status, reason: explain(c.reason), before: `前 ${c.before} / 100 行`, after: `后 ${c.after} / 30 行` };
+}
+
+const span = (ms) => (ms == null ? '—' : `${ms} ms`);
+const readSpan = (c) => `主机接收跨度 · 前 ${span(c.beforeMs)} · 后 ${span(c.afterMs)}`;
+
 function show(c) {
   const isNew = detail?.id !== c.id;
   detail = c;
@@ -47,27 +80,17 @@ function show(c) {
   $('captureMeta').title = Object.entries(meta)
     .map(([k, v]) => `${k} = ${v}`)
     .join('\n');
-  // complete marks the end of post-trigger collection. Match MCP requireComplete for success.
-  const full = c.complete && c.before === 100 && c.after === 30;
-  let status = '捕获中';
-  if (full) status = '已完成';
-  else if (c.reason || c.complete) status = c.after === 30 ? '前文不足' : '已截断';
+  const { status, reason, before, after } = coverage(c);
   text('completion', status);
-  $('completion').classList.toggle('complete', full);
-  text('beforeCount', `前 ${c.before} / 100 行`);
-  text('afterCount', `后 ${c.after} / 30 行`);
-  const span = (ms) => (ms == null ? '—' : `${ms} ms`);
+  $('completion').classList.toggle('complete', status === '已完成');
+  $('windowMeter').hidden = !!c.timed;
+  text('beforeCount', before);
+  text('afterCount', after);
   $('captureSpan').hidden = c.beforeMs == null && c.afterMs == null;
-  text('captureSpan', `主机接收跨度 · 前 ${span(c.beforeMs)} · 后 ${span(c.afterMs)}`);
+  text('captureSpan', readSpan(c));
   $('beforeMeter').value = c.before;
   $('afterMeter').value = c.after;
   text('triggerLine', `第 ${c.triggerId} 行`);
-  const reason =
-    {
-      'manual disconnect': '手动断开',
-      'trigger rules changed': '触发规则已修改',
-      'new connection': '已切换连接',
-    }[c.reason] || c.reason;
   text('reason', reason);
   $('reason').hidden = !reason;
   const list = $('snapshot');
@@ -175,7 +198,13 @@ export function initCaptures(defaults) {
   click('locate', locate);
   click('expandCapture', () => inspectCapture(detail));
   click('copyCapture', async () => {
-    await call('Copy', detail.lines.map((l) => `${l.id} ${l.time} ${l.text}`).join('\n'));
+    const rows = detail.lines.map((l) => `${l.id} ${l.time} ${l.text}`);
+    if (detail.timed) {
+      const { before, after, status, reason } = coverage(detail);
+      rows.unshift([`快照 #${detail.id}`, `触发行 ${detail.triggerId}`, before, after, status, reason, readSpan(detail)]
+        .filter(Boolean).join(' · '));
+    }
+    await call('Copy', rows.join('\n'));
     notify('已复制快照');
   });
   click('export', async () => {

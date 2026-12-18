@@ -222,3 +222,44 @@ test('host spans distinguish a single read from missing timestamps', async () =>
   await publish(capture(54));
   assert.equal($('captureSpan').hidden, true);
 });
+
+test('timed captures never infer coverage from 100/30 or a silent postlude', async (t) => {
+  const badge = $('completion');
+  const toggle = t.mock.method(badge.classList, 'toggle');
+  const cut = { ...capture(60), timed: true, beforeReason: 'byte limit' };
+  await publish(cut);
+  assert.equal(badge.textContent, '前文不足');
+  assert.deepEqual(toggle.mock.calls.at(-1).arguments, ['complete', false]);
+  assert.equal($('windowMeter').hidden, true);
+  assert.equal($('beforeCount').textContent, '前 2 秒 · 100 行');
+  assert.equal($('afterCount').textContent, '后 1 秒 · 30 行');
+  assert.match($('reason').textContent, /前文.*字节上限/);
+  const silent = { ...capture(61, 0, 0), timed: true };
+  await publish(silent);
+  assert.equal(badge.textContent, '捕获中');
+  await publish({ ...silent, complete: true });
+  assert.equal(badge.textContent, '已完成');
+  assert.deepEqual(toggle.mock.calls.at(-1).arguments, ['complete', true]);
+  assert.equal($('captureSpan').hidden, true);
+  assert.equal($('reason').hidden, true);
+  await publish(capture(62));
+  assert.equal($('windowMeter').hidden, false);
+  assert.equal($('afterCount').textContent, '后 30 / 30 行');
+});
+
+test('copied timed evidence identifies both limits without losing any lines', async (t) => {
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  const c = { ...capture(63, 30, 3), timed: true, complete: false,
+    beforeReason: 'short history', reason: 'pending fragment', beforeMs: 0 };
+  await publish(c);
+  assert.equal($('completion').textContent, '已截断');
+  assert.match($('reason').textContent, /前文.*不足.*后文.*未结束/);
+  await $('copyCapture').click();
+  const [method, body] = calls.at(-1);
+  assert.equal(method, 'Terminal.Copy');
+  assert.match(body, /快照 #63.*前 2 秒.*后 1 秒.*已截断/);
+  assert.ok(body.includes($('reason').textContent));
+  assert.match(body, /主机接收跨度 · 前 0 ms · 后 —/);
+  assert.deepEqual(body.split('\n').slice(-c.lines.length),
+    c.lines.map((l) => `${l.id} ${l.time} ${l.text}`));
+});
