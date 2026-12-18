@@ -173,7 +173,18 @@ func (e *Engine) setStatus(s transport.Status) {
 		if len(next.Target) > 8192 {
 			next.Target = next.Target[len(next.Target)-8192:]
 		}
-		next.At = time.Now().Format(time.RFC3339Nano)
+		now := time.Now()
+		// Preserve the handoff through retries and a quick disconnect until
+		// the next manual open or file import starts a different session.
+		if prev.ReleasedAtMS != 0 && next.Source == "" {
+			next.ReleasedAtMS = prev.ReleasedAtMS
+			next.ResumedAtMS = prev.ResumedAtMS
+			next.FirstRXAtMS = prev.FirstRXAtMS
+			if next.State == "CONNECTED" && next.ResumedAtMS == 0 {
+				next.ResumedAtMS = now.UnixMilli()
+			}
+		}
+		next.At = now.Format(time.RFC3339Nano)
 		if e.status.CompareAndSwap(prev, &next) {
 			return
 		}
@@ -197,6 +208,28 @@ func (e *Engine) Open(c transport.Config, replace bool) error {
 	if s := e.status.Load(); !replace && (s.State != "DISCONNECTED" || s.RetryAt != 0) {
 		return fmt.Errorf("LINK_BUSY: %s %s", s.State, s.Endpoint)
 	}
+	e.startLocked(c, 0)
+	return nil
+}
+
+// ResumeSerial requires a specific successful release and the same USB
+// identity. The transport rechecks that identity before touching the driver.
+func (e *Engine) ResumeSerial(c transport.Config, at string) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	e.control.Lock()
+	defer e.control.Unlock()
+	s, prior := e.status.Load(), e.configured.Load()
+	if e.closed || !s.CanResume || s.At != at || s.State != "DISCONNECTED" || s.RetryAt != 0 || prior == nil ||
+		c.Kind != "serial" || c.SerialBinding == "" || prior.SerialBinding != c.SerialBinding {
+		return transport.ErrSerialIdentity
+	}
+	e.startLocked(c, s.ReleasedAtMS)
+	return nil
+}
+
+func (e *Engine) startLocked(c transport.Config, releasedAt int64) {
 	e.stop()
 	e.configured.Store(&c)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -204,9 +237,8 @@ func (e *Engine) Open(c transport.Config, replace bool) error {
 	e.sessionDone = make(chan struct{})
 	// A manual connect starts a new session: drop the previous link's error
 	// instead of carrying it into the status bar.
-	e.status.Store(&transport.Status{State: "CONNECTING", Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
+	e.status.Store(&transport.Status{State: "CONNECTING", ReleasedAtMS: releasedAt, Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
 	go e.session(ctx, c, e.sessionDone)
-	return nil
 }
 
 // Configuration returns the last requested link, even after a failed dial.
@@ -245,9 +277,18 @@ func (e *Engine) ReleaseSerial(port, at string) error {
 		return errors.New("串口状态已变化，请核对当前连接")
 	}
 	e.stop()
+	releasedAt := time.Now().UnixMilli()
 	e.dispatchLocked(func(*worker) {}, true)
 	if result := e.status.Load(); result.Error != "" {
 		return fmt.Errorf("未能确认串口释放：%s", result.Error)
+	}
+	if c.SerialBinding != "" {
+		released := *e.status.Load()
+		released.CanResume = true
+		released.ReleasedAtMS = releasedAt
+		released.ResumedAtMS = 0
+		released.FirstRXAtMS = 0
+		e.status.Store(&released)
 	}
 	return nil
 }
@@ -374,6 +415,11 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 		delay := time.Duration(c.ReconnectMS) * time.Millisecond
 		if retry {
 			status.RetryAt = time.Now().Add(delay).UnixMilli()
+		} else if c.Kind == "serial" && closeErr == nil {
+			// A rejected or unavailable adapter has not ended the original
+			// offline interval. Only another explicit action can try again.
+			prev := e.status.Load()
+			status.CanResume = prev.ReleasedAtMS != 0 && prev.ResumedAtMS == 0
 		}
 		e.setStatus(status)
 		endSession(message)
@@ -421,6 +467,8 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 	buf := make([]byte, 32768)
 	var lost, lastReset uint64
 	start := newConnection
+	opened := e.status.Load()
+	waitFirst := opened.ResumedAtMS != 0 && opened.FirstRXAtMS == 0
 	for {
 		n, err := link.Read(buf)
 		// Guard both data and EOF until queued, including a slow Close.
@@ -442,6 +490,14 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 			select {
 			case e.input <- packet{data: b, received: received, gap: lost, reset: reset}:
 				lost = 0
+				// Timestamp the first accepted chunk, even without a newline.
+				// A dropped chunk never becomes visible. Keep At stable for release.
+				if waitFirst {
+					first := *opened
+					first.FirstRXAtMS = received.UnixMilli()
+					e.status.CompareAndSwap(opened, &first)
+					waitFirst = false
+				}
 			default:
 				e.dropped.Add(uint64(n))
 				lost += uint64(n)

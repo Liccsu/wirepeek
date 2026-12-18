@@ -33,18 +33,22 @@ type Config struct {
 	RTT                RTTConfig     `json:"rtt"`
 }
 type Status struct {
-	State       string `json:"state"`
-	Endpoint    string `json:"endpoint"`
-	Error       string `json:"error"`
-	Target      string `json:"target"`
-	TargetReset bool   `json:"-"`
-	At          string `json:"at"`
-	Peer        string `json:"peer,omitempty"`
-	Source      string `json:"source,omitempty"`
-	RetryAt     int64  `json:"retryAt,omitempty"`
-	FileSize    int64  `json:"fileSize,omitempty"`
-	FileRead    int64  `json:"fileRead,omitempty"`
-	IndexState  string `json:"indexState,omitempty"`
+	CanResume    bool   `json:"canResume,omitempty"`
+	ReleasedAtMS int64  `json:"releasedAtMs,omitempty"`
+	ResumedAtMS  int64  `json:"resumedAtMs,omitempty"`
+	FirstRXAtMS  int64  `json:"firstRxAtMs,omitempty"`
+	State        string `json:"state"`
+	Endpoint     string `json:"endpoint"`
+	Error        string `json:"error"`
+	Target       string `json:"target"`
+	TargetReset  bool   `json:"-"`
+	At           string `json:"at"`
+	Peer         string `json:"peer,omitempty"`
+	Source       string `json:"source,omitempty"`
+	RetryAt      int64  `json:"retryAt,omitempty"`
+	FileSize     int64  `json:"fileSize,omitempty"`
+	FileRead     int64  `json:"fileRead,omitempty"`
+	IndexState   string `json:"indexState,omitempty"`
 }
 type Link interface{ io.ReadWriteCloser }
 type OpenFunc func(context.Context, Config, func(Status)) (Link, error)

@@ -191,3 +191,36 @@ test('unknown sibling interface or duplicate port name cannot disambiguate USB i
     assert.ok(scan.ports.every(p => p.uncertain));
   }
 });
+
+test('bound release waits for explicit resume and distinguishes silence from first data', async () => {
+  const { get, connectionStatus, onRelease, sent, setDevices } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  const device = { ...a, binding: 'a'.repeat(64) };
+  const config = { kind: 'serial', port: a.name, serialBinding: device.binding, baud: 115200, parity: 'none' };
+  setDevices([device]);
+  applyConfig(config);
+  await new Promise(setImmediate);
+  const status = { state: 'CONNECTED', endpoint: a.name, at: new Date().toISOString(), error: '' };
+  connectionStatus(status, {}, true);
+  onRelease(() => {});
+  await get('releaseSerial').events.click();
+  const count = sent.length;
+  setDevices([{ ...device, name: 'COM12' }]);
+  const released = { ...status, state: 'DISCONNECTED', at: 'released', releasedAtMs: 1000, canResume: true };
+  connectionStatus(released, {}, true);
+  await new Promise(setImmediate);
+  assert.equal(get('ports').value, '');
+  assert.equal(get('connectText').textContent, '恢复监听');
+  assert.equal(sent.length, count);
+  get('ports').value = 'COM12';
+  await get('ports').events.change();
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  assert.deepEqual(sent.at(-1), ['Terminal.ResumeSerial', 'COM12']);
+  const live = { ...status, endpoint: 'COM12', releasedAtMs: 1000, resumedAtMs: 3250 };
+  connectionStatus(live, {}, true);
+  assert.match(get('resumeTiming').textContent, /2\.250.*等待/);
+  connectionStatus({ ...live, firstRxAtMs: 3300 }, {}, false);
+  assert.match(get('resumeTiming').textContent, /首.*50 ms/);
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  assert.equal(get('resumeTiming').hidden, true);
+});
