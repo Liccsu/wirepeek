@@ -42,11 +42,11 @@ func openSerial(c Config) (serialPort, error) {
 	state := windows.DCB{}
 	state.DCBlength = uint32(unsafe.Sizeof(state))
 	if err := windows.GetCommState(h, &state); err != nil {
-		return nil, errors.Join(fmt.Errorf("GetCommState %s: %w", name, err), windows.CloseHandle(h))
+		return nil, serialSetupError(fmt.Errorf("GetCommState %s: %w", name, err), windows.CloseHandle(h))
 	}
 	configureUART(&state, c)
 	if err := windows.SetCommState(h, &state); err != nil {
-		return nil, errors.Join(fmt.Errorf("SetCommState %s %d %d/%s/%s: %w", name, c.Baud, c.DataBits, c.Parity, c.StopBits, err), windows.CloseHandle(h))
+		return nil, serialSetupError(fmt.Errorf("SetCommState %s %d %d/%s/%s: %w", name, c.Baud, c.DataBits, c.Parity, c.StopBits, err), windows.CloseHandle(h))
 	}
 	// MAXDWORD interval and multiplier return buffered bytes immediately,
 	// otherwise wait up to 100 ms for the first byte. Allow slow UART TX.
@@ -55,7 +55,7 @@ func openSerial(c Config) (serialPort, error) {
 		WriteTotalTimeoutConstant: 3000, WriteTotalTimeoutMultiplier: 12000 / uint32(c.Baud),
 	}
 	if err := windows.SetCommTimeouts(h, &timeout); err != nil {
-		return nil, errors.Join(fmt.Errorf("SetCommTimeouts %s: %w", name, err), windows.CloseHandle(h))
+		return nil, serialSetupError(fmt.Errorf("SetCommTimeouts %s: %w", name, err), windows.CloseHandle(h))
 	}
 	return newWindowsPort(h)
 }
@@ -89,11 +89,11 @@ func configureUART(d *windows.DCB, c Config) {
 func newWindowsPort(h windows.Handle) (*windowsPort, error) {
 	read, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
-		return nil, errors.Join(err, windows.CloseHandle(h))
+		return nil, serialSetupError(err, windows.CloseHandle(h))
 	}
 	write, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
-		return nil, errors.Join(err, windows.CloseHandle(read), windows.CloseHandle(h))
+		return nil, serialSetupError(err, windows.CloseHandle(read), windows.CloseHandle(h))
 	}
 	p := &windowsPort{handle: h}
 	p.rx.HEvent, p.tx.HEvent = read, write

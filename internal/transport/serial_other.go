@@ -3,7 +3,6 @@
 package transport
 
 import (
-	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -30,7 +29,7 @@ func openSerial(c Config) (serialPort, error) {
 		return nil, err
 	}
 	if err = p.SetReadTimeout(100 * time.Millisecond); err != nil {
-		return nil, errors.Join(err, p.Close())
+		return nil, serialSetupError(err, p.Close())
 	}
 	return p, nil
 }

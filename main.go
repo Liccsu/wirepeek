@@ -123,9 +123,10 @@ func (t *Terminal) edit(change func(*workspace.Settings) error) error {
 	return nil
 }
 
-func (t *Terminal) Connect(c transport.Config) error { return t.core.Open(c, false) }
-func (t *Terminal) Disconnect()                      { t.core.Disconnect() }
-func (t *Terminal) Reconnect(enabled bool) error     { return t.core.SetReconnect(enabled) }
+func (t *Terminal) Connect(c transport.Config) error    { return t.core.Open(c, false) }
+func (t *Terminal) ReleaseSerial(port, at string) error { return t.core.ReleaseSerial(port, at) }
+func (t *Terminal) Disconnect()                         { t.core.Disconnect() }
+func (t *Terminal) Reconnect(enabled bool) error        { return t.core.SetReconnect(enabled) }
 func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame {
 	f := DesktopFrame{View: t.core.Update(version, cursor, epoch, paused), Revision: t.revision.Load()}
 	if t.desktop != nil {

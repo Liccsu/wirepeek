@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"syscall"
@@ -93,5 +94,18 @@ func TestSocketBackendSkipsAdapterValidation(t *testing.T) {
 	}
 	if _, exists := c.Metadata()["channel"]; exists {
 		t.Fatal("raw RTT endpoint cannot confirm channel number")
+	}
+}
+
+func TestSerialSetupErrorPreservesCleanup(t *testing.T) {
+	setup, closeErr := errors.New("configure"), errors.New("release")
+	if got := serialSetupError(setup, nil); got != setup {
+		t.Fatal(got)
+	}
+	got := serialSetupError(setup, closeErr)
+	for _, want := range []error{setup, closeErr, ErrSerialCleanup} {
+		if !errors.Is(got, want) {
+			t.Fatal(got)
+		}
 	}
 }
