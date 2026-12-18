@@ -17,10 +17,11 @@ import (
 
 // A minute at the payload rate of 921600 baud 8N1. TCP supplies the byte
 // stream, so this checks the engine and recorder independently of UART drivers.
-func TestSustainedCapture(t *testing.T)      { sustainedCapture(t, New()) }
-func TestSustainedTimedCapture(t *testing.T) { sustainedCapture(t, NewTimed()) }
+func TestSustainedCapture(t *testing.T)      { sustainedCapture(t, false) }
+func TestSustainedTimedCapture(t *testing.T) { sustainedCapture(t, true) }
 
-func sustainedCapture(t *testing.T, e *Engine) {
+func sustainedCapture(t *testing.T, timed bool) {
+	e := New()
 	const batches = 600
 	const batchSize = 9216
 	const stride = 32
@@ -32,7 +33,9 @@ func sustainedCapture(t *testing.T, e *Engine) {
 	if err := e.StartRecording(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Connect(config(l.Addr().String())); err != nil {
+	cfg := config(l.Addr().String())
+	cfg.TimedCapture = timed
+	if err := e.Connect(cfg); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
@@ -116,10 +119,10 @@ func sustainedCapture(t *testing.T, e *Engine) {
 		t.Fatal(s, v.Recording)
 	}
 	c, err := e.Capture(1)
-	if err != nil || !c.Complete || c.TriggerID != triggerBatch*rows+1 || c.Timed != e.timed {
+	if err != nil || !c.Complete || c.TriggerID != triggerBatch*rows+1 || c.Timed != timed {
 		t.Fatal(c.TriggerID, c.Before, c.After, c.Reason, err)
 	}
-	if e.timed {
+	if timed {
 		if c.BeforeReason != "" || c.Before < rows || c.After < rows-1 || len(c.Lines) != c.Before+1+c.After || c.Lines[c.Before].ID != c.TriggerID {
 			t.Fatal(c.Before, c.After, c.BeforeReason)
 		}

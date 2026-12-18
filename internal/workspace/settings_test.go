@@ -19,7 +19,7 @@ func TestWorkspaceRoundTripAndRejectedUpdates(t *testing.T) {
 	}
 	s.Profiles = []Profile{{
 		Name: "温控板", Mode: "hex", Ending: "raw",
-		Config: transport.Config{Kind: "serial", Port: "COM8", Baud: 123456, Parity: "none", StopBits: "1", DataBits: 8, ReconnectMS: 1500},
+		Config: transport.Config{TimedCapture: true, Kind: "serial", Port: "COM8", Baud: 123456, Parity: "none", StopBits: "1", DataBits: 8, ReconnectMS: 1500},
 	}}
 	s.Highlights = []string{"device[2]", "/ADC[0-9]/"}
 	s.ConnectionWidth = 296

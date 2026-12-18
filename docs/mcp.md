@@ -103,11 +103,12 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 ### 等待与恢复
 
+- `connect` 的内联参数或 `save_profile.config` 可传 `"timedCapture":true`，实时捕获改用主机接收时刻前 2 秒、后 1 秒。省略或为 false 时按 100 + 1 + 30 行。按名称连接时沿用方案值，重连保持原模式。导入文件和示例总是用行数。历史快照保留生成时的模式和编号。
 - `connect` 等到 `CONNECTED` 或 `LISTENING`，默认 12 秒。服务端要继续调用 `wait_for_state` 等待 `CONNECTED`。连接失败可检查 `status.error` 和 `status.retryAt`，后者为 Unix 毫秒。已有活动链路返回 `LINK_BUSY`。
 - `send` 与 `send_and_wait` 均显式指定 `mode` 和 `ending`。`ascii` 发送 UTF-8，`hex` 使用完整字节对，`raw` 不追加字节。`send` 返回写入字节数和发送前的 RX 游标。`send_and_wait` 只写一次，等待期间拒绝其他发送。
 - `wait_for_log` 不传游标时包含历史日志。等待新响应请传 `send.cursor` 或 `mark_log.cursor`，包含未换行行内的字节位置。文本和正则逐行匹配，默认忽略大小写。`completeOnly:true` 排除未结束的尾行。Hex 可跨换行和分包匹配，如 `{"text":"FE 0A 00 FF","hex":true}`。Hex 结果游标停在最后一个匹配字节之后，可继续读取同一批次中的下一帧。游标只在当前实例和连续数据范围内有效。
 - 等待默认 5 秒，可设 `timeoutMs` 为 1–120000。`WAIT_TIMEOUT` 只说明未拿到预期结果。取消等待不会撤回已发字节或自动停机。先查状态与日志，避免重发有副作用的指令。`CURSOR_EXPIRED` 表示清空、淘汰、重连、目标复位或数据缺口使连续性无法保证。
-- `wait_for_capture` 默认等到窗口结束。`onTrigger:true` 立即返回触发信息。`requireComplete:true` 严格检查 100 + 1 + 30 行，截断时报告 `CAPTURE_TRUNCATED`。两者互斥。设备宕机后没有新输出时，可先获取触发证据，断开链路后再读截断原因。
+- `wait_for_capture` 默认等到窗口结束。`onTrigger:true` 立即返回触发信息。`requireComplete:true` 严格检查 100 + 1 + 30 行，截断时报告 `CAPTURE_TRUNCATED`。两者互斥。时长快照即使碰巧达到这些行数，也不满足严格行数检查。按时长验收时保留默认等待方式，核对 `timed`、`complete`、`beforeReason` 及 `reason`。设备宕机后没有新输出时，可先获取触发证据，断开链路后再读截断原因。
 - `MCP_UNAVAILABLE` 请检查桌面共享、账户和启动顺序。`MCP_BUSY` 表示客户端占用或并发达到上限。每实例最多 8 个在途调用，其中 `wait_for_*` 最多 4 个。输入消息上限 512 KiB。
 
 ## 回放与触发边界

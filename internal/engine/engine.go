@@ -54,6 +54,7 @@ type View struct {
 	Recording Recording        `json:"recording"`
 }
 type packet struct {
+	timed    bool
 	resets   *atomic.Uint64
 	data     []byte
 	replay   segment
@@ -146,7 +147,7 @@ func New() *Engine                                { return NewWithOpen(transport
 func NewWithOpen(open transport.OpenFunc) *Engine { return newEngine(open, false) }
 
 // NewTimed opts into bounded two-second pre-trigger and one-second
-// post-trigger windows for the lifetime of this engine.
+// post-trigger windows by default for live links.
 func NewTimed() *Engine { return newEngine(transport.Open, true) }
 
 func newEngine(open transport.OpenFunc, timed bool) *Engine {
@@ -253,6 +254,7 @@ func (e *Engine) Close() {
 }
 func (e *Engine) session(ctx context.Context, c transport.Config, done chan struct{}) {
 	defer close(done)
+	timed := e.timed || c.TimedCapture
 	endpoint := c.Metadata()["endpoint"]
 	for {
 		var resets atomic.Uint64
@@ -277,7 +279,7 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 		var ended time.Time
 		endSession := func(reason string) {
 			e.input <- packet{boundary: reason, gap: gap, received: ended}
-			if e.timed {
+			if timed {
 				e.readPending.Store(false)
 			}
 		}
@@ -292,12 +294,12 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 			if peer, ok := raw.(interface{ RemoteAddr() net.Addr }); ok {
 				meta["peer"] = peer.RemoteAddr().String()
 			}
-			e.input <- packet{boundary: "new connection", meta: meta, reset: resets.Load(), resets: &resets}
-			if e.timed {
+			e.input <- packet{boundary: "new connection", meta: meta, reset: resets.Load(), resets: &resets, timed: timed}
+			if timed {
 				e.gapPending.Store(0)
 			}
 			e.setStatus(transport.Status{State: "CONNECTED", Endpoint: endpoint, Peer: meta["peer"]})
-			gap, ended, err = e.read(ctx, link, &resets)
+			gap, ended, err = e.read(ctx, link, &resets, timed)
 			if failure := link.failure.Load(); failure != nil {
 				err = errors.Join(err, errors.New(*failure))
 			}
@@ -365,7 +367,7 @@ func (e *Engine) SetReconnect(enabled bool) error {
 	return nil
 }
 
-func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.Uint64) (uint64, time.Time, error) {
+func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.Uint64, timed bool) (uint64, time.Time, error) {
 	stop := make(chan struct{})
 	closed := make(chan error, 1)
 	go func() {
@@ -381,7 +383,7 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 	for {
 		n, err := link.Read(buf)
 		// Guard both data and EOF until queued, including a slow Close.
-		if e.timed {
+		if timed {
 			e.readPending.Store(true)
 		}
 		received := time.Now()
@@ -403,7 +405,7 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 				e.dropped.Add(uint64(n))
 				lost += uint64(n)
 			}
-			if e.timed {
+			if timed {
 				e.gapPending.Store(lost)
 			}
 		}
@@ -415,7 +417,7 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 			}
 			return lost, received, errors.Join(err, closeErr)
 		}
-		if e.timed {
+		if timed {
 			e.readPending.Store(false)
 		}
 	}
@@ -786,11 +788,14 @@ func (e *Engine) process() {
 				w.nextGap += p.gap
 			}
 			if p.boundary != "" {
-				if e.timed && !p.received.IsZero() {
+				if w.detector.Timed() && !p.received.IsZero() {
 					w.expireCapture(p.received, 0, true)
 				}
 				w.framer.Flush(emit)
 				w.detector.Boundary(p.boundary)
+				if p.meta != nil {
+					w.detector.SetTimed(p.timed)
+				}
 				w.linkEnd = ""
 				if p.meta == nil && w.meta != nil && w.meta["transport"] != "file" {
 					w.linkEnd = p.boundary
@@ -823,7 +828,7 @@ func (e *Engine) process() {
 				w.reset = p.reset
 			}
 			if len(p.data) > 0 {
-				if e.timed && !p.received.IsZero() {
+				if w.detector.Timed() && !p.received.IsZero() {
 					// A later RTT reset may already be queued. Do not apply
 					// its generation to this earlier packet.
 					w.expireCapture(p.received, 0, false)
@@ -832,7 +837,7 @@ func (e *Engine) process() {
 				w.framer.Feed(p.data, emit)
 			}
 		case <-tick.C:
-			if e.timed && e.idleCapture(w, time.Now()) {
+			if w.detector.Timed() && e.idleCapture(w, time.Now()) {
 				dirty = true
 			}
 			publish()

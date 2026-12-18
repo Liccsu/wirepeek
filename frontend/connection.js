@@ -149,6 +149,7 @@ function config() {
     server = k === 'tcp-server';
   const c = {
     kind: k,
+    timedCapture: $('timedCapture').checked,
     reconnect: !server && $('reconnect').checked,
     reconnectMs: $('reconnectMs').disabled ? 1500 : +$('reconnectMs').value,
     keepAliveSeconds: serial ? 0 : +$('keepalive').value,
@@ -194,11 +195,21 @@ function config() {
 }
 
 function describe(c) {
-  return c.kind === 'serial'
+  const endpoint = c.kind === 'serial'
     ? `${c.port} · ${c.baud} ${c.dataBits}${c.parity[0].toUpperCase()}${c.stopBits}`
     : `${names[c.kind]} · ${c.address}`;
+  return c.timedCapture ? `${endpoint} · 按时长捕获` : endpoint;
+}
+function captureHint() {
+  const timed = $('timedCapture').checked;
+  $('timedHint').hidden = !timed;
+  text('captureHint', timed
+    ? '实时捕获前 2 秒和后 1 秒，受容量限制。导入文件仍按行捕获。'
+    : '命中规则后，保留前 100 行、触发行和后 30 行。');
 }
 export function applyConfig(c) {
+  $('timedCapture').checked = !!c.timedCapture;
+  captureHint();
   $('kind').value = c.kind;
   if (c.kind === 'rtt') $('rttBackend').value = c.rtt.backend;
   fields();
@@ -293,6 +304,7 @@ function linkSummary(s) {
     if (s.peer && s.peer !== s.endpoint) fields.push(['对端', s.peer]);
     fields.push(['TCP 保活', c.keepAliveSeconds ? `${c.keepAliveSeconds} s` : '关闭']);
   }
+  fields.push(['故障捕获', c.timedCapture ? '前 2 秒 / 后 1 秒' : '前 100 行 / 后 30 行']);
   fields.push(['空闲超时', c.idleTimeoutSeconds ? `${c.idleTimeoutSeconds} s` : '关闭']);
   $('linkDetails').replaceChildren(
     ...fields.flatMap(([key, value]) => [element('dt', key), element('dd', value)])
@@ -388,6 +400,8 @@ export function connectionStatus(s, recording, changed) {
 
 export function initConnections(startup) {
   bundled = startup.bundled;
+  on('timedCapture', 'change', captureHint);
+  captureHint();
   document.addEventListener('settingschange', profiles);
   $('rttBackend').options[0].textContent = bundled ? '内置探针 · Cortex-M' : '系统 OpenOCD · Cortex-M';
   for (const el of document.querySelectorAll('[data-kind]')) {
