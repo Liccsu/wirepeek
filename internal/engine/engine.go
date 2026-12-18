@@ -228,6 +228,30 @@ func (e *Engine) Disconnect() {
 		e.dispatchLocked(func(*worker) {}, true)
 	}
 }
+
+// ReleaseSerial stops only the serial session shown when the user clicked.
+// Hold control until the handle is closed and the final RX boundary published.
+func (e *Engine) ReleaseSerial(port, at string) error {
+	// SendMarked and SetSignals may acquire control while holding writeMu.
+	if !e.writeMu.TryLock() {
+		return errors.New("TX_BUSY: 请等待发送或信号设置完成再让出串口")
+	}
+	defer e.writeMu.Unlock()
+	e.control.Lock()
+	defer e.control.Unlock()
+	s, c := e.status.Load(), e.configured.Load()
+	if e.closed || c == nil || c.Kind != "serial" || c.Port != port || s.Endpoint != port ||
+		s.At != at || s.Source != "" || (s.State != "CONNECTED" && s.State != "CONNECTING" && s.RetryAt == 0) {
+		return errors.New("串口状态已变化，请核对当前连接")
+	}
+	e.stop()
+	e.dispatchLocked(func(*worker) {}, true)
+	if result := e.status.Load(); result.Error != "" {
+		return fmt.Errorf("未能确认串口释放：%s", result.Error)
+	}
+	return nil
+}
+
 func (e *Engine) stop() {
 	if e.cancel != nil {
 		e.cancel()
@@ -310,11 +334,19 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 		} else if link != nil {
 			err = errors.Join(err, link.Close())
 		}
+		var closeErr error
+		if link != nil {
+			closeErr = link.closeErr
+		}
+		// A failed setup may have acquired a handle without returning a link.
+		if c.Kind == "serial" && errors.Is(err, transport.ErrSerialCleanup) {
+			closeErr = err
+		}
+		if closeErr == net.ErrClosed || (c.Kind != "serial" && errors.Is(closeErr, net.ErrClosed)) {
+			closeErr = nil
+		}
 		if ctx.Err() != nil {
-			var closeMessage string
-			if link != nil && link.closeErr != nil && !errors.Is(link.closeErr, net.ErrClosed) {
-				closeMessage = transport.Describe(link.closeErr)
-			}
+			closeMessage := transport.Describe(closeErr)
 			e.setStatus(transport.Status{State: "DISCONNECTED", Endpoint: endpoint, Error: closeMessage})
 			endSession("manual disconnect")
 			return
@@ -329,6 +361,12 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 		}
 		message := transport.Describe(err)
 		retry := c.Reconnect || (c.Kind == "tcp-server" && link != nil)
+		// A serial driver that failed to close may still own the port.
+		// Reopening could also toggle DTR/RTS during a firmware update.
+		if c.Kind == "serial" && closeErr != nil {
+			retry = false
+			message = "串口关闭失败，已停止重连：" + message
+		}
 		status := transport.Status{State: "DISCONNECTED", Endpoint: endpoint, Error: message}
 		delay := time.Duration(c.ReconnectMS) * time.Millisecond
 		if retry {

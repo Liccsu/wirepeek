@@ -38,10 +38,11 @@ test('a previously distinct adapter now has a duplicate and needs manual selecti
   assert.equal(scanPorts(next.ports, next.ports, a.name).selected, a.name);
 });
 
-test('delayed refresh cannot submit a stale port or a display label', async () => {
+async function mockConnections() {
   const nodes = new Map();
   class Node {
     value = '';
+    parentElement = { dataset: {} };
     options = [{}];
     dataset = {};
     style = { setProperty() {} };
@@ -70,23 +71,31 @@ test('delayed refresh cannot submit a stale port or a display label', async () =
   globalThis.matchMedia = () => new Node();
   globalThis.cancelAnimationFrame = () => {};
   const sent = [];
+  let release;
   let devices = [a];
   globalThis.window = Object.assign(new Node(), { mygo: {
     preferences: {}, on() {},
-    call(method, config) {
+    call(method, config, at) {
+      if (method === 'Terminal.ReleaseSerial') return release(config, at);
       if (method === 'Terminal.PortDetails') return devices;
       sent.push([method, config.port]);
     },
   } });
   get('kind').value = 'serial';
   const { initUI } = await import('../frontend/ui.js');
-  const { initConnections } = await import('../frontend/connection.js');
+  const { initConnections, connectionStatus } = await import('../frontend/connection.js');
   initUI({ settings: { highlights: [], profiles: [] } });
   initConnections({});
   await new Promise(setImmediate);
+  return { get, sent, connectionStatus, setDevices(value) { devices = value; }, onRelease(fn) { release = fn; } };
+}
+
+const mock = await mockConnections();
+test('delayed refresh cannot submit a stale port or a display label', async () => {
+  const { get, sent, setDevices } = mock;
   const submit = () => get('connectionForm').events.submit({ preventDefault() {} });
   const pending = Promise.withResolvers();
-  devices = pending.promise;
+  setDevices(pending.promise);
   get('ports').value = a.name;
   const refresh = get('refreshPorts').events.click();
   await submit();
@@ -97,4 +106,43 @@ test('delayed refresh cannot submit a stale port or a display label', async () =
   get('ports').value = get('ports').options[1].value;
   await submit();
   assert.deepEqual(sent, [['Terminal.Connect', 'COM7']]);
+});
+
+test('release waits for confirmation and clears the port without scheduling a connect', async () => {
+  const { get, sent, connectionStatus, onRelease } = mock;
+  const status = { state: 'DISCONNECTED', endpoint: 'COM7', at: 'attempt-1', error: 'unplugged', retryAt: Date.now() + 1000 };
+  const pending = Promise.withResolvers();
+  const calls = [];
+  onRelease((...args) => { calls.push(args); return pending.promise; });
+  get('ports').value = a.name;
+  connectionStatus(status, {}, true);
+  assert.equal(get('releaseSerial').hidden, false);
+  const count = sent.length;
+  const click = get('releaseSerial').events.click();
+  assert.deepEqual(calls, [['COM7', 'attempt-1']]);
+  assert.equal(get('ports').value, a.name);
+  pending.resolve();
+  await click;
+  connectionStatus(status, {}, false); // last poll can arrive after the command
+  connectionStatus({ ...status, retryAt: 0, error: '' }, {}, false);
+  assert.equal(get('releaseSerial').hidden, true);
+  assert.equal(get('ports').value, '');
+  assert.equal(get('releaseNotice').hidden, false);
+  assert.equal(sent.length, count);
+});
+
+test('release is unavailable for TCP and a failed release cannot claim success', async () => {
+  const { get, connectionStatus, onRelease } = mock;
+  const status = { state: 'CONNECTING', endpoint: 'COM7', at: 'attempt-2', error: '' };
+  get('kind').value = 'tcp-client';
+  connectionStatus(status, {}, true);
+  assert.equal(get('releaseSerial').hidden, true);
+  get('kind').value = 'serial';
+  get('ports').value = a.name;
+  connectionStatus(status, {}, true);
+  onRelease(() => { throw new Error('TX_BUSY'); });
+  await get('releaseSerial').events.click();
+  assert.equal(get('ports').value, a.name);
+  assert.equal(get('releaseNotice').hidden, true);
+  assert.equal(get('noticeText').textContent, 'TX_BUSY');
 });

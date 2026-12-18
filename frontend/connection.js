@@ -27,7 +27,7 @@ let addressKey = '',
   busy = false,
   submitting = false;
 let current = { state: 'DISCONNECTED' };
-let connectedAt = 0;
+let connectedAt = 0, releasedAt = '';
 let detected = null,
   scanFailed = false,
   scannedAt = 0;
@@ -153,6 +153,7 @@ function fields() {
   text('connectText', k === 'tcp-server' ? '开始监听' : '连接');
   policyFields();
   if (serial) refreshPorts().catch(report);
+  else $('releaseNotice').hidden = true;
   document.dispatchEvent(new Event('transport'));
 }
 
@@ -361,6 +362,9 @@ export function connectionStatus(s, recording, changed) {
   $('dtr').disabled = $('rts').disabled = active && !live;
   $('connect').disabled = submitting || active;
   $('disconnect').disabled = submitting || !active;
+  $('releaseSerial').hidden = !active || importing || kind() !== 'serial';
+  $('releaseSerial').disabled = submitting || $('releaseSerial').hidden;
+  if (active && !submitting && s.at !== releasedAt) $('releaseNotice').hidden = true;
   $('saveProfile').disabled = (busy && !live) || importing;
   $('openLog').disabled = $('emptyOpen').disabled = $('emptyExample').disabled = active || recording.active;
   $('record').disabled = importing;
@@ -472,6 +476,23 @@ export function initConnections(startup) {
     try {
       await call('Connect', config());
       document.dispatchEvent(new Event('connected-request'));
+    } finally {
+      submitting = false;
+    }
+  });
+  click('releaseSerial', async () => {
+    if (submitting || !busy || kind() !== 'serial') return;
+    const { endpoint, at } = current;
+    submitting = true;
+    clearNotice();
+    $('releaseSerial').disabled = $('disconnect').disabled = true;
+    try {
+      await call('ReleaseSerial', endpoint, at);
+      // A remote operation may already have replaced the released session.
+      if ((busy && current.at !== at) || kind() !== 'serial') return;
+      listPorts('');
+      releasedAt = at;
+      $('releaseNotice').hidden = false;
     } finally {
       submitting = false;
     }

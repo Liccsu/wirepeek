@@ -127,12 +127,26 @@ func Ports() ([]string, error) {
 	return p, nil
 }
 
+// ErrSerialCleanup signals that a failed setup could not release its resources.
+var ErrSerialCleanup = errors.New("串口初始化后清理失败")
+
+func serialSetupError(cause error, cleanup ...error) error {
+	if err := errors.Join(cleanup...); err != nil {
+		return errors.Join(cause, ErrSerialCleanup, err)
+	}
+	return cause
+}
+
 func Open(ctx context.Context, c Config, status func(Status)) (Link, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
 	switch c.Kind {
 	case "serial":
+		// The retry timer and cancellation can become ready together.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		p, err := openSerial(c)
 		if err != nil {
 			return nil, err
