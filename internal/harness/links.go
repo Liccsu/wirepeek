@@ -175,7 +175,7 @@ type waitStateInput struct {
 }
 
 func (s *service) links() {
-	tool(s, "list_ports", "Enumerate actual serial devices. Empty means none detected.", read, func(_ context.Context, _ empty) (any, error) {
+	tool(s, "list_ports", "List serial port candidates. Listing does not guarantee availability or device identity.", read, func(_ context.Context, _ empty) (any, error) {
 		ports, err := transport.Ports()
 		return fields{"ports": ports}, err
 	})

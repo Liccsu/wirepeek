@@ -99,6 +99,8 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 | 已有 RTT 服务 | `{"kind":"rtt","address":"127.0.0.1:19021","rtt":{"backend":"socket"}}` |
 | 托管 RTT | `{"kind":"rtt","address":"127.0.0.1:19021","rtt":{"backend":"jlink","probe":"jlink","transport":"swd","speedKhz":4000,"searchAddress":"0x20000000","searchSize":65536,"channel":0}}` |
 
+Linux 上，桌面刷新串口和 MCP `list_ports` 只读取 `/dev` 的目录信息，不试开串口。候选列表可能包含未接设备的系统端口，也可能遗漏自定义别名。列表无法确认设备身份、访问权限或占用状态。自定义路径可手动输入。
+
 串口省略帧格式时使用 8N1。托管 RTT 的 RAM 范围必须覆盖目标控制块。探针支持 `jlink`、`stlink`、`cmsis-dap`，可选 `probeSerial`。自定义 OpenOCD 路径、探针脚本和芯片脚本只能通过已配置的可信方案使用。
 
 ### 等待与恢复
