@@ -5,7 +5,14 @@ const identity = (p) => JSON.stringify([p.serial, p.interface]);
 export function scanPorts(previous, current, selected) {
   const before = new Map(previous?.map((p) => [p.name, p]));
   const seen = new Set(), duplicates = new Set();
+  const names = new Set(), repeatedNames = new Set();
+  const serials = new Set(), shared = new Set(), unknown = new Set();
   for (const p of current) {
+    if (names.has(p.name)) repeatedNames.add(p.name);
+    names.add(p.name);
+    if (serials.has(p.serial)) shared.add(p.serial);
+    serials.add(p.serial);
+    if (!p.interface) unknown.add(p.serial);
     const key = identity(p);
     if (seen.has(key)) duplicates.add(key);
     seen.add(key);
@@ -14,7 +21,8 @@ export function scanPorts(previous, current, selected) {
     ...p,
     inserted: previous !== null && !before.has(p.name),
     changed: before.has(p.name) && signature(before.get(p.name)) !== signature(p),
-    uncertain: !p.serial || duplicates.has(identity(p)),
+    uncertain: !p.serial || repeatedNames.has(p.name) || duplicates.has(identity(p)) ||
+      (shared.has(p.serial) && unknown.has(p.serial)),
   }));
   ports.sort((a, b) => Number(b.inserted) - Number(a.inserted) ||
     a.name.localeCompare(b.name, undefined, { numeric: true }));

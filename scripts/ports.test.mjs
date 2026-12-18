@@ -70,7 +70,7 @@ async function mockConnections() {
   globalThis.Option = class { constructor(text, value) { Object.assign(this, { text, value }); } };
   globalThis.matchMedia = () => new Node();
   globalThis.cancelAnimationFrame = () => {};
-  const sent = [];
+  const sent = [], configs = [];
   let release;
   let devices = [a];
   globalThis.window = Object.assign(new Node(), { mygo: {
@@ -78,6 +78,7 @@ async function mockConnections() {
     call(method, config, at) {
       if (method === 'Terminal.ReleaseSerial') return release(config, at);
       if (method === 'Terminal.PortDetails') return devices;
+      configs.push(config);
       sent.push([method, config.port]);
     },
   } });
@@ -87,7 +88,7 @@ async function mockConnections() {
   initUI({ settings: { highlights: [], profiles: [] } });
   initConnections({});
   await new Promise(setImmediate);
-  return { get, sent, connectionStatus, setDevices(value) { devices = value; }, onRelease(fn) { release = fn; } };
+  return { get, sent, configs, connectionStatus, setDevices(value) { devices = value; }, onRelease(fn) { release = fn; } };
 }
 
 const mock = await mockConnections();
@@ -145,4 +146,48 @@ test('release is unavailable for TCP and a failed release cannot claim success',
   assert.equal(get('ports').value, a.name);
   assert.equal(get('releaseNotice').hidden, true);
   assert.equal(get('noticeText').textContent, 'TX_BUSY');
+});
+
+test('bound settings survive profile load, COM replacement and explicit port migration', async () => {
+  const { get, connectionStatus, configs, setDevices } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  const first = { ...a, binding: 'a'.repeat(64) };
+  const second = { ...b, binding: 'b'.repeat(64), name: a.name };
+  const submit = () => get('connectionForm').events.submit({ preventDefault() {} });
+  setDevices([first]);
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  await new Promise(setImmediate);
+  applyConfig({ kind: 'serial', port: a.name, serialBinding: first.binding, baud: 115200, parity: 'none' });
+  await new Promise(setImmediate);
+  assert.equal(get('bindSerial').checked, true);
+  await submit();
+  assert.equal(configs.at(-1).serialBinding, first.binding);
+  const count = configs.length;
+  setDevices([second, { ...first, name: 'COM12' }]);
+  await get('refreshPorts').events.click();
+  get('ports').value = a.name;
+  await get('ports').events.change();
+  await submit();
+  assert.equal(configs.length, count);
+  assert.equal(get('bindSerial').checked, true);
+  get('ports').value = 'COM12';
+  await get('ports').events.change();
+  await submit();
+  assert.equal(configs.at(-1).port, 'COM12');
+  assert.equal(configs.at(-1).serialBinding, first.binding);
+  get('bindSerial').checked = false;
+  await get('bindSerial').events.change();
+  await submit();
+  assert.equal(configs.at(-1).serialBinding, undefined);
+  get('bindSerial').checked = true;
+  await get('bindSerial').events.change();
+  await submit();
+  assert.equal(configs.at(-1).serialBinding, first.binding);
+});
+
+test('unknown sibling interface or duplicate port name cannot disambiguate USB identity', () => {
+  for (const sibling of [{ ...a, name: 'COM8', interface: '' }, { ...b, name: a.name }]) {
+    const scan = scanPorts(null, [a, sibling], '');
+    assert.ok(scan.ports.every(p => p.uncertain));
+  }
 });

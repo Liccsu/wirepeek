@@ -70,6 +70,8 @@
               </div>
               <input id="port" placeholder="输入串口名或设备路径" aria-label="手动输入串口" spellcheck="false" required hidden disabled>
               <div class="hint" id="portIdentity" role="status" hidden></div>
+              <label class="switch">绑定串口身份<input id="bindSerial" type="checkbox" role="switch" aria-describedby="bindingHint" disabled></label>
+              <p class="hint" id="bindingHint" role="status" hidden></p>
               <label>波特率
                 <select id="baudPreset">
                   <option>300</option><option>600</option><option>1200</option><option>2400</option>

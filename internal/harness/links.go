@@ -107,10 +107,19 @@ func (s *service) resolve(in connectInput) (transport.Config, error) {
 	return transport.Config{}, fmt.Errorf("PROFILE_NOT_FOUND: %q", in.Profile)
 }
 
+// The MCP marker cannot be reused as a valid key or silently decoded as
+// an unbound configuration. Never expose a stable device digest to readers.
+func publicConfig(c transport.Config) transport.Config {
+	if c.SerialBinding != "" {
+		c.SerialBinding = "bound"
+	}
+	return c
+}
+
 func (s *service) status(v engine.View) fields {
 	result := fields{"status": v.Status, "recording": v.Recording, "stats": v.Frame.Stats, "readOnly": s.ReadOnly, "desktop": s.View != nil, "root": s.Root}
 	if c, ok := s.Engine.Configuration(); ok {
-		result["config"] = c
+		result["config"] = publicConfig(c)
 	}
 	return result
 }

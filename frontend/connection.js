@@ -28,6 +28,8 @@ let addressKey = '',
   submitting = false;
 let current = { state: 'DISCONNECTED' };
 let connectedAt = 0, releasedAt = '';
+// Keep the expected key across refreshes and explicit port changes.
+let serialBinding = '';
 let detected = null,
   scanFailed = false,
   scannedAt = 0;
@@ -51,6 +53,19 @@ function baudFields(focus = false) {
     input.select();
   }
 }
+function selectedBinding() {
+  const match = detected?.find((p) => p.name === $('ports').value);
+  return match && !match.uncertain ? match.binding || '' : '';
+}
+function bindingFields() {
+  const key = selectedBinding();
+  $('bindSerial').checked = !!serialBinding;
+  $('bindSerial').disabled = !serialBinding && (!key || scanFailed || $('refreshPorts').disabled);
+  $('bindingHint').hidden = !serialBinding;
+  text('bindingHint', serialBinding && key === serialBinding && !scanFailed
+    ? '连接和重连前核对设备与接口。方案只保存身份摘要。'
+    : '未匹配绑定身份，请刷新并选择原设备。');
+}
 function portFields(focus = false) {
   const chosen = $('ports').value;
   const manual = chosen === '@manual';
@@ -59,6 +74,7 @@ function portFields(focus = false) {
   $('ports').classList.toggle('missing', !!chosen && !manual && !match);
   $('portIdentity').hidden = !chosen;
   text('portIdentity', match ? portLabel(match) : chosen ? '身份未确认，请核对设备后再连接。' : '');
+  bindingFields();
   if (manual && focus) $('port').focus();
 }
 function listPorts(selected) {
@@ -75,6 +91,7 @@ function listPorts(selected) {
 async function refreshPorts() {
   if ($('refreshPorts').disabled) return;
   $('refreshPorts').disabled = true;
+  bindingFields();
   text('portCount', '正在扫描');
   try {
     const ports = await call('PortDetails');
@@ -96,6 +113,7 @@ async function refreshPorts() {
   } finally {
     scannedAt = performance.now();
     $('refreshPorts').disabled = false;
+    bindingFields();
   }
 }
 
@@ -175,6 +193,7 @@ function config() {
     return {
       ...c,
       port,
+      ...(serialBinding ? { serialBinding } : {}),
       baud: +$('baud').value,
       dataBits: +$('dataBits').value,
       parity: $('parity').value,
@@ -213,7 +232,7 @@ function describe(c) {
   const endpoint = c.kind === 'serial'
     ? `${c.port} · ${c.baud} ${c.dataBits}${c.parity[0].toUpperCase()}${c.stopBits}`
     : `${names[c.kind]} · ${c.address}`;
-  return c.timedCapture ? `${endpoint} · 按时长捕获` : endpoint;
+  return [endpoint, c.serialBinding && '已绑定身份', c.timedCapture && '按时长捕获'].filter(Boolean).join(' · ');
 }
 function captureHint() {
   const timed = $('timedCapture').checked;
@@ -226,6 +245,7 @@ export function applyConfig(c) {
   $('timedCapture').checked = !!c.timedCapture;
   captureHint();
   $('kind').value = c.kind;
+  if (c.kind === 'serial') serialBinding = c.serialBinding || '';
   if (c.kind === 'rtt') $('rttBackend').value = c.rtt.backend;
   fields();
   if (c.kind === 'serial') {
@@ -435,6 +455,10 @@ export function initConnections(startup) {
   on('kind', 'change', fields);
   on('rttBackend', 'change', fields);
   on('ports', 'change', () => portFields(true));
+  on('bindSerial', 'change', () => {
+    serialBinding = $('bindSerial').checked ? selectedBinding() : '';
+    bindingFields();
+  });
   window.addEventListener('focus', () => {
     if (!busy && kind() === 'serial' && performance.now() - scannedAt > 2000) refreshPorts().catch(report);
   });
@@ -466,6 +490,8 @@ export function initConnections(startup) {
   on('connectionForm', 'submit', async (e) => {
     e.preventDefault();
     if (busy || submitting) return;
+    if (kind() === 'serial' && serialBinding && serialBinding !== selectedBinding())
+      throw new Error('未匹配绑定身份，请选择原设备后再连接。');
     if (kind() === 'serial' && $('ports').value !== '@manual') {
       if ($('refreshPorts').disabled) throw new Error('正在刷新串口，请稍后核对设备再连接。');
       if (scanFailed) throw new Error('请重新扫描串口，或手动输入并核对设备。');
@@ -513,9 +539,11 @@ export function initConnections(startup) {
     field.focus();
     if (field.tagName === 'INPUT') field.select();
   });
+  let draft;
   click('saveProfile', () => {
     if (!$('connectionForm').reportValidity()) return;
-    text('profileSummary', describe(config()));
+    draft = { config: config(), mode: $('sendMode').value, ending: $('ending').value };
+    text('profileSummary', describe(draft.config));
     $('profileName').value = '';
     text('confirmProfile', '保存');
     $('profileDialog').showModal();
@@ -529,7 +557,10 @@ export function initConnections(startup) {
     e.preventDefault();
     const name = $('profileName').value.trim();
     if (!name) throw new Error('请输入方案名称');
-    const p = { name, config: config(), mode: $('sendMode').value, ending: $('ending').value };
+    const p = { name, ...draft };
+    const previous = prefs.profiles.find((item) => item.name === name)?.config.serialBinding;
+    if (previous && previous !== p.config.serialBinding)
+      throw new Error('同名方案已绑定其他身份，请另存或先删除原方案。');
     await save({ profiles: [p, ...prefs.profiles.filter((item) => item.name !== name)] });
     $('profileDialog').close();
     profiles();

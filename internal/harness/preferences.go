@@ -125,12 +125,21 @@ func (in *ViewRequest) validate() error {
 	return nil
 }
 
+func publicSettings(cfg workspace.Settings) workspace.Settings {
+	cfg.Profiles = slices.Clone(cfg.Profiles)
+	for i, p := range cfg.Profiles {
+		cfg.Profiles[i].Config = publicConfig(p.Config)
+	}
+	return cfg
+}
+
 func (s *service) preferences() {
 	tool(s, "get_settings", "Read connection profiles, trigger rules, highlights and display preferences. Does not return credentials or command history.", read, func(_ context.Context, _ empty) (any, error) {
-		return s.Settings(), nil
+		return publicSettings(s.Settings()), nil
 	})
 	tool(s, "update_settings", "Change only supplied preferences. Changing trigger rules truncates active captures. Persists in desktop or an explicit workspace.", control, func(_ context.Context, in settingsPatch) (any, error) {
-		return s.Edit(in.apply)
+		cfg, err := s.Edit(in.apply)
+		return publicSettings(cfg), err
 	})
 	tool(s, "save_profile", "Save a named connection and send format. No automatic connection. Explicit replace required to overwrite.", control, func(_ context.Context, in saveProfileInput) (any, error) {
 		c, err := in.Config.config()
@@ -142,6 +151,10 @@ func (s *service) preferences() {
 			i := slices.IndexFunc(cfg.Profiles, func(old workspace.Profile) bool { return old.Name == p.Name })
 			if i >= 0 && !in.Replace {
 				return fmt.Errorf("PROFILE_EXISTS: %q", p.Name)
+			}
+			// Inline MCP fields cannot express a desktop USB binding.
+			if i >= 0 && cfg.Profiles[i].Config.SerialBinding != "" {
+				return fmt.Errorf("SERIAL_IDENTITY: 请在桌面端更新已绑定的串口方案")
 			}
 			profiles := []workspace.Profile{p}
 			for _, old := range cfg.Profiles {
