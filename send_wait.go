@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/Liccsu/wirepeek/internal/engine"
@@ -48,4 +49,13 @@ func (t *Terminal) Exchange(req ExchangeRequest) ExchangeResult {
 		result.Match = &reply
 	}
 	return result
+}
+
+// ValidateExchange checks a queued expectation without taking a writer
+// reservation. The command was already encoded by PreviewSend[CRC].
+func (t *Terminal) ValidateExchange(req ExchangeRequest) error {
+	if req.TimeoutMS < 1 || req.TimeoutMS > 120000 {
+		return fmt.Errorf("等待时间须为 1–120000 ms")
+	}
+	return engine.ValidateMatch(req.Expect)
 }

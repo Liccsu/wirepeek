@@ -373,9 +373,15 @@
         </fieldset>
         <p class="hint">文本和正则忽略大小写。仅匹配写入前游标之后的数据，异步上报也可能命中。超时不能中断驱动正在执行的写入。关闭窗口不会撤销写入。</p>
         <div class="actions">
+          <button type="button" id="addStep" disabled>加入步骤</button>
           <button type="button" id="stopQueries" class="danger" hidden>停止后续查询</button>
           <button type="button" id="exchangeButton" class="primary" disabled>发送一次并等待</button></div>
       </form>
+      <section id="steps" hidden>
+        <p class="hint">仅执行下列已加入的步骤，按顺序等待匹配。每次最多 16 步，失败即停。换连接或执行后清空。</p>
+        <pre id="stepList" aria-label="步骤匹配条件与发送字节" tabindex="0"></pre>
+        <div class="actions"><button type="button" id="clearSteps">清空步骤</button><button type="button" id="runSteps" disabled></button></div>
+      </section>
       <p id="exchangeResult" role="status" tabindex="0"></p>
       <details id="exchangeRaw" hidden>
         <summary>查看近期接收字节</summary>
