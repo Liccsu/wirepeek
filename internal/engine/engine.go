@@ -54,6 +54,7 @@ type View struct {
 	Recording Recording        `json:"recording"`
 }
 type packet struct {
+	resets   *atomic.Uint64
 	data     []byte
 	replay   segment
 	received time.Time
@@ -66,6 +67,7 @@ type packet struct {
 	ack      chan struct{}
 }
 type worker struct {
+	resets              *atomic.Uint64
 	changed             chan struct{} // Shared, one-shot wakeup for log waiters.
 	linkEnd             string
 	ring                *stream.Ring
@@ -106,6 +108,9 @@ func (w *worker) line(b []byte, continued bool) stream.Line {
 }
 
 type Engine struct {
+	timed           bool
+	readPending     atomic.Bool
+	gapPending      atomic.Uint64
 	input           chan packet
 	done            chan struct{}
 	frame           atomic.Pointer[Frame]
@@ -137,9 +142,15 @@ func (c *connection) Close() error {
 	return c.closeErr
 }
 
-func New() *Engine { return NewWithOpen(transport.Open) }
-func NewWithOpen(open transport.OpenFunc) *Engine {
-	e := &Engine{input: make(chan packet, 256), done: make(chan struct{}), open: open}
+func New() *Engine                                { return NewWithOpen(transport.Open) }
+func NewWithOpen(open transport.OpenFunc) *Engine { return newEngine(open, false) }
+
+// NewTimed opts into bounded two-second pre-trigger and one-second
+// post-trigger windows for the lifetime of this engine.
+func NewTimed() *Engine { return newEngine(transport.Open, true) }
+
+func newEngine(open transport.OpenFunc, timed bool) *Engine {
+	e := &Engine{timed: timed, input: make(chan packet, 256), done: make(chan struct{}), open: open}
 	e.status.Store(&transport.Status{State: "DISCONNECTED"})
 	e.frame.Store(&Frame{Lines: []stream.Line{}, Captures: []CaptureSummary{}})
 	go e.process()
@@ -263,6 +274,13 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 		raw, err := e.open(ctx, c, report)
 		var link *connection
 		var gap uint64
+		var ended time.Time
+		endSession := func(reason string) {
+			e.input <- packet{boundary: reason, gap: gap, received: ended}
+			if e.timed {
+				e.readPending.Store(false)
+			}
+		}
 		if raw != nil {
 			link = &connection{Link: raw, config: c}
 		}
@@ -274,9 +292,12 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 			if peer, ok := raw.(interface{ RemoteAddr() net.Addr }); ok {
 				meta["peer"] = peer.RemoteAddr().String()
 			}
-			e.input <- packet{boundary: "new connection", meta: meta, reset: resets.Load()}
+			e.input <- packet{boundary: "new connection", meta: meta, reset: resets.Load(), resets: &resets}
+			if e.timed {
+				e.gapPending.Store(0)
+			}
 			e.setStatus(transport.Status{State: "CONNECTED", Endpoint: endpoint, Peer: meta["peer"]})
-			gap, err = e.read(ctx, link, &resets)
+			gap, ended, err = e.read(ctx, link, &resets)
 			if failure := link.failure.Load(); failure != nil {
 				err = errors.Join(err, errors.New(*failure))
 			}
@@ -293,7 +314,7 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 				closeMessage = transport.Describe(link.closeErr)
 			}
 			e.setStatus(transport.Status{State: "DISCONNECTED", Endpoint: endpoint, Error: closeMessage})
-			e.input <- packet{boundary: "manual disconnect", gap: gap}
+			endSession("manual disconnect")
 			return
 		}
 		// A clean client FIN ends one session, not the server. Queue the
@@ -301,7 +322,7 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 		// to other Open calls. Joined write/close failures still back off.
 		if c.Kind == "tcp-server" && link != nil && err == io.EOF {
 			e.setStatus(transport.Status{State: "CONNECTING", Endpoint: endpoint})
-			e.input <- packet{boundary: "EOF", gap: gap}
+			endSession("EOF")
 			continue
 		}
 		message := transport.Describe(err)
@@ -312,7 +333,7 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 			status.RetryAt = time.Now().Add(delay).UnixMilli()
 		}
 		e.setStatus(status)
-		e.input <- packet{boundary: message, gap: gap}
+		endSession(message)
 		if !retry {
 			return
 		}
@@ -344,7 +365,7 @@ func (e *Engine) SetReconnect(enabled bool) error {
 	return nil
 }
 
-func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.Uint64) (uint64, error) {
+func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.Uint64) (uint64, time.Time, error) {
 	stop := make(chan struct{})
 	closed := make(chan error, 1)
 	go func() {
@@ -359,8 +380,12 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 	start := newConnection
 	for {
 		n, err := link.Read(buf)
+		// Guard both data and EOF until queued, including a slow Close.
+		if e.timed {
+			e.readPending.Store(true)
+		}
+		received := time.Now()
 		if n > 0 {
-			received := time.Now()
 			b := append([]byte(nil), buf[:n]...)
 			e.rx.Add(uint64(n))
 			reset := resets.Load()
@@ -378,14 +403,20 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 				e.dropped.Add(uint64(n))
 				lost += uint64(n)
 			}
+			if e.timed {
+				e.gapPending.Store(lost)
+			}
 		}
 		if err != nil || ctx.Err() != nil {
 			close(stop)
 			closeErr := <-closed
 			if closeErr == nil || closeErr == net.ErrClosed {
-				return lost, err
+				return lost, received, err
 			}
-			return lost, errors.Join(err, closeErr)
+			return lost, received, errors.Join(err, closeErr)
+		}
+		if e.timed {
+			e.readPending.Store(false)
 		}
 	}
 }
@@ -677,7 +708,11 @@ func (e *Engine) StopRecording() Recording {
 }
 func (e *Engine) process() {
 	defer close(e.done)
-	d, err := stream.NewDetector(stream.DefaultRules)
+	makeDetector := stream.NewDetector
+	if e.timed {
+		makeDetector = stream.NewTimedDetector
+	}
+	d, err := makeDetector(stream.DefaultRules)
 	if err != nil {
 		panic(err)
 	}
@@ -751,6 +786,9 @@ func (e *Engine) process() {
 				w.nextGap += p.gap
 			}
 			if p.boundary != "" {
+				if e.timed && !p.received.IsZero() {
+					w.expireCapture(p.received, 0, true)
+				}
 				w.framer.Flush(emit)
 				w.detector.Boundary(p.boundary)
 				w.linkEnd = ""
@@ -759,6 +797,7 @@ func (e *Engine) process() {
 				}
 				w.meta = p.meta
 				w.reset = p.reset
+				w.resets = p.resets
 				if p.meta != nil {
 					w.generation++
 				}
@@ -784,11 +823,44 @@ func (e *Engine) process() {
 				w.reset = p.reset
 			}
 			if len(p.data) > 0 {
+				if e.timed && !p.received.IsZero() {
+					// A later RTT reset may already be queued. Do not apply
+					// its generation to this earlier packet.
+					w.expireCapture(p.received, 0, false)
+				}
 				w.received, w.stamp = p.received, ""
 				w.framer.Feed(p.data, emit)
 			}
 		case <-tick.C:
+			if e.timed && e.idleCapture(w, time.Now()) {
+				dirty = true
+			}
 			publish()
 		}
 	}
+}
+
+// Sample time before checking the single producer and queue, in that
+// order. A read that starts after these checks cannot predate the sample.
+func (e *Engine) idleCapture(w *worker, at time.Time) bool {
+	if e.readPending.Load() {
+		return false
+	}
+	gap := e.gapPending.Load()
+	if len(e.input) != 0 {
+		return false
+	}
+	return w.expireCapture(at, gap, true)
+}
+
+func (w *worker) expireCapture(at time.Time, gap uint64, checkReset bool) bool {
+	reason := ""
+	if gap > 0 {
+		reason = fmt.Sprintf("INGEST_GAP: %d bytes", gap)
+	} else if checkReset && w.resets != nil && w.resets.Load() > w.reset {
+		reason = "Target reset"
+	} else if w.framer.PendingBytes() != 0 {
+		reason = "pending fragment"
+	}
+	return w.detector.Expire(at, reason)
 }

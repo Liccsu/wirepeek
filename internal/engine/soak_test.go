@@ -17,14 +17,16 @@ import (
 
 // A minute at the payload rate of 921600 baud 8N1. TCP supplies the byte
 // stream, so this checks the engine and recorder independently of UART drivers.
-func TestSustainedCapture(t *testing.T) {
+func TestSustainedCapture(t *testing.T)      { sustainedCapture(t, New()) }
+func TestSustainedTimedCapture(t *testing.T) { sustainedCapture(t, NewTimed()) }
+
+func sustainedCapture(t *testing.T, e *Engine) {
 	const batches = 600
 	const batchSize = 9216
 	const stride = 32
 	const rows = batchSize / stride
 	const triggerBatch = batches / 2
 	l := listen(t)
-	e := New()
 	defer e.Close()
 	path := filepath.Join(t.TempDir(), "trace.raw")
 	if err := e.StartRecording(path); err != nil {
@@ -114,7 +116,15 @@ func TestSustainedCapture(t *testing.T) {
 		t.Fatal(s, v.Recording)
 	}
 	c, err := e.Capture(1)
-	if err != nil || !c.Complete || c.TriggerID != triggerBatch*rows+1 || c.Before != 100 || c.After != 30 {
+	if err != nil || !c.Complete || c.TriggerID != triggerBatch*rows+1 || c.Timed != e.timed {
+		t.Fatal(c.TriggerID, c.Before, c.After, c.Reason, err)
+	}
+	if e.timed {
+		if c.BeforeReason != "" || c.Before < rows || c.After < rows-1 || len(c.Lines) != c.Before+1+c.After || c.Lines[c.Before].ID != c.TriggerID {
+			t.Fatal(c.Before, c.After, c.BeforeReason)
+		}
+		t.Logf("timed before=%d after=%d", c.Before, c.After)
+	} else if c.Before != 100 || c.After != 30 {
 		t.Fatal(c.TriggerID, c.Before, c.After, err)
 	}
 	f, err := os.Open(path)
