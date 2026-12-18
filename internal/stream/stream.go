@@ -294,10 +294,12 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 			d.next++
 			l.Trigger = d.next
 			before := d.previous.Tail(100)
-			if received.IsZero() {
-				received = time.Now()
+			// A raw file has no receive clock. Import time belongs in metadata only.
+			var triggeredAt string
+			if !received.IsZero() {
+				triggeredAt = received.Format(time.RFC3339Nano)
 			}
-			d.active = append(d.active, &Capture{ID: d.next, Rule: name, TriggeredAt: received.Format(time.RFC3339Nano), TriggerID: l.ID, Before: len(before), Lines: append(before, l), Metadata: meta})
+			d.active = append(d.active, &Capture{ID: d.next, Rule: name, TriggeredAt: triggeredAt, TriggerID: l.ID, Before: len(before), Lines: append(before, l), Metadata: meta})
 		}
 	}
 	d.tail = ""

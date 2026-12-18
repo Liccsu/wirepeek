@@ -99,6 +99,7 @@ func (e *Engine) importLog(name string, f logSource, size int64, emptyOnly bool)
 
 func (e *Engine) importFile(ctx context.Context, f logSource, state transport.Status, done chan struct{}) {
 	defer close(done)
+	importedAt := time.Now().Format(time.RFC3339Nano)
 	var entries replayEntries
 	state.IndexState = "absent"
 	if f.index != nil {
@@ -118,7 +119,7 @@ func (e *Engine) importFile(ctx context.Context, f logSource, state transport.St
 	}
 	e.input <- packet{command: func(w *worker) {
 		w.clear("打开日志")
-		w.meta = map[string]string{"transport": "file", "endpoint": name, "boundary_index": state.IndexState}
+		w.meta = map[string]string{"transport": "file", "endpoint": name, "boundary_index": state.IndexState, "imported_at": importedAt}
 	}}
 	// Read the length seen at open, even if another program keeps appending.
 	reader := io.NewSectionReader(f, 0, state.FileSize)

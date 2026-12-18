@@ -177,8 +177,15 @@ func TestOfflineLogCaptureBoundedAndNoFalseRX(t *testing.T) {
 	if err != nil || !c.Complete || len(c.Lines) != 131 || c.Metadata["endpoint"] != "设备.raw" || c.Lines[0].Time != "" {
 		t.Fatal(c.Metadata, err)
 	}
+	if c.TriggeredAt != "" || len(v.Frame.Captures) != 2 || v.Frame.Captures[0].At != "" || v.Frame.Captures[1].At != "" {
+		t.Fatal("unexpected file trigger time", c.TriggeredAt, v.Frame.Captures)
+	}
+	imported := c.Metadata["imported_at"]
+	if _, err := time.Parse(time.RFC3339Nano, imported); err != nil {
+		t.Fatal(err)
+	}
 	c, err = e.Capture(2)
-	if err != nil || c.Complete || c.Reason != "文件结束" || c.Lines[len(c.Lines)-1].Text != "尾部" {
+	if err != nil || c.TriggeredAt != "" || c.Metadata["imported_at"] != imported || c.Complete || c.Reason != "文件结束" || c.Lines[len(c.Lines)-1].Text != "尾部" {
 		t.Fatal(c.Reason, err)
 	}
 }

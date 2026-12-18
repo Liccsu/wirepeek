@@ -18,7 +18,10 @@ const time = (value) =>
     minute: '2-digit',
     second: '2-digit',
   });
-const label = (c) => `#${c.id}  ${c.rule} · ${time(c.at)}`;
+const label = (c) => {
+  const when = c.at ? `主机接收 ${time(c.at)}` : `文件 · 日志行 #${c.triggerId}`;
+  return `#${c.id}  ${c.rule} · ${when}`;
+};
 const ruleSource = (rules) => rules.map((r) => `${r.name} | ${r.pattern}`).join('\n');
 
 function displayRules() {
@@ -39,7 +42,8 @@ function show(c) {
     { serial: '串口', 'tcp-client': 'TCP', 'tcp-server': 'TCP 监听', file: '文件', rtt: 'RTT' }[
       meta.transport
     ] || '';
-  text('captureMeta', `${source} · ${meta.endpoint || ''}`);
+  const imported = meta.imported_at ? ` · 导入时间 ${time(meta.imported_at)}` : '';
+  text('captureMeta', `${source} · ${meta.endpoint || ''}${imported}`);
   $('captureMeta').title = Object.entries(meta)
     .map(([k, v]) => `${k} = ${v}`)
     .join('\n');
