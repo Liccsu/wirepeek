@@ -58,9 +58,10 @@ window.mygo = {
 const { initUI } = await import('../frontend/ui.js');
 const { initPanels } = await import('../frontend/panels.js');
 const { initCaptures, updateCaptures } = await import('../frontend/captures.js');
-const { resume, updateFrame, pollRequest } = await import('../frontend/terminal.js');
+const { initTerminal, resume, updateFrame, pollRequest } = await import('../frontend/terminal.js');
 initUI({ settings: { rules: [], highlights: [] } });
 initPanels();
+initTerminal();
 initCaptures([]);
 
 function capture(id, after = 30, before = 100) {
@@ -262,4 +263,62 @@ test('copied timed evidence identifies both limits without losing any lines', as
   assert.match(body, /主机接收跨度 · 前 0 ms · 后 —/);
   assert.deepEqual(body.split('\n').slice(-c.lines.length),
     c.lines.map((l) => `${l.id} ${l.time} ${l.text}`));
+});
+
+test('large captures page around the trigger without cutting copy or export', async (t) => {
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  const c = { ...capture(80, 4096, 8192), timed: true, complete: true };
+  await publish(c);
+  await $('expandCapture').click();
+  const panels = [
+    ['snapshot', 'captureOlder', 'captureNewer', (row) => row.firstChild.textContent],
+    ['rows', 'older', 'newer', (row) => row.dataset.line],
+  ];
+  for (const [id, prev, next, number] of panels) {
+    const ids = () => $(id).children.map((r) => +number(r));
+    assert.ok(ids().length <= 301);
+    assert.equal(ids()[150], c.triggerId);
+    for (let i = 0; !$(prev).disabled && i < 50; i++) await $(prev).click();
+    assert.equal(ids()[0], 1);
+    const seen = [];
+    for (let i = 0; i < 50; i++) {
+      assert.ok(ids().length <= 301);
+      seen.push(...ids());
+      if ($(next).disabled) break;
+      await $(next).click();
+    }
+    assert.deepEqual(seen, c.lines.map((l) => l.id));
+  }
+  await $('copyCapture').click();
+  assert.equal(calls.at(-1)[1].split('\n').length, c.lines.length + 1);
+  await $('export').click();
+  assert.deepEqual(calls.at(-1), ['Terminal.Export', c.id]);
+  await $('locate').click();
+  assert.equal(+$('snapshot').children[150].firstChild.textContent, c.triggerId);
+  resume();
+  assert.equal($('older').disabled, true);
+  assert.equal($('newer').disabled, true);
+  await publish(capture(81));
+  assert.equal($('capturePaging').hidden, true);
+  assert.equal($('snapshot').childElementCount, 131);
+});
+
+test('a growing snapshot preserves both page anchors and enables the next page', async () => {
+  const make = (n) => ({ ...capture(82, n, 400), timed: true, complete: false });
+  await publish(make(4));
+  await $('expandCapture').click();
+  const trigger = $('rows').children[150];
+  await $('captureOlder').click();
+  const first = $('snapshot').firstChild;
+  assert.equal($('newer').disabled, true);
+  await publish(make(160));
+  assert.equal($('rows').children[150], trigger);
+  assert.equal($('snapshot').firstChild, first);
+  assert.equal($('newer').disabled, false);
+  await $('newer').click();
+  assert.equal($('rows').childElementCount, 10);
+  await publish(make(180));
+  assert.equal($('rows').childElementCount, 30);
+  assert.equal($('rows').firstChild.dataset.line, 552);
+  resume();
 });
