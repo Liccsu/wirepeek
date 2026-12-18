@@ -75,7 +75,7 @@ async function refreshPorts() {
     const ports = await call('Ports');
     detected = ports.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     listPorts($('ports').value);
-    text('portCount', ports.length ? `发现 ${ports.length} 个端口` : '未发现端口');
+    text('portCount', ports.length ? `发现 ${ports.length} 个候选端口` : '未发现端口');
   } catch (err) {
     text('portCount', '扫描失败');
     throw err;

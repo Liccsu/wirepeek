@@ -117,7 +117,7 @@ var parities = map[string]serial.Parity{"none": serial.NoParity, "odd": serial.O
 var stops = map[string]serial.StopBits{"1": serial.OneStopBit, "1.5": serial.OnePointFiveStopBits, "2": serial.TwoStopBits}
 
 func Ports() ([]string, error) {
-	p, err := serial.GetPortsList()
+	p, err := portNames()
 	if err != nil {
 		return nil, fmt.Errorf("enumerate serial: %s", Describe(err))
 	}
