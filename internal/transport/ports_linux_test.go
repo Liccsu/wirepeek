@@ -3,7 +3,10 @@ package transport
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -49,5 +52,54 @@ func TestPortScanEmptyAndUnavailable(t *testing.T) {
 	}
 	if _, err = linuxPorts(missing); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
+	}
+}
+
+func TestSysfsPortInfo(t *testing.T) {
+	root := t.TempDir()
+	put := func(path, value string) {
+		file := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(value+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	usb := "devices/hub/1-2/"
+	put("devices/hub/serial", "NOT-A-BOARD")
+	put(usb+"idVendor", "10c4")
+	put(usb+"idProduct", "ea60")
+	put(usb+"product", "CP210x")
+	put(usb+"1-2:1.0/bInterfaceNumber", "00")
+	put(usb+"1-2:1.1/bInterfaceNumber", "01")
+	put(usb+"1-2:1.1/ttyUSB0/port_number", "0")
+	link := func(name, dir string) {
+		class := filepath.Join(root, "class/tty", name)
+		if err := os.MkdirAll(class, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, dir), filepath.Join(class, "device")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("ttyUSB0", usb+"1-2:1.1/ttyUSB0")
+	link("ttyACM0", usb+"1-2:1.0")
+	link("ttyUSB1", "class/tty")
+	if got := sysfsPort(root, "/dev/ttyUSB0"); got.Serial != "" || got.Interface != "01" || got.Product != "CP210x" {
+		t.Fatal(got)
+	}
+	put(usb+"serial", "board-A")
+	if got := sysfsPort(root, "/dev/ttyACM0"); got.Serial != "board-A" || got.Interface != "00" || got.VID != "10c4" || got.PID != "ea60" {
+		t.Fatal(got)
+	}
+	put(usb+"serial", strings.Repeat("a", 4096))
+	if got := sysfsPort(root, "/dev/ttyACM0"); got.Serial != "" {
+		t.Fatal(got)
+	}
+	for _, name := range []string{"/dev/ttyUSB1", "/dev/ttyUSB2", "/dev/ttyS0"} {
+		if got := sysfsPort(root, name); got != (PortInfo{}) {
+			t.Fatal(got)
+		}
 	}
 }

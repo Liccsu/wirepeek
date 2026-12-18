@@ -134,6 +134,7 @@ func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame
 	return f
 }
 func (t *Terminal) Ports() ([]string, error)                   { return transport.Ports() }
+func (t *Terminal) PortDetails() ([]transport.PortInfo, error) { return transport.PortDetails() }
 func (t *Terminal) Send(text, mode, ending string) error       { return t.core.Send(text, mode, ending) }
 func (t *Terminal) Signals(dtr, rts bool) error                { return t.core.SetSignals(dtr, rts) }
 func (t *Terminal) Clear() error                               { return t.core.Clear() }

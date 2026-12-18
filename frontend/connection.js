@@ -16,6 +16,7 @@ import {
   text,
 } from './ui.js';
 import { selectSegment } from './motion.js';
+import { portLabel, scanPorts } from './ports.js';
 import { panel } from './panels.js';
 
 const names = { serial: '串口', rtt: 'RTT', 'tcp-client': 'TCP 客户端', 'tcp-server': 'TCP 服务端' };
@@ -27,7 +28,8 @@ let addressKey = '',
   submitting = false;
 let current = { state: 'DISCONNECTED' };
 let connectedAt = 0;
-let detected = [],
+let detected = null,
+  scanFailed = false,
   scannedAt = 0;
 const kind = () => $('kind').value;
 const backend = () => $('rttBackend').value;
@@ -53,14 +55,17 @@ function portFields(focus = false) {
   const chosen = $('ports').value;
   const manual = chosen === '@manual';
   $('port').hidden = $('port').disabled = !manual;
-  $('ports').classList.toggle('missing', !!chosen && !manual && !detected.includes(chosen));
+  const match = detected?.find((p) => p.name === chosen);
+  $('ports').classList.toggle('missing', !!chosen && !manual && !match);
+  $('portIdentity').hidden = !chosen;
+  text('portIdentity', match ? portLabel(match) : chosen ? '身份未确认，请核对设备后再连接。' : '');
   if (manual && focus) $('port').focus();
 }
 function listPorts(selected) {
   const prompt = new Option('选择串口', '');
   prompt.disabled = true;
-  const options = detected.map((p) => new Option(p, p));
-  if (selected && selected !== '@manual' && !detected.includes(selected)) {
+  const options = (detected || []).map((p) => new Option(portLabel(p), p.name));
+  if (selected && selected !== '@manual' && !detected?.some((p) => p.name === selected)) {
     options.push(new Option(`${selected}（未检测到）`, selected));
   }
   $('ports').replaceChildren(prompt, ...options, new Option('手动输入…', '@manual'));
@@ -72,11 +77,20 @@ async function refreshPorts() {
   $('refreshPorts').disabled = true;
   text('portCount', '正在扫描');
   try {
-    const ports = await call('Ports');
-    detected = ports.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    listPorts($('ports').value);
+    const ports = await call('PortDetails');
+    if (busy || kind() !== 'serial') return;
+    scanFailed = false;
+    const chosen = $('ports').value;
+    const result = scanPorts(detected, ports, chosen);
+    detected = result.ports;
+    listPorts(result.selected);
+    if (chosen && !result.selected) {
+      $('portIdentity').hidden = false;
+      text('portIdentity', '端口或设备信息已变化，请重新选择。');
+    }
     text('portCount', ports.length ? `发现 ${ports.length} 个候选端口` : '未发现端口');
   } catch (err) {
+    scanFailed = true;
     text('portCount', '扫描失败');
     throw err;
   } finally {
@@ -448,6 +462,10 @@ export function initConnections(startup) {
   on('connectionForm', 'submit', async (e) => {
     e.preventDefault();
     if (busy || submitting) return;
+    if (kind() === 'serial' && $('ports').value !== '@manual') {
+      if ($('refreshPorts').disabled) throw new Error('正在刷新串口，请稍后核对设备再连接。');
+      if (scanFailed) throw new Error('请重新扫描串口，或手动输入并核对设备。');
+    }
     clearNotice();
     submitting = true;
     $('connect').disabled = true;
