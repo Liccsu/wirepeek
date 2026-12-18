@@ -67,6 +67,9 @@ async function preview() {
   const c = command(), dialog = $('previewDialog');
   armed = connected && !!connectionId && !sending;
   $('exchange').open = false;
+  $('exchangeRaw').open = false;
+  $('exchangeRaw').hidden = true;
+  text('exchangeHex', '');
   $('expectFields').disabled = false;
   text('exchangeResult', armed ? '' : '请连接后重新预览。');
   text('previewSummary', '正在编码…');
@@ -189,6 +192,28 @@ function remember(c) {
   draft = null;
 }
 
+function failureSummary(f, timeout) {
+  const limit = `设定超时 ${timeout} ms`;
+  if (f.unavailable) return `${limit} · 接收范围已变化，无法核实本次数据。`;
+  return `${limit} · 新增快照 ${f.triggered} · 抑制 ${f.suppressed}`;
+}
+function showFailure(f, timeout) {
+  const lines = [failureSummary(f, timeout)];
+  if (!f.unavailable) {
+    for (const c of f.captures || []) lines.push(`#${c.id} · ${c.rule} · 第 ${c.triggerId} 行`);
+    if (f.triggered > (f.captures?.length || 0)) lines.push('部分快照已不在缓冲区。');
+    lines.push('写入前游标至失败采样间的接收数据，可能含异步上报。');
+    if (f.truncated) lines.push('已截取最近 4 段。');
+    const recent = f.recent || [];
+    if (!recent.length) lines.push('没有新字节。');
+    for (const l of recent) lines.push(`${l.id}${l.partial ? '（未结束）' : ''} · ${l.text || '（无可见文本）'}`);
+    const raw = recent.map((l) => l.id + ' · ' + l.hex.toUpperCase().match(/../g).join(' '));
+    text('exchangeHex', raw.join('\n'));
+    $('exchangeRaw').hidden = !raw.length;
+  }
+  return lines.join('\n');
+}
+
 async function exchange() {
   const c = previewDraft, target = generation;
   if (!$('previewDialog').open || !c || !same(command(), c) || $('exchangeButton').disabled) return;
@@ -211,11 +236,14 @@ async function exchange() {
     const summary = `${header} · ${outcome}`;
     if (target === generation && req.connectionId === connectionId && r.match) remember(c);
     if (!$('previewDialog').open || previewDraft !== c || target !== generation || req.connectionId !== connectionId) {
-      report('上次发送 · ' + summary);
+      report('上次发送 · ' + summary + (r.failure ? ' · ' + failureSummary(r.failure, req.timeoutMs) : ''));
       return;
     }
     text('previewSummary', header);
-    text('exchangeResult', summary + (r.match ? '\n' + (r.match.matchedHex || '所在行（可能含旧前缀） · ' + r.match.line.text) : ''));
+    const detail = r.failure ? showFailure(r.failure, req.timeoutMs)
+      : r.match ? r.match.matchedHex || '所在行（可能含旧前缀） · ' + r.match.line.text : '';
+    text('exchangeResult', detail ? summary + '\n' + detail : summary);
+    $('exchangeResult').scrollTop = 0;
   } catch (err) {
     report('无法确认写入结果，未重发。' + String(err?.message || err));
   } finally {

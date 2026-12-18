@@ -535,10 +535,10 @@ func (e *Engine) send(ctx context.Context, text, mode, ending string, crc *strea
 		return fmt.Errorf("TX_BUSY: write or exchange in progress")
 	}
 	defer e.writeMu.Unlock()
-	return e.sendLocked(ctx, text, mode, ending, crc, receipt, 0)
+	return e.sendLocked(ctx, text, mode, ending, crc, receipt, nil)
 }
 
-func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt, expectedID uint64) error {
+func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt, guard *exchangeGuard) error {
 	b, err := stream.EncodeWithCRC(text, mode, ending, crc)
 	if err != nil {
 		return err
@@ -549,11 +549,16 @@ func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc 
 	if link == nil {
 		return fmt.Errorf("DISCONNECTED: connect before sending")
 	}
-	if expectedID != 0 && link.id != expectedID {
+	if guard != nil && link.id != guard.id {
 		return fmt.Errorf("连接已变化，请重新预览")
 	}
 	if receipt != nil {
-		receipt.Cursor, err = e.Mark()
+		if guard != nil {
+			guard.before, err = e.CaptureIndex()
+			receipt.Cursor = guard.before.Cursor
+		} else {
+			receipt.Cursor, err = e.Mark()
+		}
 		if err != nil {
 			return err
 		}

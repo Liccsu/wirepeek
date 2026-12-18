@@ -431,4 +431,4 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #exchange { margin-top: 12px }
 #exchange summary { cursor: pointer; color: var(--accent) }
 #expectFields { display: grid; gap: 10px; margin-top: 12px }
-#exchangeResult { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20vh; overflow: auto; user-select: text }
+#exchangeResult, #exchangeHex { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20vh; overflow: auto; user-select: text }

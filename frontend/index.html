@@ -366,7 +366,11 @@
         <p class="hint">文本和正则忽略大小写。仅匹配写入前游标之后的数据，异步上报也可能命中。超时不能中断驱动正在执行的写入。关闭窗口不会撤销写入。</p>
         <div class="actions"><button type="button" id="exchangeButton" class="primary" disabled>发送一次并等待</button></div>
       </form>
-      <p id="exchangeResult" role="status"></p>
+      <p id="exchangeResult" role="status" tabindex="0"></p>
+      <details id="exchangeRaw" hidden>
+        <summary>查看近期接收字节</summary>
+        <pre id="exchangeHex" tabindex="0" aria-label="近期接收字节"></pre>
+      </details>
     </details>
   </dialog>
   <dialog id="historyDialog" aria-labelledby="historyHeading">

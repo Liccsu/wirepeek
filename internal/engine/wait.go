@@ -50,29 +50,44 @@ func (e *Engine) SendMarked(ctx context.Context, data, mode, ending string) (Rec
 // SendAndWait holds the same non-blocking writer reservation as a desktop
 // send. RX, disconnect and queries remain available during the assertion.
 func (e *Engine) SendAndWait(ctx context.Context, data, mode, ending string, q Query, completeOnly bool) (Receipt, Match, error) {
-	return e.SendAndWaitCRC(ctx, data, mode, ending, nil, q, completeOnly, 0)
+	sent, reply, _, err := e.SendAndWaitCRC(ctx, data, mode, ending, nil, q, completeOnly, 0)
+	return sent, reply, err
 }
 
 // SendAndWaitCRC shares the cursor and writer reservation with SendAndWait.
 // A nil option leaves the encoded frame unchanged.
-func (e *Engine) SendAndWaitCRC(ctx context.Context, data, mode, ending string, crc *stream.CRC16Modbus, q Query, completeOnly bool, expectedID uint64) (Receipt, Match, error) {
+func (e *Engine) SendAndWaitCRC(ctx context.Context, data, mode, ending string, crc *stream.CRC16Modbus, q Query, completeOnly bool, expectedID uint64) (Receipt, Match, *ExchangeFailure, error) {
 	var r Receipt
 	m, err := matchPattern(q)
 	if err != nil {
-		return r, Match{}, err
+		return r, Match{}, nil, err
 	}
 	if !e.writeMu.TryLock() {
-		return r, Match{}, fmt.Errorf("TX_BUSY: write or exchange in progress")
+		return r, Match{}, nil, fmt.Errorf("TX_BUSY: write or exchange in progress")
 	}
 	defer e.writeMu.Unlock()
-	if err := e.sendLocked(ctx, data, mode, ending, crc, &r, expectedID); err != nil {
-		return r, Match{}, err
+	var guard *exchangeGuard
+	if expectedID != 0 {
+		guard = &exchangeGuard{id: expectedID}
 	}
-	reply, err := e.waitForLog(ctx, m, &r.Cursor, completeOnly)
-	if err == nil && expectedID != 0 && expectedID != e.lastLinkID.Load() {
-		return r, Match{}, fmt.Errorf("连接已变化，无法确认回复")
+	var reply Match
+	err = e.sendLocked(ctx, data, mode, ending, crc, &r, guard)
+	if err == nil {
+		reply, err = e.waitForLog(ctx, m, &r.Cursor, completeOnly)
 	}
-	return r, reply, err
+	var failure *ExchangeFailure
+	if guard != nil && r.Bytes > 0 {
+		if expectedID != e.lastLinkID.Load() {
+			if err == nil {
+				err = fmt.Errorf("连接已变化，无法确认回复")
+			}
+			return r, Match{}, &ExchangeFailure{Unavailable: true}, err
+		}
+		if err != nil {
+			failure = e.exchangeFailure(guard.before)
+		}
+	}
+	return r, reply, failure, err
 }
 
 type scanBatch struct {
