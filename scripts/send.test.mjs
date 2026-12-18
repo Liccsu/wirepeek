@@ -200,9 +200,17 @@ test('explicit exchange uses a live preview once and displays a timeout receipt'
   assert.equal(calls.at(-1)[1].connectionId, 42);
   assert.equal(calls.at(-1)[1].expect.regex, true);
   assert.equal(calls.at(-1)[1].completeOnly, true);
-  pending.resolve({ sent: {bytes: 8}, elapsedMs: 1001, error: 'deadline', timeout: true });
+  pending.resolve({ sent: {bytes: 8}, elapsedMs: 1001, error: 'deadline', timeout: true,
+    failure: { triggered: 2, suppressed: 1, truncated: true,
+      captures: [{ id: 7, rule: 'HardFault', triggerId: 51 }],
+      recent: [{ id: 52, partial: true, text: '<WAIT>', hex: '3c574149543e' }] } });
   await run;
   assert.match(get('exchangeResult').textContent, /8 B.*1001 ms.*超时.*未重发/);
+  assert.match(get('exchangeResult').textContent, /1000 ms.*新增快照 2.*抑制 1/);
+  assert.match(get('exchangeResult').textContent, /#7.*HardFault.*51/);
+  assert.match(get('exchangeResult').textContent, /52.*未结束.*<WAIT>/);
+  assert.match(get('exchangeResult').textContent, /已截取/);
+  assert.equal(get('exchangeHex').textContent, '52 · 3C 57 41 49 54 3E');
   await start();
   assert.equal(calls.length, count + 1);
   get('previewDialog').close();

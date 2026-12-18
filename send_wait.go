@@ -20,11 +20,12 @@ type ExchangeRequest struct {
 // Preserve the actual receipt even on timeout, disconnect or partial write.
 // ElapsedMS is host-observed duration, not device execution time.
 type ExchangeResult struct {
-	Sent      engine.Receipt `json:"sent"`
-	Match     *engine.Match  `json:"match,omitempty"`
-	ElapsedMS int64          `json:"elapsedMs"`
-	Timeout   bool           `json:"timeout"`
-	Error     string         `json:"error,omitempty"`
+	Failure   *engine.ExchangeFailure `json:"failure,omitempty"`
+	Sent      engine.Receipt          `json:"sent"`
+	Match     *engine.Match           `json:"match,omitempty"`
+	ElapsedMS int64                   `json:"elapsedMs"`
+	Timeout   bool                    `json:"timeout"`
+	Error     string                  `json:"error,omitempty"`
 }
 
 func (t *Terminal) Exchange(req ExchangeRequest) ExchangeResult {
@@ -38,8 +39,8 @@ func (t *Terminal) Exchange(req ExchangeRequest) ExchangeResult {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	c := req.Command
-	sent, reply, err := t.core.SendAndWaitCRC(ctx, c.Data, c.Mode, c.Ending, c.CRC, req.Expect, req.CompleteOnly, req.ConnectionID)
-	result := ExchangeResult{Sent: sent, ElapsedMS: time.Since(start).Milliseconds()}
+	sent, reply, failure, err := t.core.SendAndWaitCRC(ctx, c.Data, c.Mode, c.Ending, c.CRC, req.Expect, req.CompleteOnly, req.ConnectionID)
+	result := ExchangeResult{Failure: failure, Sent: sent, ElapsedMS: time.Since(start).Milliseconds()}
 	if err != nil {
 		result.Error = err.Error()
 		result.Timeout = errors.Is(err, context.DeadlineExceeded)

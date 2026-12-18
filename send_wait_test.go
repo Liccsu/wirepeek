@@ -208,3 +208,25 @@ func TestExchangeChecksCancellationBetweenWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopExchangeTimeoutEvidence(t *testing.T) {
+	term, peer := waitTerminal(t, func(c net.Conn) transport.Link { return c })
+	req := ExchangeRequest{ConnectionID: term.Poll(0, 0, 0, false).ConnectionID, Command: workspace.Command{Data: "?", Mode: "ascii", Ending: "raw"}, Expect: engine.Query{Text: "READY"}, TimeoutMS: 150}
+	result := make(chan ExchangeResult, 1)
+	go func() { result <- term.Exchange(req) }()
+	var buf [1]byte
+	if _, err := io.ReadFull(peer, buf[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Write([]byte("HardFault\nWAIT")); err != nil {
+		t.Fatal(err)
+	}
+	out := <-result
+	if !out.Timeout || out.Failure == nil || len(out.Failure.Recent) != 2 || out.Failure.Triggered != 1 || out.Failure.Recent[1].Text != "WAIT" {
+		t.Fatal(out, out.Failure)
+	}
+	req.Expect.Text = ""
+	if out := term.Exchange(req); out.Failure != nil || out.Sent.Bytes != 0 {
+		t.Fatal(out)
+	}
+}
