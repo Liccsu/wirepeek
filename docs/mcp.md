@@ -74,6 +74,8 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 `get_capture` 与快照 JSON 中可选的 `beforeMs`、`afterMs` 分别表示最早保留行至触发段、触发段至最后保留行的主机读取时间差。按整个窗口计算，分页不改变数值。同一次读取或不足 1 ms 时为 0。对应侧没有行、缺失时钟或端点时间倒退时省略。该值不含最后一次读取后的静默时间，也不表示设备端的耗时。
 
+时长模式的 `get_evidence` 会附加 `timed=true`、前文不足原因 `beforeReason` 和实际跨度 `beforeMs`、`afterMs`。文本中未知跨度记为 `unknown`，同次读取为 0。`complete=true` 仅表示后窗正常截止。证据文本最多 128 KiB，省略提示只针对本次展示。要读取全部保留行及原始 HEX，使用 `get_capture` 分页或 `export_capture`。
+
 有意复现故障时，在动作前保存 `list_captures.lastId`，作为 `wait_for_capture.afterId`。以下假设基线为 0，返回的快照 ID 为 1。常规健康检查可在测试后比较快照 ID、抑制数和丢弃计数，避免把等待超时当作通过。
 
 ```jsonl
