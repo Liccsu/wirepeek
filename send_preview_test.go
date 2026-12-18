@@ -1,11 +1,19 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Liccsu/wirepeek/internal/engine"
 	"github.com/Liccsu/wirepeek/internal/stream"
+	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
 func TestSendPreviewUsesWireEncoder(t *testing.T) {
@@ -33,5 +41,67 @@ func TestSendPreviewUsesWireEncoder(t *testing.T) {
 		if _, err := term.PreviewSend(data, "hex", "raw"); err == nil {
 			t.Fatal("invalid input accepted")
 		}
+	}
+}
+
+func TestCRCPreviewMatchesWire(t *testing.T) {
+	link, peer := net.Pipe()
+	defer peer.Close()
+	term := &Terminal{core: engine.NewWithOpen(func(context.Context, transport.Config, func(transport.Status)) (transport.Link, error) {
+		return link, nil
+	})}
+	defer term.core.Close()
+	if err := term.Connect(transport.Config{Kind: "tcp-client", Address: "127.0.0.1:1234", ReconnectMS: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for term.core.Poll(0).Status.State != "CONNECTED" {
+		if time.Now().After(deadline) {
+			t.Fatal("connection timeout")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := link.SetWriteDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	end := 12
+	for _, tc := range []struct {
+		data, mode, ending string
+		crc                stream.CRC16Modbus
+		want               string
+	}{
+		{"01 03 00 00 00 0A", "hex", "raw", stream.CRC16Modbus{Order: "little"}, "01 03 00 00 00 0A C5 CD"},
+		{"中123456789", "ascii", "crlf", stream.CRC16Modbus{Order: "big", Start: 3, End: &end}, "E4 B8 AD 31 32 33 34 35 36 37 38 39 0D 0A 4B 37"},
+	} {
+		p, err := term.PreviewSendCRC(tc.data, tc.mode, tc.ending, tc.crc)
+		if err != nil || p.Hex != tc.want {
+			t.Fatal(p, err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- term.SendCRC(tc.data, tc.mode, tc.ending, tc.crc) }()
+		wire := make([]byte, p.Bytes)
+		if _, err := io.ReadFull(peer, wire); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil || fmt.Sprintf("% X", wire) != p.Hex {
+			t.Fatal(wire, p, err)
+		}
+	}
+	for _, bad := range []stream.CRC16Modbus{{}, {Order: "little", Start: 1}, {Order: "big", End: &end}} {
+		if _, err := term.PreviewSendCRC("x", "ascii", "raw", bad); err == nil {
+			t.Fatal("invalid preview")
+		}
+		if err := term.SendCRC("x", "ascii", "raw", bad); err == nil {
+			t.Fatal("invalid send")
+		}
+	}
+	if err := peer.SetReadDeadline(time.Now().Add(15 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := peer.Read(make([]byte, 1)); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal(n, err)
 	}
 }

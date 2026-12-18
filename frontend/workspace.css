@@ -355,6 +355,9 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
 .send-input { height: max(34px, 2em) }
 .send-input > i { color: var(--accent) }
 .send-input > i .glyph { stroke-width: 2.4 }
+#crcButton { padding: 0 6px; font: .75rem var(--mono) }
+#crcButton[aria-pressed=true] { color: var(--accent); background: var(--track); font-weight: 700 }
+#crcFields { margin-top: 14px }
 #sendSize { font-family: var(--mono); white-space: nowrap; padding-inline: 4px; min-width: 0; flex-shrink: 0 }
 #sendSize:enabled { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 3px }
 #previewHex { max-height: 50vh; overflow: auto; margin-top: 12px; background: var(--surface); padding: 12px; border-radius: 8px }

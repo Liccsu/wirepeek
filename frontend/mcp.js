@@ -1,4 +1,5 @@
 import { $, call, click, on, pressed, text } from './ui.js';
+import { resetSendOptions } from './send.js';
 import { panel } from './panels.js';
 import { applyConfig } from './connection.js';
 import { applyView, resetView, resume, terminalState } from './terminal.js';
@@ -101,7 +102,10 @@ export async function syncRemote(remote) {
     if (config.kind) applyConfig(config);
     link = remote.link;
     policy = remote.policy;
-    if (changed) resume();
+    if (changed) {
+      resetSendOptions();
+      resume();
+    }
   }
   if (remote.reset !== reset) {
     reset = remote.reset;

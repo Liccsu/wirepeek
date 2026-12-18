@@ -43,7 +43,7 @@ func (e *Engine) Mark() (Cursor, error) {
 // A fast reply may be in the ring by the time this returns.
 func (e *Engine) SendMarked(ctx context.Context, data, mode, ending string) (Receipt, error) {
 	var r Receipt
-	err := e.send(ctx, data, mode, ending, &r)
+	err := e.send(ctx, data, mode, ending, nil, &r)
 	return r, err
 }
 
@@ -59,7 +59,7 @@ func (e *Engine) SendAndWait(ctx context.Context, data, mode, ending string, q Q
 		return r, Match{}, fmt.Errorf("TX_BUSY: write or exchange in progress")
 	}
 	defer e.writeMu.Unlock()
-	if err := e.sendLocked(ctx, data, mode, ending, &r); err != nil {
+	if err := e.sendLocked(ctx, data, mode, ending, nil, &r); err != nil {
 		return r, Match{}, err
 	}
 	reply, err := e.waitForLog(ctx, m, &r.Cursor, completeOnly)
