@@ -1,8 +1,10 @@
+import { capturePage } from './capture-page.js';
 import { $, call, click, element, notify, on, prefs, pressed, report, save, text } from './ui.js';
 import { panel } from './panels.js';
 import { readingPosition } from './reading.js';
 import { inspectCapture, refreshCapture } from './terminal.js';
 
+let detailPage = 0;
 let selected = 0,
   lastSeen = 0,
   request = 0,
@@ -93,10 +95,24 @@ function show(c) {
   text('triggerLine', `第 ${c.triggerId} 行`);
   text('reason', reason);
   $('reason').hidden = !reason;
+  if (isNew) detailPage = 0;
+  renderPage(isNew);
+  if (isNew) locate();
+  else reading.restore();
+  refreshCapture(c);
+}
+
+function renderPage(reset) {
   const list = $('snapshot');
-  if (isNew) list.replaceChildren();
+  const c = detail;
+  const { lines, older, newer } = capturePage(c, detailPage);
+  $('capturePaging').hidden = !older && !newer;
+  $('captureOlder').disabled = !older;
+  $('captureNewer').disabled = !newer;
+  text('captureRange', `第 ${lines[0].id}–${lines.at(-1).id} 行`);
+  if (reset) list.replaceChildren();
   list.style.setProperty('--gutter', Math.max(5, String(c.lines.at(-1).id).length) + 'ch');
-  for (const line of c.lines.slice(list.childElementCount)) {
+  for (const line of lines.slice(list.childElementCount)) {
     const row = element(
       'div',
       undefined,
@@ -105,9 +121,13 @@ function show(c) {
     row.append(element('span', line.id), document.createTextNode(line.text));
     list.append(row);
   }
-  if (isNew) locate();
-  else reading.restore();
-  refreshCapture(c);
+}
+function movePage(step) {
+  detailPage += step;
+  renderPage(true);
+  const list = $('snapshot');
+  list.scrollTop = step > 0 ? 0 : list.scrollHeight;
+  reading.remember();
 }
 function select(id) {
   selected = id;
@@ -193,9 +213,17 @@ export function initCaptures(defaults) {
     const id = e.target.dataset.capture;
     if (!id) return;
     panel('right', true);
-    if (await choose(+id)) locate();
+    if (await choose(+id)) $('locate').click();
   });
-  click('locate', locate);
+  click('captureOlder', () => movePage(-1));
+  click('captureNewer', () => movePage(1));
+  click('locate', () => {
+    if (detailPage) {
+      detailPage = 0;
+      renderPage(true);
+    }
+    locate();
+  });
   click('expandCapture', () => inspectCapture(detail));
   click('copyCapture', async () => {
     const rows = detail.lines.map((l) => `${l.id} ${l.time} ${l.text}`);

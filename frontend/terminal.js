@@ -1,3 +1,4 @@
+import { capturePage } from './capture-page.js';
 import {
   $,
   bytes,
@@ -34,6 +35,7 @@ let paused = false,
   snapshot = null,
   searching = false,
   pending = null;
+let snapshotPage = 0;
 let sequence = 0,
   timer,
   matchIndex = -1;
@@ -189,8 +191,14 @@ function pagination() {
     last = lastID();
   const count = page?.count ?? stats.lines;
   const offset = page?.offset ?? count - n;
-  $('older').disabled = !n || !!snapshot || offset <= 0;
-  $('newer').disabled = !page || offset + n >= count;
+  if (snapshot) {
+    const { older, newer } = capturePage(snapshot, snapshotPage);
+    $('older').disabled = !older;
+    $('newer').disabled = !newer;
+  } else {
+    $('older').disabled = !n || offset <= 0;
+    $('newer').disabled = !page || offset + n >= count;
+  }
   let label = n ? `第 ${number(first)}–${number(last)} 行` : '0 行';
   if (page && $('filter').value)
     label = n ? `匹配 ${number(offset + 1)}–${number(offset + n)} / ${number(count)} 行` : '0 条匹配';
@@ -221,6 +229,7 @@ export function resume() {
   invalidate();
   paused = false;
   version = 0;
+  if (snapshot) $('older').disabled = $('newer').disabled = true;
   snapshot = null;
   page = null;
   text('logTitle', '终端');
@@ -299,7 +308,8 @@ export function inspectCapture(c) {
   page = null;
   snapshot = c;
   partial = partialHex = '';
-  lines = c.lines;
+  snapshotPage = 0;
+  lines = capturePage(c, snapshotPage).lines;
   draw(lines);
   locate(c.triggerId);
 }
@@ -310,13 +320,27 @@ export function refreshCapture(c) {
     return;
   }
   // Keep existing row nodes and the reader's anchor while the postlude arrives.
-  const added = c.lines.slice(lines.length);
+  const visible = capturePage(c, snapshotPage).lines;
+  const added = visible.slice(lines.length);
   snapshot = c;
   text('reviewText', captureLabel(c));
-  if (!added.length) return;
-  lines = c.lines;
+  if (!added.length) return pagination();
+  lines = visible;
   draw(added, true);
   reading.restore();
+}
+
+function turnPage(step) {
+  if (!snapshot) {
+    if (step < 0) scheduleSearch({ before: lines[0].id, until: page?.until || lastID() });
+    else if (page) scheduleSearch({ after: lastID(), until: page.until });
+    return;
+  }
+  snapshotPage += step;
+  lines = capturePage(snapshot, snapshotPage).lines;
+  draw(lines);
+  log.scrollTop = step > 0 ? 0 : log.scrollHeight;
+  reading.remember();
 }
 
 function scheduleSearch(cursor = {}, delay = 0, step = 0) {
@@ -441,8 +465,8 @@ export function initTerminal() {
   });
   click('ascii', () => format('ascii'));
   click('hex', () => format('hex'));
-  click('older', () => scheduleSearch({ before: lines[0].id, until: page?.until || lastID() }));
-  click('newer', () => scheduleSearch({ after: lastID(), until: page.until }));
+  click('older', () => turnPage(-1));
+  click('newer', () => turnPage(1));
   click('rows', (e) => {
     const around = +e.target.dataset.context;
     if (!around) return;

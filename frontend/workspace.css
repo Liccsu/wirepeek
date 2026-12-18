@@ -412,6 +412,7 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #beforeMeter { transform: rotateY(180deg) }
 #reason { margin-top: 8px; color: var(--warn) }
 .context-label { margin-inline: 12px; padding: 4px 0; border-top: 1px solid var(--border); font-size: .78125rem }
+#capturePaging { margin-inline: 12px; font-size: .75rem; color: var(--muted); flex: none }
 .context-label .row { gap: 0 }
 #locate { color: var(--error); padding-inline: 4px; font-weight: 600 }
 .evidence { overflow: hidden; border-radius: 12px; border: 1px solid var(--border); margin-inline: 9px }
