@@ -361,6 +361,9 @@ func (e *Engine) session(ctx context.Context, c transport.Config, done chan stru
 		}
 		message := transport.Describe(err)
 		retry := c.Reconnect || (c.Kind == "tcp-server" && link != nil)
+		if c.Kind == "serial" && errors.Is(err, transport.ErrSerialIdentity) {
+			retry = false
+		}
 		// A serial driver that failed to close may still own the port.
 		// Reopening could also toggle DTR/RTS during a firmware update.
 		if c.Kind == "serial" && closeErr != nil {

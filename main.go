@@ -89,10 +89,41 @@ func (t *Terminal) SaveSettings(s workspace.Settings, revision uint64) (uint64, 
 		if revision != t.revision.Load() {
 			return fmt.Errorf("设置已被其他客户端更新，请重试。")
 		}
+		if err := checkProfileBindings(next.Profiles, s.Profiles, transport.PortDetails); err != nil {
+			return err
+		}
 		*next = s
 		return nil
 	})
 	return revision + 1, err
+}
+
+// Recheck changed profiles against the displayed key, without requiring
+// disconnected adapters to be present for unrelated settings edits.
+func checkProfileBindings(old, next []workspace.Profile, scan func() ([]transport.PortInfo, error)) error {
+	var ports []transport.PortInfo
+	for _, profile := range next {
+		c := profile.Config
+		for _, prior := range old {
+			if prior.Name == profile.Name && prior.Config.SerialBinding != "" && prior.Config.SerialBinding != c.SerialBinding {
+				return transport.ErrSerialIdentity
+			}
+		}
+		if c.SerialBinding == "" || slices.Contains(old, profile) {
+			continue
+		}
+		if ports == nil {
+			var err error
+			ports, err = scan()
+			if err != nil {
+				return transport.ErrSerialIdentity
+			}
+		}
+		if err := transport.CheckSerialBinding(c.Port, string(c.SerialBinding), ports); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (t *Terminal) edit(change func(*workspace.Settings) error) error {

@@ -15,21 +15,22 @@ import (
 )
 
 type Config struct {
-	TimedCapture       bool      `json:"timedCapture,omitempty"`
-	Kind               string    `json:"kind"`
-	Address            string    `json:"address"`
-	Port               string    `json:"port"`
-	Baud               int       `json:"baud"`
-	DataBits           int       `json:"dataBits"`
-	Parity             string    `json:"parity"`
-	StopBits           string    `json:"stopBits"`
-	DTR                bool      `json:"dtr"`
-	RTS                bool      `json:"rts"`
-	Reconnect          bool      `json:"reconnect"`
-	ReconnectMS        int       `json:"reconnectMs"`
-	KeepAliveSeconds   int       `json:"keepAliveSeconds"`
-	IdleTimeoutSeconds int       `json:"idleTimeoutSeconds"`
-	RTT                RTTConfig `json:"rtt"`
+	SerialBinding      SerialBinding `json:"serialBinding,omitempty"`
+	TimedCapture       bool          `json:"timedCapture,omitempty"`
+	Kind               string        `json:"kind"`
+	Address            string        `json:"address"`
+	Port               string        `json:"port"`
+	Baud               int           `json:"baud"`
+	DataBits           int           `json:"dataBits"`
+	Parity             string        `json:"parity"`
+	StopBits           string        `json:"stopBits"`
+	DTR                bool          `json:"dtr"`
+	RTS                bool          `json:"rts"`
+	Reconnect          bool          `json:"reconnect"`
+	ReconnectMS        int           `json:"reconnectMs"`
+	KeepAliveSeconds   int           `json:"keepAliveSeconds"`
+	IdleTimeoutSeconds int           `json:"idleTimeoutSeconds"`
+	RTT                RTTConfig     `json:"rtt"`
 }
 type Status struct {
 	State       string `json:"state"`
@@ -49,6 +50,9 @@ type Link interface{ io.ReadWriteCloser }
 type OpenFunc func(context.Context, Config, func(Status)) (Link, error)
 
 func (c Config) Validate() error {
+	if c.SerialBinding != "" && (c.Kind != "serial" || !c.SerialBinding.valid()) {
+		return ErrSerialIdentity
+	}
 	if c.ReconnectMS < 100 || c.ReconnectMS > 60000 {
 		return fmt.Errorf("reconnect interval must be 100..60000 ms")
 	}
@@ -143,11 +147,7 @@ func Open(ctx context.Context, c Config, status func(Status)) (Link, error) {
 	}
 	switch c.Kind {
 	case "serial":
-		// The retry timer and cancellation can become ready together.
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		p, err := openSerial(c)
+		p, err := openCheckedSerial(ctx, c, PortDetails, openSerial)
 		if err != nil {
 			return nil, err
 		}

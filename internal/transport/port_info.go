@@ -9,12 +9,13 @@ import (
 // PortInfo is a best-effort desktop snapshot, never authorization to open a port.
 // The MCP port list deliberately exposes names only.
 type PortInfo struct {
-	Name      string `json:"name"`
-	Product   string `json:"product,omitempty"`
-	VID       string `json:"vid,omitempty"`
-	PID       string `json:"pid,omitempty"`
-	Serial    string `json:"serial,omitempty"`
-	Interface string `json:"interface,omitempty"`
+	Binding   SerialBinding `json:"binding,omitempty"`
+	Name      string        `json:"name"`
+	Product   string        `json:"product,omitempty"`
+	VID       string        `json:"vid,omitempty"`
+	PID       string        `json:"pid,omitempty"`
+	Serial    string        `json:"serial,omitempty"`
+	Interface string        `json:"interface,omitempty"`
 }
 
 func PortDetails() ([]PortInfo, error) {
@@ -63,7 +64,13 @@ func (p *PortInfo) clean() {
 	p.Serial = descriptor(p.Serial)
 	p.VID = hexID(p.VID, 4)
 	p.PID = hexID(p.PID, 4)
-	p.Interface = hexID(p.Interface, 2)
+	iface := p.Interface
+	p.Interface = hexID(iface, 2)
+	p.Binding = p.comparisonKey()
+	if iface != "" && p.Interface == "" {
+		p.Binding = ""
+		p.Serial = ""
+	}
 }
 
 var usbInstance = regexp.MustCompile(`(?i)^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?:&MI_([0-9A-F]{2}))?\\([^\\]+)$`)
