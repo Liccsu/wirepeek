@@ -9,6 +9,7 @@ let index = 0,
   previewing = false,
   previewDraft = null,
   connectionId = 0,
+  previewBytes = 0,
   armed = false,
   connected = false;
 function command() {
@@ -67,6 +68,9 @@ async function preview() {
   const c = command(), dialog = $('previewDialog');
   armed = connected && !!connectionId && !sending;
   $('exchange').open = false;
+  $('periodic').checked = false;
+  periodFields();
+  previewBytes = 0;
   $('exchangeRaw').open = false;
   $('exchangeRaw').hidden = true;
   text('exchangeHex', '');
@@ -81,6 +85,7 @@ async function preview() {
   try {
     const result = await invoke('PreviewSend', c);
     if (!dialog.open || previewDraft !== c) return;
+    previewBytes = result.bytes;
     const mode = c.mode === 'hex' ? 'HEX' : 'UTF-8';
     const check = c.crc ? ` · ${crcLabel(c.crc)} · 校验值 ${result.hex.slice(-5)}` : '';
     text('previewSummary', `${mode} · ${c.ending.toUpperCase()} · ${result.bytes} B${check} · 仅预览，未发送`);
@@ -117,6 +122,7 @@ export function resetSendDraft() {
   resetSendOptions(profileName);
 }
 export function resetSendOptions(name = '') {
+  stopQueries();
   generation++;
   for (const id of ['crcDialog', 'historyDialog', 'previewDialog', 'profileDialog']) {
     if ($(id).open) $(id).close();
@@ -173,10 +179,12 @@ function showCommands() {
   $('historyList').replaceChildren(...[...history].reverse().map((item, i) => row(item, false, i)));
 }
 export function sendStatus(live, id = connectionId) {
-  if (id !== connectionId) armed = false;
+  if (!live || id !== connectionId) {
+    armed = false;
+    stopQueries();
+  }
   connectionId = id;
   connected = live;
-  if (!live) armed = false;
   $('exchangeButton').disabled = !armed || sending || previewing || !connected;
   $('sendButton').disabled = sending || !connected;
   $('sendButton').title = live ? '发送  Enter' : '连接设备后发送';
@@ -214,6 +222,30 @@ function showFailure(f, timeout) {
   return lines.join('\n');
 }
 
+let series;
+function periodFields() {
+  const enabled = $('periodic').checked;
+  $('periodFields').hidden = $('periodFields').disabled = !enabled;
+  text('exchangeButton', enabled ? `开始查询 × ${$('periodCount').value}` : '发送一次并等待');
+}
+export function stopQueries() {
+  if (!series || series.signal.aborted) return;
+  series.abort();
+  $('stopQueries').disabled = true;
+  text('previewSummary', '已停止后续查询。当前请求仍会等待回复或超时。');
+}
+function delayAfterMatch(ms, signal) {
+  return new Promise((resolve) => {
+    function finish() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    }
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
 async function exchange() {
   const c = previewDraft, target = generation;
   if (!$('previewDialog').open || !c || !same(command(), c) || $('exchangeButton').disabled) return;
@@ -223,30 +255,51 @@ async function exchange() {
     connectionId, command: c, timeoutMs: Number($('expectTimeout').value), completeOnly: $('expectComplete').checked,
     expect: { text: $('expectText').value, regex: mode === 'regex', hex: mode === 'hex' },
   };
+  const count = $('periodic').checked ? Number($('periodCount').value) : 1;
+  const delay = Number($('periodDelay').value);
+  if ($('periodic').checked && (!Number.isInteger(count) || count < 2 || count > 1000 ||
+      !Number.isInteger(delay) || delay < 100 || delay > 60000)) throw new Error('次数须为 2–1000，间隔须为 100–60000 ms。');
+  const current = () => $('previewDialog').open && previewDraft === c && target === generation &&
+    req.connectionId === connectionId && connected && same(command(), c);
+  const signal = count > 1 ? (series = new AbortController()).signal : null;
+  const expectedBytes = previewBytes;
   armed = false;
   sending = $('expectFields').disabled = true;
+  $('stopQueries').hidden = !signal;
+  $('stopQueries').disabled = false;
   sendStatus(connected);
-  text('previewSummary', '已请求发送一次，正在等待新回复…');
   text('exchangeResult', '');
   try {
-    const r = await call('Exchange', req);
-    const header = `写入 ${r.sent.bytes} B · 主机观测 ${r.elapsedMs} ms`;
-    const outcome = r.error ? `${r.timeout ? '等待超时' : r.error}，未重发`
-      : `命中第 ${r.match.line.id} 行${r.match.partial ? '（未结束）' : ''}`;
-    const summary = `${header} · ${outcome}`;
-    if (target === generation && req.connectionId === connectionId && r.match) remember(c);
-    if (!$('previewDialog').open || previewDraft !== c || target !== generation || req.connectionId !== connectionId) {
-      report('上次发送 · ' + summary + (r.failure ? ' · ' + failureSummary(r.failure, req.timeoutMs) : ''));
-      return;
+    for (let i = 1; i <= count; i++) {
+      if (!current() || (signal && (signal.aborted || !$('exchange').open || document.hidden))) break;
+      const step = signal ? `第 ${i}/${count} 次 · ` : '';
+      text('previewSummary', step + '已请求发送，正在等待新回复…');
+      const r = await call('Exchange', req);
+      const header = `${step}写入 ${r.sent.bytes} B · 主机观测 ${r.elapsedMs} ms`;
+      const error = r.timeout ? '等待超时' : r.error || (r.sent.bytes !== expectedBytes ? '写入量与预览不符' : '');
+      const outcome = error ? `${error}，未重发`
+        : `命中第 ${r.match.line.id} 行${r.match.partial ? '（未结束）' : ''}`;
+      const summary = `${header} · ${outcome}`;
+      if (target === generation && req.connectionId === connectionId && !error && r.match) remember(c);
+      if (!current()) {
+        report('上次发送 · ' + summary + (r.failure ? ' · ' + failureSummary(r.failure, req.timeoutMs) : ''));
+        return;
+      }
+      text('previewSummary', header);
+      const detail = r.failure ? showFailure(r.failure, req.timeoutMs)
+        : !error && r.match ? r.match.matchedHex || '所在行（可能含旧前缀） · ' + r.match.line.text : '';
+      text('exchangeResult', detail ? summary + '\n' + detail : summary);
+      $('exchangeResult').scrollTop = 0;
+      if (error || !r.match || i === count || signal?.aborted) break;
+      text('previewSummary', `${step}已命中，${delay} ms 后继续`);
+      await delayAfterMatch(delay, signal);
     }
-    text('previewSummary', header);
-    const detail = r.failure ? showFailure(r.failure, req.timeoutMs)
-      : r.match ? r.match.matchedHex || '所在行（可能含旧前缀） · ' + r.match.line.text : '';
-    text('exchangeResult', detail ? summary + '\n' + detail : summary);
-    $('exchangeResult').scrollTop = 0;
+    if (signal?.aborted && current()) text('previewSummary', '已停止后续查询。');
   } catch (err) {
     report('无法确认写入结果，未重发。' + String(err?.message || err));
   } finally {
+    series = null;
+    $('stopQueries').hidden = true;
     sending = false;
     sendStatus(connected);
   }
@@ -275,9 +328,14 @@ export function initSend() {
     updateSize();
   });
   on('exchangeForm', 'submit', (e) => e.preventDefault());
+  on('periodic', 'change', periodFields);
+  on('periodCount', 'input', periodFields);
+  on('exchange', 'toggle', () => { if (!$('exchange').open) stopQueries(); });
+  click('stopQueries', stopQueries);
   click('exchangeButton', exchange);
   on('previewDialog', 'close', () => {
     if ($('previewDialog').open) return;
+    stopQueries();
     previewDraft = null;
     armed = false;
     sendStatus(connected);

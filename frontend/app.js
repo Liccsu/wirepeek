@@ -4,7 +4,7 @@ import { initPanels } from './panels.js';
 import { connectionStatus, initConnections, toggleConnection } from './connection.js';
 import { initTerminal, pollRequest, resume, updateEmpty, updateFrame, updateRecorder } from './terminal.js';
 import { initCaptures, updateCaptures } from './captures.js';
-import { initSend, sendStatus } from './send.js';
+import { initSend, sendStatus, stopQueries } from './send.js';
 
 const samples = [];
 let active = false;
@@ -118,6 +118,7 @@ async function start() {
   initCaptures(startup.defaults);
   initConnections(startup);
   initMCP();
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopQueries(); });
   document.addEventListener('keydown', keyboard);
   if (startup.warning) report(new Error(startup.warning));
   document.body.dataset.ready = 'true';
