@@ -7,12 +7,13 @@ function get(id) {
     events: {}, value: '', open: false,
     addEventListener(name, handler) { this.events[name] = handler; },
     setCustomValidity(message) { this.error = message; },
+    setAttribute(name, value) { this[name] = value; }, focus() {}, setSelectionRange() {},
     showModal() { this.open = true; },
     close() { this.open = false; },
   });
   return nodes.get(id);
 }
-globalThis.document = { documentElement: {}, getElementById: get };
+globalThis.document = { querySelector() { return null; }, documentElement: {}, getElementById: get };
 globalThis.matchMedia = () => ({});
 const calls = [];
 let result;
@@ -77,4 +78,78 @@ test('a format change invalidates pending and displayed bytes', async () => {
   await input.events.input();
   assert.equal(get('previewHex').textContent, '');
   get('previewDialog').close();
+});
+
+test('CRC range and order follow preview, send, history and edited drafts', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  const submit = (id) => get(id).events.submit({ preventDefault() {} });
+  input.value = '01 03 00 00 00 0A';
+  get('sendMode').value = 'hex';
+  await get('sendMode').events.change();
+  await get('crcButton').events.click();
+  get('crcEnabled').checked = true;
+  get('crcStart').value = '0';
+  get('crcEnd').value = '';
+  get('crcOrder').value = 'little';
+  await submit('crcForm');
+  assert.equal(size.textContent, '8 B');
+  const option = { start: 0, end: null, order: 'little' };
+  result = { bytes: 8, hex: '01 03 00 00 00 0A C5 CD' };
+  await size.events.click();
+  assert.deepEqual(calls.at(-1), ['Terminal.PreviewSendCRC', input.value, 'hex', 'raw', option]);
+  assert.match(get('previewSummary').textContent, /C5 CD/);
+  get('previewDialog').close();
+  sendStatus(true);
+  await submit('sendForm');
+  assert.deepEqual(calls.at(-1), ['Terminal.SendCRC', '01 03 00 00 00 0A', 'hex', 'raw', option]);
+  await get('crcButton').events.click();
+  get('crcEnabled').checked = false;
+  await submit('crcForm');
+  input.value = '11';
+  await input.events.input();
+  await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+  assert.equal(size.textContent, '8 B');
+  await input.events.keydown({ key: 'ArrowDown', preventDefault() {} });
+  assert.equal(size.textContent, '1 B');
+  await get('crcButton').events.click();
+  get('crcEnabled').checked = true;
+  get('crcStart').value = '0';
+  get('crcEnd').value = '1';
+  get('crcOrder').value = 'big';
+  await submit('crcForm');
+  assert.equal(size.textContent, '3 B');
+  input.value = '';
+  await input.events.input();
+  assert.ok(input.error && size.disabled);
+  const count = calls.length;
+  await submit('sendForm');
+  assert.equal(calls.length, count);
+});
+
+test('changing profile discards pending CRC edits and sends without the old checksum', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  const submit = (id) => get(id).events.submit({ preventDefault() {} });
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'raw';
+  input.value = 'A';
+  await get('crcButton').events.click();
+  get('crcEnabled').checked = true;
+  get('crcStart').value = '0';
+  get('crcEnd').value = '';
+  await submit('crcForm');
+  assert.equal(size.textContent, '3 B');
+  await get('crcButton').events.click();
+  resetSendOptions();
+  assert.equal(get('crcDialog').open, false);
+  await submit('crcForm');
+  input.value = 'B';
+  await input.events.input();
+  assert.equal(size.textContent, '1 B');
+  result = { bytes: 1, hex: '42' };
+  await size.events.click();
+  assert.deepEqual(calls.at(-1), ['Terminal.PreviewSend', 'B', 'ascii', 'raw']);
+  get('previewDialog').close();
+  sendStatus(true);
+  await submit('sendForm');
+  assert.deepEqual(calls.at(-1), ['Terminal.Send', 'B', 'ascii', 'raw']);
 });

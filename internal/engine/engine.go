@@ -520,19 +520,23 @@ func (e *Engine) read(ctx context.Context, link transport.Link, resets *atomic.U
 	}
 }
 func (e *Engine) Send(text, mode, ending string) error {
-	return e.send(context.Background(), text, mode, ending, nil)
+	return e.send(context.Background(), text, mode, ending, nil, nil)
 }
 
-func (e *Engine) send(ctx context.Context, text, mode, ending string, receipt *Receipt) error {
+func (e *Engine) SendCRC(text, mode, ending string, crc stream.CRC16Modbus) error {
+	return e.send(context.Background(), text, mode, ending, &crc, nil)
+}
+
+func (e *Engine) send(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt) error {
 	if !e.writeMu.TryLock() {
 		return fmt.Errorf("TX_BUSY: write or exchange in progress")
 	}
 	defer e.writeMu.Unlock()
-	return e.sendLocked(ctx, text, mode, ending, receipt)
+	return e.sendLocked(ctx, text, mode, ending, crc, receipt)
 }
 
-func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, receipt *Receipt) error {
-	b, err := stream.Encode(text, mode, ending)
+func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt) error {
+	b, err := stream.EncodeWithCRC(text, mode, ending, crc)
 	if err != nil {
 		return err
 	}

@@ -235,6 +235,7 @@
           <button type="button" id="sendSize" class="muted" title="预览发送字节" aria-haspopup="dialog"></button>
           <button type="button" id="history" title="发送历史  ↑ ↓" data-icon="history" class="icon" aria-label="发送历史"></button>
         </div>
+        <button type="button" id="crcButton" class="subtle" aria-haspopup="dialog" aria-pressed="false" title="设置 CRC16-Modbus">CRC</button>
         <select id="sendMode" aria-label="发送编码"><option value="ascii">文本</option><option value="hex">HEX</option></select>
         <select id="ending" aria-label="发送行尾"><option value="lf">LF</option><option value="crlf">CRLF</option><option value="raw">Raw</option></select>
         <button type="submit" id="sendButton" data-icon="arrow-up" class="primary" aria-label="发送" disabled><span>发送</span></button>
@@ -332,6 +333,20 @@
     <h2 id="confirmHeading"></h2>
     <p class="hint" id="confirmMessage"></p>
     <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button id="confirmAction" value="confirm" class="danger"></button></form>
+  </dialog>
+  <dialog id="crcDialog" aria-labelledby="crcHeading">
+    <form id="crcForm">
+      <h2 id="crcHeading">CRC16-Modbus</h2>
+      <label class="switch">追加校验值<input id="crcEnabled" type="checkbox" role="switch"></label>
+      <p class="hint">从 0 开始按编码后的字节计数，包含行尾。校验值追加在整帧末尾。</p>
+      <fieldset id="crcFields">
+        <label>起点（含）<input id="crcStart" inputmode="numeric" pattern="[0-9]+" maxlength="5" required></label>
+        <label>终点（不含）<input id="crcEnd" inputmode="numeric" pattern="[0-9]+" maxlength="5" placeholder="留空覆盖到末尾"></label>
+        <label>字节序<select id="crcOrder"><option value="little">低字节在前（标准）</option><option value="big">高字节在前</option></select></label>
+      </fieldset>
+      <p class="hint" id="crcHint"></p>
+      <div class="actions"><button type="button" data-close>取消</button><button type="submit" class="primary">应用</button></div>
+    </form>
   </dialog>
   <dialog id="previewDialog" class="wide" aria-labelledby="previewHeading">
     <div class="between"><h2 id="previewHeading">发送字节预览</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>

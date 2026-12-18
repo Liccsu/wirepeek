@@ -183,7 +183,19 @@ type SendPreview struct {
 
 // PreviewSend uses the wire encoder without acquiring a link or writing.
 func (t *Terminal) PreviewSend(text, mode, ending string) (SendPreview, error) {
-	b, err := stream.Encode(text, mode, ending)
+	return previewBytes(text, mode, ending, nil)
+}
+
+func (t *Terminal) PreviewSendCRC(text, mode, ending string, crc stream.CRC16Modbus) (SendPreview, error) {
+	return previewBytes(text, mode, ending, &crc)
+}
+
+func (t *Terminal) SendCRC(text, mode, ending string, crc stream.CRC16Modbus) error {
+	return t.core.SendCRC(text, mode, ending, crc)
+}
+
+func previewBytes(text, mode, ending string, crc *stream.CRC16Modbus) (SendPreview, error) {
+	b, err := stream.EncodeWithCRC(text, mode, ending, crc)
 	if err != nil {
 		return SendPreview{}, err
 	}

@@ -17,6 +17,7 @@ import {
 } from './ui.js';
 import { selectSegment } from './motion.js';
 import { portLabel, scanPorts } from './ports.js';
+import { resetSendOptions } from './send.js';
 import { panel } from './panels.js';
 
 const names = { serial: '串口', rtt: 'RTT', 'tcp-client': 'TCP 客户端', 'tcp-server': 'TCP 服务端' };
@@ -290,7 +291,7 @@ function restore(profile) {
   applyConfig(profile.config);
   $('sendMode').value = profile.mode;
   $('ending').value = profile.ending;
-  $('ending').dispatchEvent(new Event('change'));
+  resetSendOptions();
   $('connect').focus();
   notify(`已载入“${profile.name}”`);
 }
