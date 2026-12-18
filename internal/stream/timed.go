@@ -41,10 +41,21 @@ func (d *Detector) Advance(at time.Time) {
 		d.timed.start = at
 	}
 	d.timed.watermark = at
+	d.Expire(at, "")
+}
+
+// Expire closes elapsed windows without moving the receive clock. An
+// unfinished line may still be flushed at its original timestamp on EOF.
+func (d *Detector) Expire(at time.Time, reason string) bool {
+	if d.timed == nil {
+		return false
+	}
+	n := len(d.active)
 	active := d.active[:0]
 	for _, c := range d.active {
 		if at.Sub(c.triggerRead) >= time.Second {
-			c.Complete = true
+			c.Reason = reason
+			c.Complete = reason == ""
 			d.save(*c)
 		} else {
 			active = append(active, c)
@@ -52,6 +63,7 @@ func (d *Detector) Advance(at time.Time) {
 	}
 	clear(d.active[len(active):])
 	d.active = active
+	return len(active) != n
 }
 
 func (d *Detector) prepareTime(at time.Time) {
