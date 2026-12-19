@@ -351,7 +351,7 @@
   <dialog id="channelDialog" aria-labelledby="channelHeading">
     <div class="between">
       <h2 id="channelHeading">多通道分栏</h2>
-      <div class="row"><button id="channelHex" aria-pressed="false">HEX</button><button data-close>收起</button></div>
+      <div class="row"><button id="freezeChannels" aria-haspopup="dialog" disabled>冻结时间线</button><button id="channelHex" aria-pressed="false">HEX</button><button data-close>收起</button></div>
     </div>
     <p class="hint">最多 3 个附加通道。收起后继续接收，移除会断开该通道并清除其缓冲区。显示各通道最新片段。</p>
     <div class="channel-fields">
@@ -380,6 +380,15 @@
       <section><h3>主通道</h3><div class="hint" id="mainStatus"></div><div class="hint" id="mainCounts"></div><pre tabindex="0" aria-label="主通道日志" id="mainLog"></pre></section>
       <section><h3 id="extraName">附加通道</h3><div class="hint" id="extraStatus"></div><div class="hint" id="extraCounts"></div><pre tabindex="0" aria-label="附加通道日志" id="extraLog"></pre></section>
     </div>
+  </dialog>
+  <dialog id="timelineDialog" aria-labelledby="timelineHeading">
+    <div class="between">
+      <h2 id="timelineHeading">多通道时间线</h2>
+      <div class="row"><button id="timelineHex" aria-pressed="false">HEX</button><button data-close>返回实时分栏</button></div>
+    </div>
+    <p class="hint">各路依次取样，接收仍在继续。按主机读完成时间排序，同刻不代表因果。每路最多 400 行，未完成的尾行不参与。待归属缺口与累计丢弃不能相加。</p>
+    <div id="timelineStats" tabindex="0"></div>
+    <pre id="timelineRows" tabindex="0" aria-label="按主机时间排列的记录及未排序记录"></pre>
   </dialog>
   <dialog id="rawDialog" class="wide" aria-labelledby="rawHeading">
     <div class="between"><h2 id="rawHeading">搜索整个文件</h2><button data-close>关闭</button></div>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Liccsu/wirepeek/internal/engine"
+	"github.com/Liccsu/wirepeek/internal/stream"
 )
 
 func TestDesktopChannelMonitor(t *testing.T) {
@@ -112,5 +114,93 @@ func TestDesktopChannelMonitor(t *testing.T) {
 	app.channels.Close()
 	if _, err := app.AddChannel("tcp", "127.0.0.1:1234", ""); err == nil {
 		t.Fatal("opened during shutdown")
+	}
+}
+
+func TestDesktopTimeline(t *testing.T) {
+	app := Terminal{core: engine.New()}
+	defer app.core.Close()
+	defer app.channels.Close()
+	if _, err := app.ChannelTimeline(); err == nil {
+		t.Fatal("need an extra channel")
+	}
+	if err := app.core.ImportExample([]byte("without host clock\n")); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err = l.(*net.TCPListener).SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var ids []uint64
+	for _, kind := range []string{"tcp", "rtt", "tcp"} {
+		id, err := app.AddChannel(kind, l.Addr().String(), "utf-8")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		c, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if _, err = io.WriteString(c, kind+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = app.RemoveChannel(ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		snap, err := app.ChannelTimeline()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snap.Tabs) != 2 || snap.Tabs[0].ID != ids[0] || snap.Tabs[1].ID != ids[2] || len(snap.Sample.Channels) != 3 {
+			t.Fatal(snap)
+		}
+		lanes := snap.Sample.Channels
+		if len(snap.Sample.Order) == 2 && len(lanes[0].Lines) == 1 {
+			if !lanes[0].Received[0].IsZero() || lanes[0].Lines[0].Text != "without host clock" {
+				t.Fatal(lanes[0])
+			}
+			for _, ref := range snap.Sample.Order {
+				if ref.Channel == 0 || lanes[ref.Channel].Lines[ref.Row].Hex != "7463700a" {
+					t.Fatal(snap)
+				}
+			}
+			snap.Tabs[0].ID = 0
+			if app.ChannelList()[0].ID != ids[0] {
+				t.Fatal("shared labels")
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(snap)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDesktopTimelineJSON(t *testing.T) {
+	snap := desktopTimeline{
+		Tabs: []channelInfo{{ID: 8, Kind: "tcp", Address: "localhost:42"}},
+		Sample: engine.Timeline{Channels: []engine.TimelineChannel{
+			{Lines: []stream.Line{{ID: 5, Hex: "ff"}}, Received: []time.Time{{}}, PendingGap: 3, DroppedBytes: 4},
+			{},
+		}},
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"tabs":[{"id":8`, `"sample":{"Channels":[`, `"Lines":[{"id":5`, `"hex":"ff"`, `"Received":["0001-01-01T00:00:00Z"]`, `"PendingGap":3`, `"DroppedBytes":4`, `"Lines":null`, `"Order":null`} {
+		if !strings.Contains(string(b), key) {
+			t.Fatalf("missing %s in %s", key, b)
+		}
 	}
 }

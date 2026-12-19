@@ -1,8 +1,10 @@
+import { initTimeline } from './timeline.js';
 import { $, bytes, call, click, element, on, press, report, text } from './ui.js';
 
 export function initChannels() {
   const dialog = $('channelDialog');
   let tabs = [], selected = 0, epoch = 0, busy = false, hex = false, timer, polling = false;
+  const showTimeline = initTimeline();
   const frames = new Map();
 
   const input = $('extraInput'), mode = $('extraMode'), ending = $('extraEnding');
@@ -116,6 +118,7 @@ export function initChannels() {
     $('extraPreview').disabled = input.disabled || !input.value;
     $('extraSend').disabled = busy || !current(preview);
     $('openChannels').disabled = busy;
+    $('freezeChannels').disabled = busy || !tabs.length;
     $('addChannel').disabled = busy || tabs.length >= 3;
     $('removeChannel').disabled = busy || !selected;
     for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = busy;
@@ -176,6 +179,13 @@ export function initChannels() {
     await call('RemoveChannel', id);
     tabs = tabs.filter(t => t.id !== id);
     if (dialog.open) select(0); // A repeated click must not remove another channel.
+  }));
+  click('freezeChannels', () => change(async () => {
+    if (!dialog.open || !tabs.length) return;
+    invalidate();
+    const request = epoch;
+    const snapshot = await call('ChannelTimeline');
+    if (dialog.open && request === epoch) showTimeline(snapshot);
   }));
   click('channelHex', () => {
     hex = !hex;

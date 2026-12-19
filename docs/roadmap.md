@@ -495,3 +495,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [桌面分栏 CI](https://github.com/Liccsu/wirepeek/actions/runs/50447280381) 三端通过。附加通道使用独立草稿、编码和行尾，先核对目标、长度和完整 HEX，再确认单发。预览绑定通道编号、连接代次及输入，断开、切换或轮询失败时作废，发送前即消耗。写入时再次核对连接，不回退到主通道，不改变 MCP 权限。
 
 独立审阅通过，依建议补测预览在途关闭和发送失败后重复点击。TCP、RTT 回环验证 GBK 和 CRLF，桌面及引擎通道定向竞态十轮、Go 和竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 82 项、MCP 回环、八组边界和 Linux 打包通过。Chromium 模拟 IPC 三种宽度验证输入框 Enter 不发送、确认参数与单次发送。未接真实设备。下一步在桌面冻结各通道最近的完整行，明确时钟未知与回拨时的显示规则。
+
+### 2026-12-19　桌面冻结时间线
+
+[附加通道发送 CI](https://github.com/Liccsu/wirepeek/actions/runs/50447571371) 三端通过。分栏内可手动冻结主通道和全部附加通道的有界尾部，后台接收继续。保留服务端主机时间精度与同刻行序，标出通道及行号、会话、触发与缺口，区分省略、淘汰、待归属和累计丢弃。无时钟行及回拨通道单列，支持 HEX。冻结时作废待发送预览。依次读取不保证各路同时截取。
+
+独立审阅通过，依建议补测真实 JSON 的字段、零时间和空通道。三路回环移除中间标签与导入日志的组合竞态二十轮、Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 83 项、MCP 回环、八组边界、Linux 打包与 Chromium 模拟 IPC 三种宽度通过。未接硬件。下一步由后端持有一份冻结证据，支持通过原生保存对话框导出联合记录，随后评估联合触发。
