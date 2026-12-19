@@ -412,6 +412,12 @@
       <path id="plotGrid" d="M10 14H790M10 65H790M10 116H790M10 167H790M10 218H790"/>
       <path id="plotLimit"/><path id="plotTrace"/><path id="plotDots"/><path id="plotFaults"/><path id="plotHere"/>
     </svg>
+    <div class="row plot-time">
+      <label for="plotTime">接收时间</label>
+      <input id="plotTime" maxlength="64" autocomplete="off" spellcheck="false" placeholder="HH:mm:ss 或带毫秒">
+      <button id="plotFind" disabled>按时间查找</button>
+      <span id="plotMatches" role="status"></span>
+    </div>
     <input id="plotCursor" type="range" aria-label="选择样本" min="0" max="0" step="1">
     <div class="between"><div id="plotReading" role="status"></div><button id="plotJump" disabled>定位原行</button></div>
   </dialog>

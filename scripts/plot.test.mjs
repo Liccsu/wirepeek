@@ -85,3 +85,27 @@ test('measurement suffixes require an explicit exact unit and never silently mix
   assert.equal(selectedMeasurement('u=0xFF','u',0),null);
   assert.equal(selectedMeasurement('u=1e','u',0),null);
 });
+
+test('host time lookup uses the displayed second or millisecond, without timezone conversion or rounding', async () => {
+  const { timeMatches } = await import('../frontend/plot-data.js');
+  const clocks = ['', '01:02:03.123', '2026-12-19T01:02:03.123999999+08:00',
+    '2026-12-18T01:02:03Z', '2026-12-18T01:02:03.12Z', '01:02:04.123',
+    '0001-01-01T00:00:00Z', 'garbage 01:02:03.123', '2026-12-19T01:02:03.999999999Z'];
+  assert.deepEqual(timeMatches(clocks,'01:02:03.123'),[1,2]);
+  assert.deepEqual(timeMatches(clocks,'01:02:03'),[1,2,3,4,8]);
+  assert.deepEqual(timeMatches(clocks,'01:02:03.000'),[3]);
+  assert.deepEqual(timeMatches(clocks,'01:02:03.120'),[4]);
+  assert.deepEqual(timeMatches(clocks,'00:00:00'),[]);
+  for (const invalid of ['','24:00:00','12:60:00','12:00:60','1:02:03','01:02:03.12','01:02:03.1234','01:02:03.123Z','01:02:03Z'])
+    assert.equal(timeMatches(clocks,invalid),null);
+});
+
+
+test('time entry preserves excess precision for validation instead of truncating to milliseconds', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../frontend/index.html', import.meta.url),'utf8');
+  const input = html.match(/<input [^>]*id="plotTime"[^>]*>/)?.[0];
+  assert.ok(input);
+  const max = Number(input.match(/maxlength="(\d+)"/)?.[1] ?? Infinity);
+  assert.ok(max > '13:05:01.123'.length);
+});

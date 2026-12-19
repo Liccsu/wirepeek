@@ -507,3 +507,7 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #offlineRows [aria-current=true], #timelineRows mark { color: var(--on-fill); background: var(--fill); border-radius: 3px }
 #plotProfile { flex-wrap: wrap; margin-top: 10px; gap: 8px; overflow-wrap: anywhere }
 #plotMessage { font-size: .8125rem }
+
+.plot-time { flex-wrap: wrap; margin-bottom: 8px }
+#plotTime { width: 12em; font-family: var(--mono) }
+#plotMatches { font-size: .8125rem }
