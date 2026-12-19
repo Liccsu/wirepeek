@@ -58,7 +58,9 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 每轮在独立目录新建 `result.json`，与标准输出的 JSON 一致。成功时记录接收字节、SHA-256、触发行及行数。失败时返回非零退出码，按 `stage`、`error` 查找失败阶段和异常类别。若清理进程时又出错，`cleanupError` 单列后续错误。脚本不主动重试，不把异常原文或完整回复写到报告。
 
-如果无法建立目录，标准输出中的 `artifacts` 为 `null`。若结果文件已存在或写入失败，以标准输出的 `reportError` 为准，不覆盖原文件。失败目录中的 RAW、索引与快照可能不完整。报告含本机路径，分享前请检查。源码目录可运行 `python -B -m unittest discover -s scripts` 验证失败分支。
+报告中 `executableSha256` 标识本机测试的 WirePeek 程序文件，`fixtureSha256` 标识读入并交给回环模拟器的样例字节，`sha256` 仍指校验通过的完整接收流。程序按 1 MiB 分块读取，启动前后比对文件身份、大小及时间戳，检查通过后即使握手失败也保留程序指纹。只使用可信程序，检查不能原子锁定可执行文件，也不代表目标固件或设备身份。样例须为 1 字节至 1 MiB 的普通文件。失败时只记录已取得的指纹。
+
+如果无法建立目录，标准输出中的 `artifacts` 为 `null`。若结果文件已存在或写入失败，以标准输出的 `reportError` 为准，不覆盖原文件。失败目录中的 RAW、索引与快照可能不完整。报告含本机路径，分享前请检查。源码目录可运行 `python -B -m unittest discover -s scripts` 验证失败分支。设置环境变量 `WIREPEEK_EXE` 指向本机编译的程序后，还会实际回环核对三份指纹。
 
 ## 编排一次设备测试
 
