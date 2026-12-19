@@ -288,6 +288,10 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
   border-left: 3px solid transparent;
   min-height: 1.6em;
 }
+.line.bookmarked .number { box-shadow: inset 3px 0 var(--accent); background: var(--track) }
+#bookmarkForm { margin-block: 12px }
+#bookmarkLine { min-width: 0; flex: 1 }
+#bookmarks { flex: none; font-variant-numeric: tabular-nums }
 .line:hover { background: var(--hover) }
 .line .number, .line .time { color: var(--muted); font-size: .9em; line-height: 1.78; user-select: none; -webkit-user-select: none }
 .line .time[title] { cursor: help }
