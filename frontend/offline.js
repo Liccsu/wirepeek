@@ -69,7 +69,15 @@ export function initOffline() {
     const lines = pageRows.map(l => l.id === file.triggerId ? { ...l, trigger:file.id } : l);
     const live = ['serial','tcp-client','tcp-server','rtt'].includes(file.metadata?.transport) && !file.metadata?.imported_at;
     const triggerClock = live ? label(file.triggeredAt) : '';
-    openPlot([{ name:'离线快照 #' + file.id, lines, partialStart, triggerClock, triggerId:file.triggerId }]);
+    openPlot([{ name:'离线快照 #' + file.id, lines, partialStart, triggerClock, triggerId:file.triggerId }], line => {
+      const row = list.querySelector(`[data-line="${line.id}"]`);
+      if (!dialog.open || !row) throw Error('离线页面已变化');
+      return () => {
+        list.querySelector('[aria-current]')?.removeAttribute('aria-current');
+        row.setAttribute('aria-current', 'true');
+        row.scrollIntoView?.({block:'center'});
+      };
+    });
   });
   click('offlinePrev', () => { page--; render(false); });
   click('offlineNext', () => { page++; render(false); });

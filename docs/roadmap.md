@@ -525,3 +525,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [冻结字段图 CI](https://github.com/Liccsu/wirepeek/actions/runs/50448829973) 三端通过。接续交接中的失败测试，复用终端已发布的行，限 400 行，200 ms 内合并刷新，不发额外 IPC。定格与拖动游标独立于终端暂停，恢复跟随后读取当前窗口。编辑期间不刷新，关闭取消定时器，已知主机时间但缺少有效间隔时断线。
 
 审阅复现后续字段不出现在候选列表，已分离候选更新与用户设置，覆盖 64 项上限、缺少间隔、暂停及关闭，复审通过。Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、vet、Node 95 项、MCP 回环、八组边界、Linux 打包及 Chromium 模拟 IPC 三种宽度通过。未接硬件，Windows 原始 stream_test.go 尚不可访问。下一步从样本定位原始行并核对过期行为，再按方案保存参数。
+
+### 2026-12-19　样本定位原行
+
+[实时图 CI](https://github.com/Liccsu/wirepeek/actions/runs/50452001696) 三端通过。点击图上横坐标选最近样本，实时图自动定格。“定位原行”从主缓冲查询，行号、原文和 HEX 一致才切换终端视图。过期、重开、选择变化均不替换当前视图。离线快照和冻结时间线在本页定位，使用通道及行号，保留原视图的 HEX 模式。
+
+独立审阅通过，补测不同通道同号且无主机时间的记录。Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 98 项、MCP 回环、八组边界和 Linux 打包通过。Chromium 模拟 IPC 三种宽度验证实时与冻结定位。未接硬件。下一步在用户显式选择后将字段、单位与阈值存入连接方案，保持 MCP 权限不变。

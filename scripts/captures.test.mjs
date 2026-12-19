@@ -1417,3 +1417,81 @@ test('live choices follow incoming fields, retaining edits and breaking unknown 
     assert.equal($('plotReading').textContent,'');
   } finally { $('plotDialog').close(); resume(); }
 });
+
+test('locate live sample requires the exact bytes, no stale dialog or view replacement', async t => {
+  resume();
+  const original={id:2,text:'rpm=15',hex:'72706d3d31350a'};
+  const frame={version:77,lastId:2,epoch:1,lines:[{id:1,text:'rpm=3',hex:'33'},original],
+    stats:{rx:12,tx:0,memory:12,lines:2,evicted:0,droppedBytes:0},partial:'',partialHex:''};
+  const late=Promise.withResolvers();
+  let count=0;
+  const page={lines:[original],offset:0,count:1,scanned:2};
+  t.mock.method(window.mygo,'call',async(method, query)=>{
+    assert.equal(method,'Terminal.Search');
+    assert.deepEqual(query,{around:2});
+    count++;
+    if (count===1) return {...page,lines:[{...original,hex:'00'}]};
+    if (count===2) return late.promise;
+    return page;
+  });
+  updateFrame(frame,pollRequest());
+  await $('livePlot').click();
+  try {
+    await $('plotJump').click();
+    assert.equal($('plotDialog').open,true);
+    assert.equal(pollRequest().args[3],false);
+    assert.match($('plotStatus').textContent,/移出|变化/);
+    const waiting=$('plotJump').click();
+    $('plotDialog').close();
+    await $('livePlot').click();
+    late.resolve(page);
+    await waiting;
+    assert.equal(pollRequest().args[3],false);
+    assert.equal($('plotDialog').open,true);
+    await $('plotJump').click();
+    assert.equal(count,3);
+    assert.equal($('plotDialog').open,false);
+    assert.equal(pollRequest().args[3],true);
+    assert.equal($('rows').firstChild.dataset.line,2);
+  } finally { $('plotDialog').close(); resume(); }
+});
+
+test('offline sample location stays on the imported page and never queries the primary', async t => {
+  const file=capture(7,3,0), calls=[];
+  file.lines.forEach((l,i)=>{l.text='speed='+i;});
+  t.mock.method(window.mygo,'call',async method=>{calls.push(method);return file;});
+  await $('openSnapshot').click();
+  try {
+    await $('offlinePlot').click();
+    $('plotCursor').value='1';
+    await $('plotCursor').events.input();
+    await $('plotJump').click();
+    assert.equal($('plotDialog').open,false);
+    assert.equal($('offlineRows').children[1].getAttribute('aria-current'),'true');
+    assert.deepEqual(calls,['Terminal.OpenSnapshot']);
+  } finally { $('plotDialog').close(); $('offlineDialog').close(); }
+});
+
+test('jump to an untimed frozen sample never selects the same ID in another channel', async t => {
+  const tabs=[{id:19,kind:'tcp',address:'localhost:42'}],pane={status:{}};
+  const Channels=[1,2].map(v=>({Lines:[{id:1,text:'rpm='+v,hex:'0'+v}],
+    Received:[v===1?'2026-12-19T00:00:00Z':'0001-01-01T00:00:00Z']}));
+  const calls=[];
+  t.mock.method(window.mygo,'call',async method=>{
+    calls.push(method);
+    if(method==='Terminal.ChannelList') return tabs;
+    if(method==='Terminal.PollChannels') return {id:19,primary:pane,secondary:pane};
+    if(method==='Terminal.ChannelTimeline') return {tabs,sample:{Channels,Order:[{Channel:0,Row:0}]}};
+  });
+  await $('openChannels').click();
+  try {
+    await $('freezeChannels').click();
+    if ($('timelineHex').getAttribute('aria-pressed')==='true') await $('timelineHex').click();
+    await $('timelinePlot').click();
+    $('plotLane').value='1';
+    await $('plotLane').events.change();
+    await $('plotJump').click();
+    assert.match($('timelineRows').children[1].textContent,/#19.*行 1.*未知.*rpm=2/);
+    assert.ok(!calls.includes('Terminal.Search'));
+  } finally { $('timelineDialog').close(); $('channelDialog').close(); }
+});
