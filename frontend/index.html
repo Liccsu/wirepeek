@@ -272,6 +272,8 @@
           <details id="registerPanel" hidden>
             <summary>寄存器线索</summary>
             <p class="hint">仅提取触发行及随后 30 段的文本，未核验固件。点击定位原行。</p>
+            <button hidden id="resolveFirmware" class="subtle">选择 ELF / AXF 查找函数</button>
+            <p hidden id="firmwareInfo" class="hint" role="status"></p>
             <div id="registerList"></div>
             <p class="hint" id="registerLimit" hidden>仅列出前 16 项。</p>
           </details>

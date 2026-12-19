@@ -68,8 +68,35 @@ function coverage(c) {
 const span = (ms) => (ms == null ? '—' : `${ms} ms`);
 const readSpan = (c) => `主机接收跨度 · 前 ${span(c.beforeMs)} · 后 ${span(c.afterMs)}`;
 
-function showRegisters(c, isNew) {
+let resolving = false;
+async function resolveFirmware() {
+  const c = detail;
+  if (!c || c.id !== selected || resolving) return;
+  resolving = true;
+  const button = $('resolveFirmware');
+  showRegisters(c, false);
+  text('resolveFirmware', '正在选择或解析…');
+  try {
+    const result = await call('ResolveFirmware', c.id);
+    if (c === detail && selected === c.id && result) showRegisters(c, false, result);
+  } catch (e) {
+    if (c === detail && selected === c.id) throw e;
+  } finally {
+    resolving = false;
+    button.disabled = false;
+    text('resolveFirmware', '选择 ELF / AXF 查找函数');
+  }
+}
+
+function showRegisters(c, isNew, firmware) {
   const hints = c.registerHints || [];
+  const code = (name) => name === 'PC' || name === 'LR';
+  const button = $('resolveFirmware');
+  button.hidden = !(c.complete || c.reason) || !hints.some(h => code(h.name));
+  button.disabled = resolving;
+  $('firmwareInfo').hidden = !firmware;
+  text('firmwareInfo', firmware ? `目标固件未核验 · SHA-256 ${firmware.sha256} · LR 按返回地址查找，未反推调用点。` : '');
+  let index = 0;
   const panel = $('registerPanel');
   panel.hidden = !hints.length;
   if (isNew) panel.open = false;
@@ -88,6 +115,13 @@ function showRegisters(c, isNew) {
         reading.center(row);
       }
     };
+    if (firmware && code(name)) {
+      const match = firmware.matches[index++];
+      const label = match?.status === 'matched'
+        ? `候选函数 ${match.name} + 0x${match.offset.toString(16)}`
+        : match?.status === 'ambiguous' ? '多个候选，无法唯一定位' : '未匹配到 Thumb 函数';
+      return [entry, element('p', label, 'hint')];
+    }
     if (!cortexM4) return [entry];
     const flags = cortexM4.flags.join(' | ') || '已知标志位均为 0';
     const unknown = cortexM4.unknownBits ? ' · 未解释位 ' + cortexM4.unknownBits : '';
@@ -216,6 +250,7 @@ export function updateCaptures(captures) {
 
 export function initCaptures(defaults) {
   displayRules();
+  click('resolveFirmware', resolveFirmware);
   document.addEventListener('settingschange', displayRules);
   for (const id of ['editRules', 'rulesShortcut', 'blankRules']) {
     click(id, () => {
