@@ -30,6 +30,7 @@ let lines = [],
   partialHex = '',
   partialRule = '',
   mode = 'ascii';
+let latestLine = 0, pauseStart = 0;
 let paused = false,
   page = null,
   snapshot = null,
@@ -134,6 +135,8 @@ export function updateEmpty() {
 export function updateFrame(f, request) {
   if (request.generation !== generation) return;
   version = f.version;
+  latestLine = f.lastId;
+  if (paused) updatePausedLines();
   stats = f.stats;
   text('rxSummary', `RX ${bytes(stats.rx)}`);
   text('txSummary', `TX ${bytes(stats.tx)}`);
@@ -204,10 +207,17 @@ function pagination() {
     label = n ? `匹配 ${number(offset + 1)}–${number(offset + n)} / ${number(count)} 行` : '0 条匹配';
   text('pageStatus', label);
 }
-function pause(label = '已暂停显示，接收和捕获继续') {
+function updatePausedLines() {
+  text('pausedLines', `新增 ${number(latestLine - pauseStart)} 行`);
+}
+function pause(label = '已暂停显示，接收和捕获继续', start = latestLine) {
   const wasLive = !paused;
   paused = true;
-  if (wasLive) reading.remember();
+  if (wasLive) {
+    pauseStart = start;
+    updatePausedLines();
+    reading.remember();
+  }
   text('pauseLabel', '恢复');
   icon($('pause'), 'play');
   press('pause', true);
@@ -256,6 +266,8 @@ export async function applyView({ format: next, follow, search, lineId }) {
   if (search || lineId) {
     const q = search || { around: lineId };
     const result = await call('Search', q);
+    // Reset the view without restarting an existing pause.
+    const start = paused ? pauseStart : latestLine;
     resume();
     if (next) format(next);
     if (search) {
@@ -263,7 +275,7 @@ export async function applyView({ format: next, follow, search, lineId }) {
       press('regex', !!search.regex);
       press('case', !!search.case);
     }
-    pause('正在回看历史日志');
+    pause('正在回看历史日志', start);
     showPage(result, q, sequence, 0);
     return;
   }

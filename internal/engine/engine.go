@@ -36,6 +36,7 @@ type CaptureIndex struct {
 	DroppedBytes uint64           `json:"droppedBytes"`
 }
 type Frame struct {
+	LastID      uint64           `json:"lastId"` // Monotonic even when paused updates omit the tail.
 	Version     uint64           `json:"version"`
 	Epoch       uint64           `json:"epoch"`
 	FirstID     uint64           `json:"firstId"`
@@ -866,7 +867,7 @@ func (e *Engine) process() {
 			rule = w.detector.Preview(partial)
 		}
 		e.frame.Store(&Frame{
-			Version: w.version, Epoch: w.epoch, FirstID: firstID, Lines: lines, highlights: w.highlights,
+			Version: w.version, Epoch: w.epoch, LastID: w.seq, FirstID: firstID, Lines: lines, highlights: w.highlights,
 			Partial: partial, PartialHex: w.framer.PreviewHex(), PartialRule: rule,
 			Stats:    Stats{e.rx.Load(), e.tx.Load(), e.dropped.Load(), w.ring.Evicted, w.ring.Len(), w.ring.Bytes(), w.detector.Suppressed},
 			Captures: summaries,

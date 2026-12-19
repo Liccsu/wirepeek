@@ -58,7 +58,7 @@ window.mygo = {
 const { initUI } = await import('../frontend/ui.js');
 const { initPanels } = await import('../frontend/panels.js');
 const { initCaptures, updateCaptures } = await import('../frontend/captures.js');
-const { initTerminal, resume, updateFrame, pollRequest } = await import('../frontend/terminal.js');
+const { initTerminal, resume, updateFrame, pollRequest, applyView } = await import('../frontend/terminal.js');
 initUI({ settings: { rules: [], highlights: [] } });
 initPanels();
 initTerminal();
@@ -156,7 +156,7 @@ test('post-trigger rows append without replacing the expanded trigger or followi
 test('a pending rule shows a provisional alert and can be withdrawn', () => {
   const frame = {
     stats: { rx: 9, tx: 0, memory: 0, lines: 0, evicted: 0, droppedBytes: 0 },
-    version: 1, epoch: 1, lines: [], partial: 'HardFault', partialHex: '486172644661756c74',
+    version: 1, lastId: 0, epoch: 1, lines: [], partial: 'HardFault', partialHex: '486172644661756c74',
   };
   updateFrame({ ...frame, partialRule: 'HardFault' }, pollRequest());
   assert.equal($('partialAlert').hidden, false);
@@ -320,5 +320,45 @@ test('a growing snapshot preserves both page anchors and enables the next page',
   await publish(make(180));
   assert.equal($('rows').childElementCount, 30);
   assert.equal($('rows').firstChild.dataset.line, 552);
+  resume();
+});
+
+test('paused arrivals survive eviction, snapshot navigation and stale frames', async (t) => {
+  resume();
+  const frame = (version, lastId) => ({
+    stats: { rx: 0, tx: 0, memory: 0, lines: 10000, evicted: lastId - 10000, droppedBytes: 0 },
+    version, lastId, epoch: 1, lines: [{ id: lastId, text: 'before', hex: '41' }],
+    partial: '', partialHex: '',
+  });
+  updateFrame(frame(11, 10000), pollRequest());
+  const live = pollRequest();
+  await $('pause').click();
+  assert.equal($('pausedLines').textContent, '新增 0 行');
+  const anchor = $('rows').firstChild;
+  updateFrame(frame(12, 10001), live);
+  assert.equal($('pausedLines').textContent, '新增 1 行');
+  assert.equal($('rows').firstChild, anchor);
+  const frozen = pollRequest();
+  await publish(capture(99));
+  await $('expandCapture').click();
+  const snapshot = $('rows').firstChild;
+  updateFrame({ ...frame(13, 22500), lines: null }, pollRequest());
+  assert.match($('reviewText').textContent, /快照 #99/);
+  assert.equal($('pausedLines').textContent, '新增 12,500 行');
+  assert.equal($('rows').firstChild, snapshot);
+  updateFrame(frame(12, 10001), frozen);
+  assert.equal($('pausedLines').textContent, '新增 12,500 行');
+  t.mock.method(window.mygo, 'call', (method) => {
+    assert.equal(method, 'Terminal.Search');
+    return { lines: [{ id: 101, text: 'test', hex: '41' }], count: 1, offset: 0, scanned: 10000 };
+  });
+  await applyView({ search: { text: 'test' } });
+  assert.equal($('pausedLines').textContent, '新增 12,500 行');
+  await applyView({ lineId: 101 });
+  assert.equal($('pausedLines').textContent, '新增 12,500 行');
+  resume();
+  updateFrame(frame(14, 22504), pollRequest());
+  await $('pause').click();
+  assert.equal($('pausedLines').textContent, '新增 0 行');
   resume();
 });
