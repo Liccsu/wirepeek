@@ -4,7 +4,10 @@
 import argparse
 import hashlib
 import json
+import os
 import queue
+import shutil
+import stat
 import socket
 import subprocess
 import tempfile
@@ -71,12 +74,43 @@ class Client:
         return reply["structuredContent"]
 
 
+def file_stamp(info):
+    check(stat.S_ISREG(info.st_mode), "expected a regular file")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def executable_input(name):
+    # Resolve once. Pass this same absolute path to Popen, even for PATH lookups.
+    match = shutil.which(name)
+    if not match:
+        raise FileNotFoundError(name)
+    exe = Path(match).resolve(strict=True)
+    if os.name == "nt" and exe.suffix.lower() != ".exe":
+        raise ValueError("expected an exe")
+    info = exe.stat()
+    stamp = file_stamp(info)
+    digest = hashlib.sha256()
+    with exe.open("rb") as f:
+        check(file_stamp(os.fstat(f.fileno())) == stamp, "executable changed")
+        remaining = info.st_size
+        while remaining:
+            chunk = f.read(min(remaining, 1 << 20))
+            check(chunk, "executable truncated")
+            digest.update(chunk)
+            remaining -= len(chunk)
+        check(file_stamp(os.fstat(f.fileno())) == stamp, "executable changed")
+    return exe, stamp, digest.hexdigest()
+
+
 @contextmanager
-def session(command, progress):
+def session(command, progress, stamp, digest):
     primary = None
     try:
+        check(file_stamp(Path(command[0]).stat()) == stamp, "executable changed before launch")
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
+                check(file_stamp(Path(command[0]).stat()) == stamp, "executable changed at launch")
+                progress["executableSha256"] = digest
                 yield Client(proc)
             except Exception as exc:
                 primary = exc
@@ -143,7 +177,12 @@ def exercise(client, listener, root, progress):
         peer.sendall(old)
         call("wait_for_log", text="READY stale", completeOnly=True)
         progress["stage"] = "fixture"
-        trace = Path(__file__).with_name("uart-fault.txt").read_bytes()
+        fixture = Path(__file__).with_name("uart-fault.txt")
+        file_stamp(fixture.stat())
+        with fixture.open("rb") as f:
+            trace = f.read((1 << 20) + 1)
+        check(0 < len(trace) <= 1 << 20, "invalid fixture size")
+        progress["fixtureSha256"] = hashlib.sha256(trace).hexdigest()
         received = pool.submit(respond, peer, trace)
         progress["stage"] = "text_exchange"
         exchange = call("send_and_wait", data="status", mode="ascii", ending="crlf",
@@ -205,7 +244,8 @@ def main():
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
             progress["stage"] = "startup"
-            with session([args.wirepeek, "mcp", "--root", str(root)], progress) as client:
+            exe, stamp, digest = executable_input(args.wirepeek)
+            with session([str(exe), "mcp", "--root", str(root)], progress, stamp, digest) as client:
                 result = exercise(client, listener, root, progress)
                 progress["stage"] = "shutdown"
     except Exception as exc:
@@ -215,13 +255,16 @@ def main():
                   "artifacts": str(root) if root is not None else None}
 
     if root is not None:
+        for key in ("executableSha256", "fixtureSha256"):
+            if key in progress:
+                result[key] = progress[key]
         try:
             with (root / "result.json").open("x", encoding="utf-8") as report:
                 print(json.dumps(result), file=report)
         except OSError as exc:
             # Never replace existing evidence or mask an earlier failure.
             if result["result"] == "PASS":
-                result = {"result": "FAIL", "stage": "report", "artifacts": str(root)}
+                result.update(result="FAIL", stage="report")
             result["reportError"] = type(exc).__name__
     print(json.dumps(result))
     return 0 if result["result"] == "PASS" else 1

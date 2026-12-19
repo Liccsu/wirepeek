@@ -1,6 +1,9 @@
 """Run from the checkout using python -B -m unittest discover -s scripts."""
+import hashlib
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,9 +16,9 @@ import mcp_harness as harness
 
 
 class HarnessReport(unittest.TestCase):
-    def invoke(self, out):
+    def invoke(self, out, exe=sys.executable):
         stream = io.StringIO()
-        argv = ["mcp_harness", "--wirepeek", str(out / "missing"), "--output", str(out)]
+        argv = ["mcp_harness", "--wirepeek", str(exe), "--output", str(out)]
         with patch.object(sys, "argv", argv), redirect_stdout(stream):
             status = harness.main()
         return status, json.loads(stream.getvalue())
@@ -23,7 +26,7 @@ class HarnessReport(unittest.TestCase):
     def test_missing_server(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            status, report = self.invoke(out)
+            status, report = self.invoke(out, out / "missing")
             self.assertNotEqual(status, 0)
             self.assertEqual(report["result"], "FAIL")
             self.assertEqual(report["stage"], "startup")
@@ -31,7 +34,7 @@ class HarnessReport(unittest.TestCase):
             root = Path(report["artifacts"])
             self.assertEqual(root.parent, out.resolve())
             self.assertEqual(json.loads((root / "result.json").read_bytes()), report)
-            _, second = self.invoke(out)
+            _, second = self.invoke(out, out / "missing")
             self.assertNotEqual(second["artifacts"], str(root))
 
     def test_replay_failure_leaves_wire_data_intact(self):
@@ -84,3 +87,73 @@ class HarnessReport(unittest.TestCase):
             self.assertEqual(report["error"], "RuntimeError")
             self.assertEqual(report["cleanupError"], "TimeoutExpired")
             proc.kill.assert_called_once()
+
+    def test_executable_is_resolved_once_and_streamed(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(harness.subprocess, "Popen") as start, \
+                patch.object(harness, "Client", side_effect=RuntimeError("hidden")):
+            out = Path(tmp)
+            exe = out / "wirepeek.exe"
+            data = b"abc" * 500000
+            exe.write_bytes(data)
+            exe.chmod(0o700)
+            with patch.dict(os.environ, {"PATH": tmp}):
+                status, report = self.invoke(out, exe.name)
+            self.assertEqual(status, 1)
+            self.assertEqual(Path(start.call_args.args[0][0]), exe.resolve())
+            self.assertEqual(report["executableSha256"], hashlib.sha256(data).hexdigest())
+            self.assertNotIn("fixtureSha256", report)
+
+    def test_replaced_input_is_not_launched(self):
+        original = harness.executable_input
+
+        def replace(name):
+            saved = original(name)
+            Path(name).write_bytes(b"different")
+            return saved
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(harness, "executable_input", replace), \
+                patch.object(harness.subprocess, "Popen") as start, patch.object(harness, "Client"):
+            out = Path(tmp)
+            exe = out / "wirepeek.exe"
+            exe.write_bytes(b"old")
+            exe.chmod(0o700)
+            status, report = self.invoke(out, exe)
+            self.assertEqual(status, 1)
+            start.assert_not_called()
+            self.assertNotIn("executableSha256", report)
+
+    def test_replacement_before_handshake(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(harness, "Client") as client:
+            out = Path(tmp)
+            exe = out / "wirepeek.exe"
+            exe.write_bytes(b"old")
+            exe.chmod(0o700)
+            with patch.object(harness.subprocess, "Popen") as start:
+                def replace(proc):
+                    exe.write_bytes(b"different")
+                    return proc
+                start.return_value.__enter__.side_effect = lambda: replace(start.return_value)
+                status, report = self.invoke(out, exe)
+            client.assert_not_called()
+            self.assertEqual(status, 1)
+            self.assertEqual(report["stage"], "startup")
+            self.assertNotIn("executableSha256", report)
+
+    @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "set WIREPEEK_EXE to a local build")
+    def test_loopback_fingerprints(self):
+        exe = Path(os.environ["WIREPEEK_EXE"]).resolve(strict=True)
+        script = Path(harness.__file__)
+        fixture = script.with_name("uart-fault.txt")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run([sys.executable, str(script), "--wirepeek", str(exe),
+                                     "--output", tmp], capture_output=True, timeout=45, check=True)
+            report = json.loads(result.stdout)
+            root = Path(report["artifacts"])
+            self.assertEqual(report, json.loads((root / "result.json").read_bytes()))
+            self.assertEqual(report["sha256"], hashlib.sha256((root / "rx.raw").read_bytes()).hexdigest())
+            self.assertEqual(report["fixtureSha256"], hashlib.sha256(fixture.read_bytes()).hexdigest())
+            checksum = hashlib.sha256()
+            with exe.open("rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    checksum.update(chunk)
+            self.assertEqual(report["executableSha256"], checksum.hexdigest())

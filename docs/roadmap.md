@@ -567,3 +567,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [时间查找 CI](https://github.com/Liccsu/wirepeek/actions/runs/50454004283) 三端通过。外部客户端在独立目录排他创建 result.json，成功沿用原有标准输出字段。失败保留阶段与异常类别，不复制异常正文或回复。若目录不可写或报告冲突，以标准输出为准，仍返回非零状态。报告含本机路径，不自动上传。没有修改工作流或增加设备权限。
 
 独立审阅后复现清理超时掩盖首次异常，已另记 cleanupError，复审通过。五项 Python 失败回归本机通过。使用实际程序移除临时副本的样例输入，确认 fixture 阶段失败、退出码 1、已收 12 字节 RAW 原样保留。正常回环 29 工具、6,485 字节，报告与标准输出一致。Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 109 项、八组边界及 Linux 打包通过。未接硬件。下一步为回归报告补充可比对的程序和测试输入指纹，再核对失败证据归档与跨版本比较。
+
+### 2026-12-19　回归程序与样例指纹
+
+[失败报告 CI](https://github.com/Liccsu/wirepeek/actions/runs/50454269356) 三端通过。接续上轮失败用例，程序按 1 MiB 分块计算 SHA-256，使用同一绝对路径启动并核对元数据，样例按实际交给模拟器的字节计算，另保留原有完整接收流 SHA-256。仅标识回环输入，不能代替真实设备或目标固件身份核验，也不提供原子执行保证。
+
+审阅指出启动前替换和握手异常丢失指纹，已补测修复并复审。Python 9 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界及 Linux 打包通过。临时移除样例时仍保留程序指纹、失败阶段和已有 12 字节 RAW。未接硬件，Windows 原测试仍不可访问。下一步显式导出有界回归证据包，再比对不同版本报告。
