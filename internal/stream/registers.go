@@ -48,3 +48,33 @@ func (c Capture) WithRegisterHints() Capture {
 	}
 	return c
 }
+
+// TriggerBuildID accepts only an explicit token on the complete trigger line.
+// Do not borrow IDs from boot messages, adjacent faults or previous sessions.
+func (c Capture) TriggerBuildID() string {
+	if c.Before < 0 || c.Before >= len(c.Lines) || c.triggerContinued {
+		return ""
+	}
+	l := c.Lines[c.Before]
+	if l.ID != c.TriggerID || l.Gap != 0 || l.Continued || !strings.HasSuffix(l.Hex, "0a") ||
+		c.Before > 0 && c.Lines[c.Before-1].Continued {
+		return ""
+	}
+	var id string
+	for field := range strings.FieldsSeq(l.Text) {
+		raw, ok := strings.CutPrefix(field, "GNU_BUILD_ID=")
+		if !ok {
+			continue
+		}
+		if id != "" || len(raw) < 16 || len(raw) > 128 || len(raw)%2 != 0 || strings.Trim(raw, "0") == "" {
+			return ""
+		}
+		for _, ch := range raw {
+			if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F') {
+				return ""
+			}
+		}
+		id = strings.ToLower(raw)
+	}
+	return id
+}

@@ -95,7 +95,19 @@ function showRegisters(c, isNew, firmware) {
   button.hidden = !(c.complete || c.reason) || !hints.some(h => code(h.name));
   button.disabled = resolving;
   $('firmwareInfo').hidden = !firmware;
-  text('firmwareInfo', firmware ? `目标固件未核验 · SHA-256 ${firmware.sha256} · LR 按返回地址查找，未反推调用点。` : '');
+  const { buildId, triggerBuildId } = firmware || {};
+  const comparable = buildId && triggerBuildId;
+  const conflict = comparable && buildId !== triggerBuildId;
+  const notes = [];
+  if (firmware) {
+    if (comparable) notes.push(conflict ? 'Build ID 不一致，已隐藏候选函数' : 'Build ID 一致');
+    notes.push('目标固件未核验');
+    if (triggerBuildId) notes.push(`第 ${c.triggerId} 行 Build ID ${triggerBuildId}`);
+    if (buildId) notes.push(`ELF Build ID ${buildId}`);
+    notes.push(`SHA-256 ${firmware.sha256}`);
+    if (!conflict) notes.push('LR 按返回地址查找，未反推调用点。');
+  }
+  text('firmwareInfo', notes.join(' · '));
   let index = 0;
   const panel = $('registerPanel');
   panel.hidden = !hints.length;
@@ -115,7 +127,7 @@ function showRegisters(c, isNew, firmware) {
         reading.center(row);
       }
     };
-    if (firmware && code(name)) {
+    if (firmware && !conflict && code(name)) {
       const match = firmware.matches[index++];
       const label = match?.status === 'matched'
         ? `候选函数 ${match.name} + 0x${match.offset.toString(16)}${match.source ? ' · ' + match.source : ''}`

@@ -624,3 +624,24 @@ test('source rows remain local annotations on matched candidates', async (t) => 
   assert.doesNotMatch($('registerList').children[3].textContent, /other/);
   assert.match($('firmwareInfo').textContent, /未核验/);
 });
+
+test('conflicting build IDs hide candidates and keep original register evidence', async (t) => {
+  const c = capture(168);
+  c.registerHints = [{ name:'PC', lineId:101, value:'0x1234' }];
+  const result = { sha256:'e'.repeat(64), buildId:'a'.repeat(40), triggerBuildId:'b'.repeat(40), matches:[] };
+  const original = window.mygo.call;
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method !== 'Terminal.ResolveFirmware') return original(method,...args);
+    return result;
+  });
+  await publish(c);
+  await $('resolveFirmware').click();
+  assert.match($('firmwareInfo').textContent,/Build ID 不一致.*101/);
+  assert.equal($('registerList').childElementCount,1);
+  assert.match($('registerList').firstChild.textContent,/PC 0x1234/);
+  result.triggerBuildId=result.buildId;
+  result.matches=[{status:'matched',name:'main',offset:0}];
+  await $('resolveFirmware').click();
+  assert.match($('firmwareInfo').textContent,/Build ID 一致.*未核验/);
+  assert.match($('registerList').children[1].textContent,/main/);
+});

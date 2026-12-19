@@ -24,8 +24,10 @@ type Match struct {
 }
 
 type Result struct {
-	SHA256  string  `json:"sha256"`
-	Matches []Match `json:"matches"`
+	BuildID        string  `json:"buildId,omitempty"`
+	TriggerBuildID string  `json:"triggerBuildId,omitempty"`
+	SHA256         string  `json:"sha256"`
+	Matches        []Match `json:"matches"`
 }
 
 // Resolve returns candidates in input order, never proof of device identity.
@@ -90,9 +92,11 @@ func resolve(ctx context.Context, data []byte, addresses []uint32, cache *Cache)
 	fingerprint := fmt.Sprintf("%x", hash.Sum(nil))
 
 	if cache != nil && fingerprint == cache.result.SHA256 && slices.Equal(addresses, cache.addresses) {
-		return Result{SHA256: fingerprint, Matches: slices.Clone(cache.result.Matches)}, nil
+		cached := cache.result
+		cached.Matches = slices.Clone(cached.Matches)
+		return cached, nil
 	}
-	out := Result{SHA256: fingerprint, Matches: make([]Match, len(addresses))}
+	out := Result{BuildID: buildID(data, sections, h.Shstrndx), SHA256: fingerprint, Matches: make([]Match, len(addresses))}
 	for i := range out.Matches {
 		out.Matches[i].Status = "unknown"
 	}

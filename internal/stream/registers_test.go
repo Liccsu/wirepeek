@@ -64,3 +64,68 @@ func TestRegisterHintAfterExpiredPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestTriggerBuildID(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef01234567"
+	const field = "GNU_BUILD_ID=" + id
+	c := Capture{Before: 1, TriggerID: 2, Lines: []Line{{ID: 1, Text: field}, {ID: 2, Hex: "0a"}, {ID: 3, Text: field}}}
+	for _, text := range []string{"HardFault", "X" + field, field + "-bad", field + "0", field + " " + field, "GNU_BUILD_ID=1234", "GNU_BUILD_ID=" + strings.Repeat("0", 40), "GNU_BUILD_ID=oops " + field} {
+		c.Lines[1].Text = text
+		if got := c.TriggerBuildID(); got != "" {
+			t.Errorf("%s: %q", text, got)
+		}
+	}
+	c.Lines[1].Text = "HardFault " + strings.ToUpper(field) + " PC=0x08001234"
+	if got := c.TriggerBuildID(); got != id {
+		t.Fatal(got)
+	}
+	c.Lines[1].Continued = true
+	if c.TriggerBuildID() != "" {
+		t.Fatal("continued")
+	}
+	c.Lines[1].Continued = false
+	c.triggerContinued = true
+	if c.TriggerBuildID() != "" {
+		t.Fatal("expired prefix")
+	}
+}
+
+func TestBuildIDFragmentLifetime(t *testing.T) {
+	const id = "aabbccddaabbccddaabbccddaabbccdd"
+	start := time.Unix(200, 0)
+	for _, step := range []string{"expired", "rules", "clock", "retained", "connection", "gap", "noLF"} {
+		d, _ := NewTimedDetector(DefaultRules)
+		at := start.Add(3 * time.Second)
+		text := "HardFault GNU_BUILD_ID=" + id + "\n"
+		if step != "noLF" && step != "gap" {
+			d.AddAt(MakeLine(1, []byte(strings.Repeat("x", 4095)+"\r"), true), nil, start)
+		}
+		switch step {
+		case "rules":
+			if err := d.SetRules(DefaultRules); err != nil {
+				t.Fatal(err)
+			}
+		case "connection":
+			d.Boundary("new connection")
+		case "clock":
+			at = start.Add(-time.Second)
+		case "retained":
+			at = start
+		case "noLF":
+			text = strings.TrimSuffix(text, "\n")
+		}
+		line := MakeLine(2, []byte(text), false)
+		if step == "gap" {
+			line.Gap = 10
+		}
+		d.AddAt(line, nil, at)
+		c, ok := d.Capture(1)
+		expected := ""
+		if step == "connection" {
+			expected = id
+		}
+		if !ok || c.TriggerBuildID() != expected {
+			t.Errorf("%s got %q", step, c.TriggerBuildID())
+		}
+	}
+}
