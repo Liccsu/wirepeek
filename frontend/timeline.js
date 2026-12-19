@@ -6,12 +6,14 @@ import { $, call, click, on, press, text } from './ui.js';
 export function initTimeline() {
   let snapshot, hex = false;
 
-  function render() {
+  function render(anchor) {
     if (!snapshot) return;
     const { tabs, sample } = snapshot;
     const labels = ['主通道', ...tabs.map(t => '#' + t.id)];
     const lanes = sample.Channels, rows = [];
+    let selected = -1;
     function line(i, j) {
+      if (anchor?.channel === i && lanes[i].Lines[j].id === anchor.id) selected = rows.length;
       const c = lanes[i], l = c.Lines[j], at = c.Received[j];
       return [labels[i], '行 ' + l.id, at.startsWith('0001-01-01T') ? '未知' : at,
         l.session, l.gap && '缺失 ' + l.gap + ' B', l.trigger && '触发 #' + l.trigger,
@@ -45,7 +47,16 @@ export function initTimeline() {
         '待归属 ' + c.PendingGap + ' B', '累计丢弃 ' + c.DroppedBytes + ' B'].join(' · ');
     });
     text('timelineStats', stats.join('\n'));
-    text('timelineRows', rows.join('\n'));
+    const log = $('timelineRows');
+    if (selected < 0) {
+      log.textContent = rows.join('\n');
+    } else {
+      const mark = document.createElement('mark');
+      mark.textContent = rows[selected];
+      log.replaceChildren(rows.slice(0, selected).join('\n') + (selected ? '\n' : ''), mark,
+        (selected < rows.length - 1 ? '\n' : '') + rows.slice(selected + 1).join('\n'));
+      mark.scrollIntoView?.({block:'center'});
+    }
   }
 
   click('timelinePlot', () => {
@@ -54,7 +65,10 @@ export function initTimeline() {
       name: i ? '附加 #' + snapshot.tabs[i-1].id : '主通道',
       partialStart: c.Omitted > 0 || c.Evicted > 0 || c.Lines?.[0]?.id > 1,
       lines: c.Lines ?? [], clocks: c.Received, regression: c.ClockRegression,
-    })));
+    })), (line, channel) => {
+      if (!$('timelineDialog').open || !snapshot) throw Error('时间线已关闭');
+      return () => render({channel, id:line.id});
+    });
   });
   click('timelineHex', () => {
     hex = !hex;

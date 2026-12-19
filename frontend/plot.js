@@ -1,7 +1,7 @@
 import { $, click, on, text } from './ui.js';
 import { fields, numeric, plotSeries } from './plot-data.js';
 
-let lanes = [], series;
+let lanes = [], series, jump, selection = 0;
 let live, timer, held = false, editing = false;
 
 function stopTimer() {
@@ -39,8 +39,8 @@ export function requestPlot() {
     timer = setTimeout(refresh, 200);
 }
 
-export function openLivePlot(currentRows) {
-  openPlot([primary(currentRows())]);
+export function openLivePlot(currentRows, locate) {
+  openPlot([primary(currentRows())], locate);
   live = currentRows;
   $('plotHold').hidden = false;
   hold(false);
@@ -57,6 +57,8 @@ const y = value => series.min === series.max ? 116 : 218 - 204 * ((value - serie
 const path = (name, d) => $(name).setAttribute('d', d);
 
 function clear(message) {
+  selection++;
+  $('plotJump').disabled = true;
   series = null;
   for (const name of ['plotTrace','plotLimit','plotFaults','plotDots','plotHere']) path(name, '');
   $('plotCursor').disabled = true;
@@ -67,6 +69,8 @@ function clear(message) {
 function read() {
   const p = series?.points[Number($('plotCursor').value)];
   if (!p) return;
+  selection++;
+  $('plotJump').disabled = !jump;
   const unit = $('plotUnit').value.trim();
   const clock = p.time || (p.id === lane().triggerId && lane().triggerClock);
   const at = clock ? '主机接收 ' + clock : '主机时间未知';
@@ -119,6 +123,44 @@ function choose() {
   draw();
 }
 
+// Hit-test in SVG coordinates so zoom and panel width do not change the row.
+on('plotGraph', 'click', e => {
+  if (!series?.points.length) return;
+  const graph = $('plotGraph');
+  const matrix = graph.getScreenCTM();
+  if (!matrix) return;
+  const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+  const points = series.points;
+  let closest = 0;
+  for (let i = 1; i < points.length; i++) {
+    if (Math.abs(x(points[i].index) - point.x) < Math.abs(x(points[closest].index) - point.x)) closest = i;
+  }
+  if (live) hold(true);
+  $('plotCursor').value = String(closest);
+  read();
+});
+
+click('plotJump', async () => {
+  const dialog = $('plotDialog'), button = $('plotJump');
+  const sample = series?.points[Number($('plotCursor').value)];
+  if (!dialog.open || !sample || !jump || button.disabled) return;
+  if (live) hold(true);
+  const request = ++selection;
+  button.disabled = true;
+  const current = () => dialog.open && selection === request;
+  try {
+    const reveal = await jump(lane().lines[sample.index], Number($('plotLane').value));
+    if (!current()) return;
+    dialog.close();
+    reveal();
+  } catch (e) {
+    if (current()) text('plotStatus', e.message || String(e));
+    else if (request === selection) throw e;
+  } finally {
+    if (current()) button.disabled = false;
+  }
+});
+
 on('plotLane', 'change', choose);
 on('plotCursor', 'input', () => {
   if (live) hold(true);
@@ -137,6 +179,7 @@ on('plotDialog','close', () => {
   if ($('plotDialog').open) return;
   stopTimer();
   live = null;
+  jump = null;
   lanes = [];
   clear('');
   $('plotChoices').replaceChildren();
@@ -152,7 +195,8 @@ function bounded(s) {
   return { ...s, lines, clocks:(s.clocks ?? []).slice(cut), partialStart:!!partial };
 }
 
-export function openPlot(sources) {
+export function openPlot(sources, locate) {
+  jump = locate;
   stopTimer();
   live = null;
   editing = false;

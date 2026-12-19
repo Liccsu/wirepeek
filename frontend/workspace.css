@@ -502,3 +502,6 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #plotHere { stroke: currentColor; stroke-dasharray: 3 5; stroke-width: 1.5 }
 #plotCursor { accent-color: var(--accent); width: 100% }
 #plotStatus, #plotReading { font: .8125rem/1.6 var(--mono); overflow-wrap: anywhere; user-select: text; margin-top: 8px }
+#plotGraph { cursor: crosshair }
+#plotJump { flex: none }
+#offlineRows [aria-current=true], #timelineRows mark { color: var(--on-fill); background: var(--fill); border-radius: 3px }

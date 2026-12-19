@@ -560,10 +560,24 @@ async function jumpBookmark(id) {
   log.focus({ preventScroll: true });
 }
 
+async function findSample(line) {
+  const request = generation, q = { around: line.id };
+  const result = await call('Search', q);
+  if (generation !== request || paused) throw Error('终端视图已变化，请重新选择样本');
+  if (!result.lines.some(l => l.id === line.id && l.hex === line.hex && l.text === line.text))
+    throw Error('样本原行已移出缓冲区或内容已变化');
+  return () => {
+    if (generation !== request || paused) return;
+    invalidate();
+    pause('正在回看绘图样本 · 第 ' + line.id + ' 行');
+    showPage(result, q, sequence, 0);
+  };
+}
+
 export function initTerminal() {
   initRawSearch();
   click('livePlot', () => {
-    if (!paused) openLivePlot(() => paused ? null : version ? lines : []);
+    if (!paused) openLivePlot(() => paused ? null : version ? lines : [], findSample);
   });
   click('bookmarks', () => {
     bookmarkRequest++;
