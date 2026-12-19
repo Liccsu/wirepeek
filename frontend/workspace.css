@@ -488,3 +488,6 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #timelineRows { height: 50vh; background: var(--canvas); border-radius: var(--radius); padding: 12px; font: .8125rem/1.65 var(--mono) }
 #timelineHex[aria-pressed=true] { background: var(--fill); color: var(--on-fill) }
 #timelineMessage { overflow-wrap: anywhere; font-size: .8125rem }
+.joint-controls { flex-wrap: wrap; margin-bottom: 10px }
+#timelineTrigger { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 12vh; user-select: text; color: var(--error); font: .8125rem/1.6 var(--mono) }
+#timelineTrigger:empty { display: none }

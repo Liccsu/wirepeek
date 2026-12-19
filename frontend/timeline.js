@@ -17,6 +17,16 @@ export function initTimeline() {
         hex ? l.hex : l.text, l.continued && '↪'].filter(Boolean).join('  ');
     }
 
+    const tr = snapshot.trigger;
+    if (tr) {
+      const source = tr.channel ? '#' + tr.channel : '主通道';
+      text('timelineTrigger', [source, tr.rule, '触发 #' + tr.line.trigger, '行 ' + tr.line.id,
+        tr.at || '主机时间未知', tr.inTail ? '窗口内' : '窗口外', tr.line.gap && '缺失 ' + tr.line.gap + ' B',
+        tr.prefixMissing && '前缀缺失',
+        tr.previous && ('前一分片 行 ' + tr.previous.id + ' · ' + (hex ? tr.previous.hex : tr.previous.text) + ' ↪'),
+        hex ? tr.line.hex : tr.line.text, tr.line.continued && '↪'].filter(Boolean).join(' · '));
+    } else text('timelineTrigger', '');
+
     const ordered = lanes.map(() => new Set());
     for (const { Channel:i, Row:j } of sample.Order ?? []) {
       ordered[i].add(j);
@@ -64,6 +74,7 @@ export function initTimeline() {
     snapshot = null;
     text('timelineRows', '');
     text('timelineStats', '');
+    text('timelineTrigger', '');
     if (file?.id) await call('ReleaseTimeline', file.id);
   });
 

@@ -204,3 +204,82 @@ func TestDesktopTimelineJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestJointTrigger(t *testing.T) {
+	app := Terminal{core: engine.New()}
+	defer app.core.Close()
+	defer app.channels.Close()
+	if _, err := app.ChannelTriggerMark(55); err == nil {
+		t.Fatal("unknown")
+	}
+	if err := app.core.ImportExample([]byte("HardFault\n")); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err = l.(*net.TCPListener).SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	id, err := app.AddChannel("tcp", l.Addr().String(), "utf-8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if mark, err := app.ChannelTriggerMark(id); err != nil || mark != 0 {
+		t.Fatal(mark, err)
+	}
+	if _, err = io.WriteString(c, "HardFault!\n"+strings.Repeat("ok\n", 500)); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(4 * time.Second)
+	for {
+		pair, err := app.PollChannels(id, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pair.Secondary.Frame.LastID == 501 && pair.Primary.Frame.LastID == 1 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("missing frames")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for _, ch := range []uint64{0, id} {
+		mark, err := app.ChannelTriggerMark(ch)
+		if err != nil || mark != 1 {
+			t.Fatal(mark, err)
+		}
+		if _, err = app.TriggerTimeline(ch, 2); err == nil {
+			t.Fatal("nonexistent capture")
+		}
+		snap, err := app.TriggerTimeline(ch, mark)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr := snap.Trigger
+		if tr == nil || tr.Channel != ch || tr.Line.Trigger != 1 || tr.Line.ID != 1 || tr.Rule != "HardFault" {
+			t.Fatal(tr)
+		}
+		if ch == 0 {
+			if tr.At != "" || tr.Line.Text != "HardFault" || !tr.InTail {
+				t.Fatal(tr)
+			}
+		} else if tr.At == "" || tr.Line.Hex != "486172644661756c74210a" || tr.InTail {
+			t.Fatal(tr)
+		}
+	}
+	if err = app.RemoveChannel(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = app.TriggerTimeline(id, 1); err == nil {
+		t.Fatal("retired channel")
+	}
+}

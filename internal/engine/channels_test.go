@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -204,4 +207,39 @@ func TestExtraSerialGuard(t *testing.T) {
 		t.Fatal(id, err)
 	}
 	waitFor(t, "mock serial", func() bool { v, err := g.Poll(id, 0); return err == nil && v.Status.State == "CONNECTED" })
+}
+
+func TestJointTriggerEvidence(t *testing.T) {
+	primary := New()
+	defer primary.Close()
+	g := ExtraChannels{slots: map[uint64]*channelSlot{1: {engine: New()}}}
+	defer g.Close()
+	feed(t, primary, []byte(strings.Repeat("x", 4092)+"HardFault\n"+strings.Repeat("ok\n", 500)))
+	_, tr, err := g.TriggeredTimeline(primary, 0, 1, 1)
+	if err != nil || tr.InTail || tr.Line.Text != "Fault" {
+		t.Fatal(tr, err)
+	}
+	data, err := json.Marshal(tr)
+	if err != nil || !bytes.Contains(data, []byte("48617264")) {
+		t.Fatal("missing split Hard prefix", string(data), err)
+	}
+	feed(t, primary, []byte("pending"))
+	if err = primary.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	feed(t, primary, []byte("HardFault\n"))
+	_, tr, err = g.TriggeredTimeline(primary, 0, 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = json.Marshal(tr)
+	if err != nil || !bytes.Contains(data, []byte(`"prefixMissing":true`)) {
+		t.Fatal("undisclosed gap", string(data), err)
+	}
+	for range 20 {
+		feed(t, primary, []byte("HardFault\n"+strings.Repeat("ok\n", 500)))
+	}
+	if _, tr, err = g.TriggeredTimeline(primary, 0, 1, 1); err == nil || tr != nil {
+		t.Fatal("expired trigger substituted", tr, err)
+	}
 }
