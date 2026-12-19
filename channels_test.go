@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net"
 	"strings"
@@ -67,6 +68,24 @@ func TestDesktopChannelMonitor(t *testing.T) {
 				if err != nil || same.Secondary.Frame != nil {
 					t.Fatal(same, err)
 				}
+				link := same.Secondary.ConnectionID
+				if link == 0 {
+					t.Fatal("missing target")
+				}
+				send := func(tab, gen uint64, data string) error {
+					return app.SendChannel(context.Background(), tab, gen, data, "gbk", "crlf")
+				}
+				if send(id, 0, "a") == nil || send(0, link, "b") == nil || send(id, link+1, "c") == nil || send(id, link, strings.Repeat("x", 4097)) == nil {
+					t.Fatal("unsafe target or size")
+				}
+				if err = send(id, link, "中"); err != nil {
+					t.Fatal(err)
+				}
+				c.SetReadDeadline(time.Now().Add(3 * time.Second))
+				var buf [4]byte
+				if _, err = io.ReadFull(c, buf[:]); err != nil || string(buf[:]) != "\xd6\xd0\r\n" {
+					t.Fatal(buf, err)
+				}
 				break
 			}
 			if time.Now().After(deadline) {
@@ -76,6 +95,9 @@ func TestDesktopChannelMonitor(t *testing.T) {
 		}
 		if err := app.RemoveChannel(id); err != nil {
 			t.Fatal(err)
+		}
+		if app.SendChannel(context.Background(), id, 1, "x", "ascii", "raw") == nil {
+			t.Fatal("removed channel")
 		}
 		if _, err := app.PollChannels(id, 0, 0); err == nil {
 			t.Fatal("retired tab")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -77,8 +78,9 @@ func (t *Terminal) RemoveChannel(id uint64) error {
 }
 
 type monitorPane struct {
-	Status transport.Status `json:"status"`
-	Frame  *engine.Frame    `json:"frame"`
+	ConnectionID uint64           `json:"connectionId,omitempty"`
+	Status       transport.Status `json:"status"`
+	Frame        *engine.Frame    `json:"frame"`
 }
 
 type channelPair struct {
@@ -96,10 +98,19 @@ func (t *Terminal) PollChannels(id, mainVersion, otherVersion uint64) (channelPa
 		if err != nil {
 			return channelPair{}, err
 		}
-		pair.Secondary = &monitorPane{Status: v.Status, Frame: v.Frame}
+		pair.Secondary = &monitorPane{ConnectionID: v.Status.ConnectionID, Status: v.Status, Frame: v.Frame}
 	}
 	v := t.core.Poll(mainVersion)
 	pair.Primary = monitorPane{Status: v.Status, Frame: v.Frame}
 	pair.ID = id
 	return pair, nil
+}
+
+// SendChannel only addresses the explicitly selected secondary connection.
+// The engine rechecks its identity under the write reservation.
+func (t *Terminal) SendChannel(ctx context.Context, id, connection uint64, text, mode, ending string) error {
+	if len(text) == 0 || len(text) > 4096 {
+		return errors.New("请输入 1 至 4096 字节的发送内容")
+	}
+	return t.channels.extra.Send(ctx, engine.ChannelTarget{Channel: id, Connection: connection}, text, mode, ending)
 }
