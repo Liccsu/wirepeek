@@ -74,7 +74,7 @@ func (s *lineScan) entries(r *cursor, files bool) bool {
 		if i%128 == 0 && s.ctx.Err() != nil {
 			return false
 		}
-		var name []byte
+		var name, checksum []byte
 		for _, col := range columns[:n] {
 			switch col.kind {
 			case pathField:
@@ -116,14 +116,14 @@ func (s *lineScan) entries(r *cursor, files bool) bool {
 				if col.form != formData16 {
 					return false
 				}
-				r.take(16)
+				checksum = r.take(16)
 			}
 			if r.bad {
 				return false
 			}
 		}
 		if files {
-			s.files = append(s.files, name)
+			s.files = append(s.files, lineFile{name: name, checksum: checksum})
 		}
 	}
 	return true
