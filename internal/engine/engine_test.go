@@ -364,18 +364,30 @@ func TestLivePartialHexHistoryAndIdleFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	// This tests paging without loss. A burst of 451 small writes can
+	// saturate the bounded input queue under -race before paging begins.
+	var payload bytes.Buffer
 	for i := 0; i < 450; i++ {
-		write(t, c, []byte(fmt.Sprintf("line %d\n", i)))
+		fmt.Fprintf(&payload, "line %d\n", i)
 	}
-	write(t, c, []byte{0, 255})
+	payload.Write([]byte{0, 255})
+	write(t, c, payload.Bytes())
 	waitFor(t, "partial hex", func() bool { return e.Poll(0).Frame.PartialHex == "00ff" })
 	frame := e.Poll(0).Frame
+	if frame.Stats.DroppedBytes != 0 || frame.LastID != 450 {
+		t.Fatalf("expected 450 lines without loss, got last ID %d, dropped %d bytes", frame.LastID, frame.Stats.DroppedBytes)
+	}
 	if len(frame.Lines) != 400 {
 		t.Fatal(len(frame.Lines))
 	}
 	page, err := e.History(frame.Lines[0].ID)
 	if err != nil || len(page) != 50 || page[0].ID != 1 {
 		t.Fatalf("history %+v %v", page, err)
+	}
+	for i, line := range append(page, frame.Lines...) {
+		if line.ID != uint64(i+1) || line.Text != fmt.Sprintf("line %d", i) {
+			t.Fatalf("unexpected row %d at page join: %+v", i, line)
+		}
 	}
 	time.Sleep(150 * time.Millisecond)
 	version := e.Poll(0).Frame.Version
