@@ -18,6 +18,8 @@ import (
 )
 
 type Stats struct {
+	SpanLines    int    `json:"spanLines"`
+	SpanMS       int64  `json:"spanMs"`
 	RX           uint64 `json:"rx"`
 	TX           uint64 `json:"tx"`
 	DroppedBytes uint64 `json:"droppedBytes"`
@@ -82,16 +84,34 @@ type worker struct {
 	nextSession         string
 	received            time.Time
 	previousLine        time.Time
-	stamp               string
-	meta                map[string]string
-	highlights          []*regexp.Regexp
+	// One timestamp per possible retained ID. No scanning or allocations on receive.
+	readTimes  [logCapacity]time.Time
+	contiguous int
+	stamp      string
+	meta       map[string]string
+	highlights []*regexp.Regexp
 }
 
-func newLogRing() *stream.Ring { return stream.NewRing(10000, 16<<20) }
+const logCapacity = 10000
+
+func newLogRing() *stream.Ring { return stream.NewRing(logCapacity, 16<<20) }
+
+// Measure the latest uninterrupted suffix, clipped to both ring limits.
+// Subtract endpoints once to avoid accumulating per-line rounding errors.
+func (w *worker) bufferSpan() (int, int64) {
+	n := min(w.contiguous, w.ring.Len())
+	if n < 2 {
+		return n, 0
+	}
+	first := w.readTimes[(w.seq-uint64(n)+1)%logCapacity]
+	last := w.readTimes[w.seq%logCapacity]
+	return n, last.Sub(first).Milliseconds()
+}
 
 func (w *worker) clear(reason string) {
 	w.linkEnd = ""
 	w.ring = newLogRing()
+	w.contiguous = 0
 	w.previousLine = time.Time{}
 	w.framer = stream.Framer{Codec: w.framer.Codec}
 	w.detector.Boundary(reason)
@@ -113,6 +133,13 @@ func (w *worker) line(b []byte, continued bool) stream.Line {
 		if ms := w.received.Sub(w.previousLine).Milliseconds(); ms <= int64(^uint32(0)) {
 			l.HasDelta, l.DeltaMS = true, uint32(ms)
 		}
+	}
+	if !l.HasDelta {
+		w.contiguous = 0
+	}
+	if !w.received.IsZero() {
+		w.readTimes[w.seq%logCapacity] = w.received
+		w.contiguous = min(w.contiguous+1, logCapacity)
 	}
 	w.previousLine = w.received
 	w.nextGap, w.nextSession = 0, ""
@@ -876,10 +903,13 @@ func (e *Engine) process() {
 		if partial != "" {
 			rule = w.detector.Preview(partial)
 		}
+		spanLines, spanMS := w.bufferSpan()
 		e.frame.Store(&Frame{
 			Version: w.version, Epoch: w.epoch, LastID: w.seq, FirstID: firstID, Lines: lines, highlights: w.highlights,
 			Partial: partial, PartialHex: w.framer.PreviewHex(), PartialRule: rule,
-			Stats:    Stats{e.rx.Load(), e.tx.Load(), e.dropped.Load(), w.ring.Evicted, w.ring.Len(), w.ring.Bytes(), w.detector.Suppressed},
+			Stats: Stats{RX: e.rx.Load(), TX: e.tx.Load(), DroppedBytes: e.dropped.Load(),
+				Evicted: w.ring.Evicted, Lines: w.ring.Len(), Memory: w.ring.Bytes(), Suppressed: w.detector.Suppressed,
+				SpanLines: spanLines, SpanMS: spanMS},
 			Captures: summaries,
 		})
 	}

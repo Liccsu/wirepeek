@@ -498,3 +498,16 @@ test('excluding every row reports zero retained lines, not zero matches', async 
   assert.equal($('emptyTitle').textContent, '排除后无剩余行');
   resume();
 });
+
+test('buffer coverage shows only a contiguous timed suffix, including zero', () => {
+  resume();
+  const show = (spanLines, spanMs) => {
+    updateFrame({version: 1, lastId: 12, epoch: 1, lines: [], partial: '', partialHex: '',
+      stats: { rx: 0, tx: 0, lines: 12, memory: 0, evicted: 0, droppedBytes: 0, spanLines, spanMs }}, pollRequest());
+    return $('bufferStats').textContent;
+  };
+  assert.match(show(3, 2500), /最近 3 行跨 2.50 s/);
+  assert.match(show(12, 0), /跨度 0 ms/);
+  assert.doesNotMatch(show(1, 0), /跨度|行跨/);
+  assert.doesNotMatch(show(0), /ms| s|NaN/);
+});
