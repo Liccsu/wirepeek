@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import queue
@@ -13,6 +14,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -160,6 +162,63 @@ def respond(peer, trace):
     return reply + binary + trace
 
 
+# This is a fixed loopback run, not a general-purpose directory archiver.
+LIMITS = {"rx.raw": 2 << 20, "rx.raw.wpidx": 1 << 20, "fault.json": 8 << 20}
+
+
+def evidence_stamp(info):
+    check(info.st_nlink == 1, "unexpected link count")
+    check(not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT, "reparse point")
+    return file_stamp(info)
+
+
+def read_evidence(root, name, optional=False):
+    path = root / name
+    limit = LIMITS[name]
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise
+    stamp = evidence_stamp(info)
+    check(info.st_size <= limit, "oversized evidence")
+    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with open(path, "rb", opener=lambda p, mode: os.open(p, mode | flags)) as f:
+        check(evidence_stamp(os.fstat(f.fileno())) == stamp, "evidence replaced")
+        data = f.read(info.st_size + 1)
+        check(len(data) == info.st_size and evidence_stamp(os.fstat(f.fileno())) == stamp, "evidence changed")
+    check(evidence_stamp(path.lstat()) == stamp, "evidence replaced")
+    return data
+
+
+def archive_run(root, result):
+    # Only the local report carries the run directory. RAW and snapshot
+    # contents are left intact and may themselves contain private data.
+    run = {k: v for k, v in result.items() if k != "artifacts"}
+    files = {}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        for name in LIMITS:
+            verified = {"rx.raw": "sha256", "fault.json": "snapshotSha256"}.get(name)
+            optional = verified is None or (result["result"] == "FAIL" and verified not in result)
+            data = read_evidence(root, name, optional)
+            if data is None:
+                continue
+            digest = hashlib.sha256(data).hexdigest()
+            if name == "rx.raw" and "sha256" in result:
+                check(digest == result["sha256"] and len(data) == result["rx"], "recording changed")
+            if name == "fault.json" and "snapshotSha256" in result:
+                check(digest == result["snapshotSha256"], "snapshot changed")
+            files[name] = {"size": len(data), "sha256": digest}
+            archive.writestr(name, data)
+        manifest = {"schema": "wirepeek.loopback.v1", "run": run, "files": files}
+        archive.writestr("manifest.json", json.dumps(manifest))
+    # Validate all inputs before creating an output. Never replace a prior file.
+    with (root / "evidence.zip").open("xb") as f:
+        f.write(buf.getbuffer())
+
+
 def exercise(client, listener, root, progress):
     call = client.call
     progress["stage"] = "discovery"
@@ -210,7 +269,8 @@ def exercise(client, listener, root, progress):
     progress["stage"] = "verify_rx"
     recording = call("stop_recording")
     check(recording["bytes"] == len(expected) and not recording["dropped"], recording)
-    check((root / "rx.raw").read_bytes() == expected, "RX file differs from wire data")
+    check(read_evidence(root, "rx.raw") == expected, "RX file differs from wire data")
+    progress.update(rx=len(expected), sha256=hashlib.sha256(expected).hexdigest())
     progress["stage"] = "verify_capture"
     detail = call("get_capture", id=fault["id"], includeHex=True)
     capture = detail["capture"]
@@ -220,16 +280,17 @@ def exercise(client, listener, root, progress):
     check("0x08001234" in evidence, "missing PC")
     progress["stage"] = "export"
     call("export_capture", id=fault["id"], name="fault.json")
-    exported = json.loads((root / "fault.json").read_bytes())
+    snapshot = read_evidence(root, "fault.json")
+    exported = json.loads(snapshot)
     check(exported == capture, "exported snapshot mismatch")
+    progress["snapshotSha256"] = hashlib.sha256(snapshot).hexdigest()
     progress["stage"] = "replay"
     call("clear_logs")
     call("open_log", name="rx.raw")
     replay = call("wait_for_capture", afterId=fault["id"], requireComplete=True)
     check(replay["rule"] == "HardFault", replay)
     check(call("get_log_stats")["stats"]["droppedBytes"] == 0, "ingest loss")
-    return {"result": "PASS", "tools": len(names), "rx": len(expected),
-            "sha256": hashlib.sha256(expected).hexdigest(), "trigger": fault["triggerId"],
+    return {"result": "PASS", "tools": len(names), "trigger": fault["triggerId"],
             "lines": detail["total"], "artifacts": str(root)}
 
 
@@ -237,6 +298,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wirepeek", default="wirepeek", help="wirepeek executable")
     parser.add_argument("--output", type=Path, help="parent directory for a new run directory")
+    parser.add_argument("--archive", action="store_true",
+                        help="include original, potentially sensitive evidence in a local ZIP")
     args = parser.parse_args()
     root = None
     progress = {"stage": "output"}
@@ -261,9 +324,17 @@ def main():
                   "artifacts": str(root) if root is not None else None}
 
     if root is not None:
-        for key in ("executableSha256", "fixtureSha256"):
+        for key in ("executableSha256", "fixtureSha256", "snapshotSha256", "rx", "sha256"):
             if key in progress:
                 result[key] = progress[key]
+        if args.archive:
+            try:
+                archive_run(root, result)
+                result["archive"] = "evidence.zip"
+            except (OSError, RuntimeError) as exc:
+                if result["result"] == "PASS":
+                    result.update(result="FAIL", stage="archive")
+                result["archiveError"] = type(exc).__name__
         try:
             with (root / "result.json").open("x", encoding="utf-8") as report:
                 print(json.dumps(result), file=report)

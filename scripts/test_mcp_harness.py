@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -16,9 +17,11 @@ import mcp_harness as harness
 
 
 class HarnessReport(unittest.TestCase):
-    def invoke(self, out, exe=sys.executable):
+    def invoke(self, out, exe=sys.executable, archive=False):
         stream = io.StringIO()
         argv = ["mcp_harness", "--wirepeek", str(exe), "--output", str(out)]
+        if archive:
+            argv.append("--archive")
         with patch.object(sys, "argv", argv), redirect_stdout(stream):
             status = harness.main()
         return status, json.loads(stream.getvalue())
@@ -33,6 +36,7 @@ class HarnessReport(unittest.TestCase):
             self.assertEqual(report["error"], "FileNotFoundError")
             root = Path(report["artifacts"])
             self.assertEqual(root.parent, out.resolve())
+            self.assertFalse((root / "evidence.zip").exists())
             self.assertEqual(json.loads((root / "result.json").read_bytes()), report)
             _, second = self.invoke(out, out / "missing")
             self.assertNotEqual(second["artifacts"], str(root))
@@ -146,7 +150,7 @@ class HarnessReport(unittest.TestCase):
         fixture = script.with_name("uart-fault.txt")
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run([sys.executable, str(script), "--wirepeek", str(exe),
-                                     "--output", tmp], capture_output=True, timeout=45, check=True)
+                                     "--output", tmp, "--archive"], capture_output=True, timeout=45, check=True)
             report = json.loads(result.stdout)
             root = Path(report["artifacts"])
             self.assertEqual(report, json.loads((root / "result.json").read_bytes()))
@@ -157,6 +161,124 @@ class HarnessReport(unittest.TestCase):
                 for chunk in iter(lambda: f.read(1 << 20), b""):
                     checksum.update(chunk)
             self.assertEqual(report["executableSha256"], checksum.hexdigest())
+            with zipfile.ZipFile(root / report["archive"]) as archive:
+                info = json.loads(archive.read("manifest.json"))
+                self.assertEqual(info["run"]["result"], "PASS")
+                for name, key in [("rx.raw", "sha256"), ("fault.json", "snapshotSha256")]:
+                    self.assertEqual(archive.read(name), (root / name).read_bytes())
+                    self.assertEqual(info["files"][name]["sha256"], report[key])
+
+    def test_failure_archive_uses_only_expected_files(self):
+        def fail(client, listener, root, progress):
+            (root / "rx.raw").write_bytes(b"\xff\x00")
+            (root / "rx.raw.wpidx").write_bytes(b"index")
+            (root / "private.txt").write_bytes(b"do not include")
+            progress["stage"] = "capture"
+            raise RuntimeError("PRIVATE LOG")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(harness, "session"), patch.object(harness, "exercise", fail):
+            status, report = self.invoke(Path(tmp), archive=True)
+            self.assertEqual(status, 1)
+            self.assertEqual(report["stage"], "capture")
+            root = Path(report["artifacts"])
+            self.assertEqual(report["archive"], "evidence.zip")
+            self.assertEqual(report, json.loads((root / "result.json").read_bytes()))
+            with zipfile.ZipFile(root / report["archive"]) as archive:
+                self.assertCountEqual(archive.namelist(), ["manifest.json", "rx.raw", "rx.raw.wpidx"])
+                info = json.loads(archive.read("manifest.json"))
+                self.assertEqual(info["schema"], "wirepeek.loopback.v1")
+                self.assertEqual(info["run"]["result"], "FAIL")
+                self.assertNotIn("artifacts", info["run"])
+                self.assertNotIn("PRIVATE LOG", str(info))
+                for name in ["rx.raw", "rx.raw.wpidx"]:
+                    data = (root / name).read_bytes()
+                    self.assertEqual(archive.read(name), data)
+                    self.assertEqual(info["files"][name], {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+
+    def test_unsafe_or_changed_inputs_never_archived(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            secret = out / "secret"
+            secret.write_bytes(b"private")
+            for kind in ["directory", "link", "large", "changed", "collision"]:
+                def exercise(client, listener, root, progress):
+                    raw = root / "rx.raw"
+                    if kind == "directory":
+                        raw.mkdir()
+                    elif kind == "link":
+                        os.link(secret, raw)
+                    elif kind == "large":
+                        with raw.open("xb") as f:
+                            f.truncate(3 << 20)
+                    elif kind == "collision":
+                        (root / "evidence.zip").write_bytes(b"keep")
+                        progress["stage"] = "replay"
+                        raise RuntimeError("primary")
+                    else:
+                        raw.write_bytes(b"tampered")
+                    return {"result": "PASS", "artifacts": str(root), "sha256": "0"*64, "rx": 8}
+                with self.subTest(kind=kind), patch.object(harness, "session"), patch.object(harness, "exercise", exercise):
+                    status, report = self.invoke(out, archive=True)
+                    self.assertEqual(status, 1)
+                    self.assertIn("archiveError", report)
+                    self.assertNotIn("archive", report)
+                    path = Path(report["artifacts"]) / "evidence.zip"
+                    if kind == "collision":
+                        self.assertEqual(report["stage"], "replay")
+                        self.assertEqual(report["error"], "RuntimeError")
+                        self.assertEqual(path.read_bytes(), b"keep")
+                    else:
+                        self.assertEqual(report["stage"], "archive")
+                        self.assertFalse(path.exists())
+
+    def test_late_failure_cannot_silently_drop_verified_evidence(self):
+        for name in ["rx.raw", "fault.json"]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                result = {"result": "FAIL", "stage": "replay"}
+                if name == "rx.raw":
+                    result.update(sha256="0" * 64, rx=12)
+                else:
+                    result.update(snapshotSha256="0" * 64)
+                with self.assertRaises(FileNotFoundError):
+                    harness.archive_run(root, result)
+                self.assertFalse((root / "evidence.zip").exists())
+
+    def test_replay_error_survives_changed_raw(self):
+        def fail(client, listener, root, progress):
+            progress.update(stage="replay", rx=3, sha256=hashlib.sha256(b"old").hexdigest())
+            (root / "rx.raw").write_bytes(b"new")
+            raise TimeoutError("private")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(harness, "session"), patch.object(harness, "exercise", fail):
+            status, report = self.invoke(Path(tmp), archive=True)
+            self.assertEqual(status, 1)
+            self.assertEqual(report["error"], "TimeoutError")
+            self.assertEqual(report["stage"], "replay")
+            self.assertEqual(report["archiveError"], "RuntimeError")
+            self.assertFalse((Path(report["artifacts"]) / "evidence.zip").exists())
+
+    def test_reject_unsafe_raw_before_digest_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "rx.raw"
+            with raw.open("xb") as f:
+                f.truncate((2 << 20) + 1)
+            with self.assertRaises(RuntimeError):
+                harness.read_evidence(root, raw.name)
+            raw.unlink()
+            other = root / "not-raw"
+            other.write_bytes(b"other")
+            os.link(other, raw)
+            with self.assertRaises(RuntimeError):
+                harness.read_evidence(root, raw.name)
+            raw.unlink()
+            if os.name == "posix":
+                raw.symlink_to(other)
+                with self.assertRaises(RuntimeError):
+                    harness.read_evidence(root, raw.name)
+                raw.unlink()
+                os.mkfifo(raw)
+                with self.assertRaises(RuntimeError):
+                    harness.read_evidence(root, raw.name)
 
     def test_windows_path_and_descriptor_clocks(self):
         from types import SimpleNamespace
@@ -178,3 +300,20 @@ class HarnessReport(unittest.TestCase):
         with patch.object(os, "name", "posix"):
             self.assertNotEqual(harness.file_stamp(SimpleNamespace(**path)),
                                 harness.file_stamp(SimpleNamespace(**fd)))
+
+    def test_recheck_links_on_open_handle_and_final_path(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "rx.raw"
+            raw.write_bytes(b"same")
+            before = raw.lstat()
+            attrs = {k: getattr(before, k) for k in dir(before) if k.startswith("st_")}
+            after = SimpleNamespace(**dict(attrs, st_nlink=2))
+            with patch.object(harness.os, "fstat", side_effect=[before, after]):
+                with self.assertRaises(RuntimeError):
+                    harness.read_evidence(root, raw.name)
+            with patch.object(Path, "lstat", side_effect=[before, after]):
+                with self.assertRaises(RuntimeError):
+                    harness.read_evidence(root, raw.name)
