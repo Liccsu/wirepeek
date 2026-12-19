@@ -157,3 +157,24 @@ class HarnessReport(unittest.TestCase):
                 for chunk in iter(lambda: f.read(1 << 20), b""):
                     checksum.update(chunk)
             self.assertEqual(report["executableSha256"], checksum.hexdigest())
+
+    def test_windows_path_and_descriptor_clocks(self):
+        from types import SimpleNamespace
+
+        # A Windows path stat may copy birthtime into ctime, while fstat
+        # keeps change time. Both share the same explicit creation time.
+        path = dict(st_mode=0o100644, st_dev=2, st_ino=7, st_size=4096,
+                    st_mtime_ns=120, st_birthtime_ns=100, st_ctime_ns=100)
+        fd = dict(path, st_ctime_ns=150)
+        with patch.object(os, "name", "nt"):
+            expected = harness.file_stamp(SimpleNamespace(**path))
+            self.assertEqual(expected, harness.file_stamp(SimpleNamespace(**fd)))
+            for field in ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_birthtime_ns"):
+                changed = {**fd, field: fd[field] + 1}
+                self.assertNotEqual(expected, harness.file_stamp(SimpleNamespace(**changed)))
+            older = path.copy()
+            del older["st_birthtime_ns"]
+            self.assertEqual(expected, harness.file_stamp(SimpleNamespace(**older)))
+        with patch.object(os, "name", "posix"):
+            self.assertNotEqual(harness.file_stamp(SimpleNamespace(**path)),
+                                harness.file_stamp(SimpleNamespace(**fd)))
