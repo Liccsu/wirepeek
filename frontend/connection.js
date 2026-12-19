@@ -323,7 +323,7 @@ function profiles() {
     remove.title = `删除 ${p.name}`;
     remove.setAttribute('aria-label', remove.title);
     remove.onclick = async () => {
-      if (!(await confirmAction('删除连接方案', `删除“${p.name}”及其连接参数和全部收藏命令？`, '删除'))) return;
+      if (!(await confirmAction('删除连接方案', `删除“${p.name}”及其连接参数、绘图设置和全部收藏命令？`, '删除'))) return;
       try {
         await save({ profiles: prefs.profiles.filter((item) => item.name !== p.name) });
         profiles();
@@ -608,6 +608,7 @@ export function initConnections(startup) {
     const p = { name, ...draft };
     const existing = prefs.profiles.find((item) => item.name === name);
     if (existing?.commands) p.commands = existing.commands;
+    if (existing?.plot) p.plot = existing.plot;
     const previous = existing?.config.serialBinding;
     if (previous && previous !== p.config.serialBinding)
       throw new Error('同名方案已绑定其他身份，请另存或先删除原方案。');

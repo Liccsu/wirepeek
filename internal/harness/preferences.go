@@ -131,6 +131,7 @@ func publicSettings(cfg workspace.Settings) workspace.Settings {
 	for i, p := range cfg.Profiles {
 		cfg.Profiles[i].Config = publicConfig(p.Config)
 		cfg.Profiles[i].Commands = nil
+		cfg.Profiles[i].Plot = nil
 	}
 	return cfg
 }
@@ -157,6 +158,9 @@ func (s *service) preferences() {
 			if i >= 0 && len(cfg.Profiles[i].Commands) > 0 {
 				return fmt.Errorf("PROFILE_COMMANDS: 请在桌面端更新含收藏命令的方案")
 			}
+			if i >= 0 && cfg.Profiles[i].Plot != nil {
+				return fmt.Errorf("PROFILE_PLOT: 请在桌面端更新含绘图设置的方案")
+			}
 			// Inline MCP fields cannot express a desktop USB binding.
 			if i >= 0 && cfg.Profiles[i].Config.SerialBinding != "" {
 				return fmt.Errorf("SERIAL_IDENTITY: 请在桌面端更新已绑定的串口方案")
@@ -182,6 +186,9 @@ func (s *service) preferences() {
 			}
 			if len(cfg.Profiles[i].Commands) > 0 {
 				return fmt.Errorf("PROFILE_COMMANDS: 请在桌面端删除含收藏命令的方案")
+			}
+			if cfg.Profiles[i].Plot != nil {
+				return fmt.Errorf("PROFILE_PLOT: 请在桌面端删除含绘图设置的方案")
 			}
 			cfg.Profiles = slices.Delete(slices.Clone(cfg.Profiles), i, i+1)
 			return nil

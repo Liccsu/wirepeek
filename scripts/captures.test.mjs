@@ -1495,3 +1495,54 @@ test('jump to an untimed frozen sample never selects the same ID in another chan
     assert.ok(!calls.includes('Terminal.Search'));
   } finally { $('timelineDialog').close(); $('channelDialog').close(); }
 });
+
+test('profile plots persist only by choice and reject stale profile targets',async t=>{
+ const ui=await import('../frontend/ui.js');
+ const {selectSendProfile}=await import('../frontend/send.js');
+ t.mock.timers.enable({apis:['setTimeout']});
+ const a={name:'dev',config:{kind:'tcp-client',address:'localhost:1'},commands:[{data:'ok'}]};
+ const b={name:'board',config:{kind:'tcp-client',address:'localhost:2'}};
+ const writes=[];
+ ui.prefs.profiles=[a,b];
+ t.mock.method(window.mygo,'call',async(method,data)=>{assert.equal(method,'Terminal.SaveSettings');writes.push(data);return 3;});
+ resume();
+ updateFrame({version:15,epoch:1,lines:[{id:1,text:'temp=25 humidity=33',hex:'ff'}],lastId:1,
+  partial:'',partialHex:'',stats:{rx:1,tx:0,memory:1,lines:1,evicted:0,droppedBytes:0}},pollRequest());
+ try{
+  selectSendProfile('dev');
+  await $('livePlot').click();
+  $('plotField').value='humidity';
+  $('plotUnit').value='%';
+  $('plotThreshold').value='65';
+  await $('plotApply').click();
+  assert.equal(writes.length,0);
+  await $('savePlot').click();
+  assert.equal(writes.length,1);
+  assert.deepEqual(ui.prefs.profiles[0].plot,{field:'humidity',unit:'%',threshold:'65'});
+  assert.deepEqual(ui.prefs.profiles[0].commands,a.commands);
+  assert.equal(ui.prefs.profiles[1].plot,undefined);
+  $('plotDialog').close();
+  await $('livePlot').click();
+  assert.equal($('plotField').value,'humidity');
+  assert.equal($('plotUnit').value,'%');
+  assert.equal($('plotThreshold').value,'65');
+  selectSendProfile('board');
+  await $('savePlot').click();
+  assert.equal(writes.length,1);
+  resume();
+  updateFrame({version:16,epoch:2,lines:[{id:1,text:'temp=42 humidity=12',hex:'ab'}],lastId:1,
+    partial:'',partialHex:'',stats:{rx:2,tx:0,memory:2,lines:1,evicted:0,droppedBytes:0}},pollRequest());
+  t.mock.timers.tick(500);
+  assert.equal($('plotDialog').open,false);
+  assert.equal($('plotReading').textContent,'');
+  await $('livePlot').click();
+  assert.equal($('plotField').value,'temp');
+  assert.equal($('plotUnit').value,'');
+  $('plotDialog').close();
+  selectSendProfile('dev');
+  await $('livePlot').click();
+  await $('forgetPlot').click();
+  assert.equal(ui.prefs.profiles[0].plot,undefined);
+  assert.equal(writes.length,2);
+ }finally{$('plotDialog').close(); selectSendProfile('');ui.prefs.profiles=[];}
+});

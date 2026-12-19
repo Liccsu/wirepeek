@@ -1,6 +1,8 @@
-import { $, click, on, text } from './ui.js';
+import { activeProfile } from './send.js';
+import { $, click, on, prefs, save, text } from './ui.js';
 import { fields, numeric, plotSeries } from './plot-data.js';
 
+let profile, saving = false;
 let lanes = [], series, jump, selection = 0;
 let live, timer, held = false, editing = false;
 
@@ -22,9 +24,14 @@ function primary(rows) {
   return { name:'主通道 · 实时', lines, clocks:lines.map(l => l.time), partialStart:lines[0]?.id > 1 };
 }
 
+export function closeLivePlot() {
+  if (live && $('plotDialog').open) $('plotDialog').close();
+}
+
 function refresh() {
   stopTimer();
   if (!live || held || editing || !$('plotDialog').open) return;
+  if (profile?.target !== activeProfile()) return closeLivePlot();
   const rows = live();
   if (!rows) return clear('终端正在回看，恢复实时显示后继续绘图');
   lanes = [bounded(primary(rows))];
@@ -42,10 +49,60 @@ export function requestPlot() {
 export function openLivePlot(currentRows, locate) {
   openPlot([primary(currentRows())], locate);
   live = currentRows;
+  const target = activeProfile();
+  if (target) {
+    profile = { target };
+    $('plotProfile').hidden = false;
+    text('plotProfileName', '方案 · ' + target.name);
+    $('forgetPlot').disabled = !target.plot;
+    $('savePlot').disabled = false;
+    if (target.plot) {
+      $('plotField').value = target.plot.field;
+      $('plotUnit').value = target.plot.unit;
+      $('plotThreshold').value = target.plot.threshold;
+      draw();
+    }
+  }
   $('plotHold').hidden = false;
   hold(false);
 }
 
+async function savePreference(remove) {
+  const state = profile;
+  if (!state || saving || !$('plotDialog').open) return;
+  const { target } = state;
+  if (target !== activeProfile()) return text('plotMessage','方案已变化，请重新打开绘图');
+  const next = { ...target };
+  if (remove) delete next.plot;
+  else {
+    const field = $('plotField').value.trim(), unit = $('plotUnit').value.trim();
+    const threshold = $('plotThreshold').value.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,47}$/.test(field) || (threshold && numeric(threshold) === null))
+      return text('plotMessage','请检查字段名称和阈值');
+    next.plot = { field, unit, threshold };
+  }
+  saving = true;
+  $('savePlot').disabled = $('forgetPlot').disabled = true;
+  try {
+    await save({ profiles: prefs.profiles.map(p => p === target ? next : p) });
+    if (profile === state) {
+      state.target = next;
+      text('plotMessage', remove ? '已移除方案中的绘图设置' : '绘图设置已保存');
+    }
+  } catch (e) {
+    if (profile === state) text('plotMessage', e.message || String(e));
+    else throw e;
+  } finally {
+    saving = false;
+    if (profile === state) {
+      $('savePlot').disabled = false;
+      $('forgetPlot').disabled = !state.target.plot;
+    }
+  }
+}
+
+click('savePlot', () => savePreference(false));
+click('forgetPlot', () => savePreference(true));
 click('plotHold', () => {
   if (!live) return;
   hold(!held);
@@ -179,6 +236,7 @@ on('plotDialog','close', () => {
   if ($('plotDialog').open) return;
   stopTimer();
   live = null;
+  profile = null;
   jump = null;
   lanes = [];
   clear('');
@@ -196,6 +254,10 @@ function bounded(s) {
 }
 
 export function openPlot(sources, locate) {
+  profile = null;
+  $('plotProfile').hidden = true;
+  text('plotProfileName','');
+  text('plotMessage','');
   jump = locate;
   stopTimer();
   live = null;

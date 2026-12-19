@@ -1,3 +1,4 @@
+import { closeLivePlot } from './plot.js';
 import { $, call, click, on, pressed, text } from './ui.js';
 import { resetSendOptions } from './send.js';
 import { panel } from './panels.js';
@@ -97,6 +98,7 @@ export function initMCP() {
 export async function syncRemote(remote) {
   if (!switching) status(remote.mcp);
   const changed = remote.link !== link;
+  if (changed) closeLivePlot();
   if (changed || remote.policy !== policy) {
     const config = await call('LinkConfig');
     if (config.kind) applyConfig(config);

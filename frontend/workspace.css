@@ -505,3 +505,5 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #plotGraph { cursor: crosshair }
 #plotJump { flex: none }
 #offlineRows [aria-current=true], #timelineRows mark { color: var(--on-fill); background: var(--fill); border-radius: 3px }
+#plotProfile { flex-wrap: wrap; margin-top: 10px; gap: 8px; overflow-wrap: anywhere }
+#plotMessage { font-size: .8125rem }
