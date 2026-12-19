@@ -495,3 +495,30 @@ test('only crossing the HEX boundary selects a default ending', async () => {
   await get('sendMode').events.change();
   assert.equal(get('ending').value, 'lf');
 });
+
+test('native input clipping cannot turn an oversized main draft into a sendable prefix', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const cap = Number(html.match(/<input[^>]+id="sendText"[^>]+maxlength="(\d+)"/)?.[1]);
+  // Native single-line inputs may drop the entire last surrogate pair.
+  const { sendStatus } = await import('../frontend/send.js');
+  sendStatus(true, 101);
+  get('sendMode').value = 'ascii';
+  await get('sendMode').events.change();
+  get('ending').value = 'raw';
+  const mark = calls.length;
+  const exact = 'X'.repeat(65536);
+  for (const text of [exact + 'Y', exact + '😀', exact.repeat(2)]) {
+    input.value = text.slice(0, cap).replace(/[\ud800-\udbff]$/, '');
+    await input.events.input();
+    await get('sendForm').events.submit({ preventDefault() {} });
+    assert.equal(calls.length, mark, 'clipped draft reached IPC');
+    assert.ok(size.disabled && input.error);
+  }
+  input.value = exact;
+  await input.events.input();
+  assert.equal(size.disabled, false);
+  assert.equal(input.error, '');
+  assert.equal(size.textContent, '65536 B');
+  assert.equal(calls.length, mark);
+});

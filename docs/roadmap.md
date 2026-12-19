@@ -645,3 +645,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [发送区收起修复 CI](https://github.com/Liccsu/wirepeek/actions/runs/50459074043) 三端通过。Chromium 模拟输入复现地址前有 246 个空格时 127.0.0.1:12345 被截为 127.0.0.1:1234，长命令也能只预览前缀。现给原生长度限制多留两个 UTF-16 单元，超出地址 260、指令 1024 的原有界限即清空并提示。后端字节上限不变。
 
 独立审阅后另复现多行指令被浏览器合并，增加 paste 和 beforeinput 回归并通过复审。Chromium 模拟 IPC 在 760、900、1100 像素宽度复测，未连接设备。Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 112 项、Python 32 项、MCP 回环、八组边界和 Linux 打包通过。主发送栏另有 64 KiB 边界问题，下一步验证超长文本不能触发发送或收藏。
+
+### 2026-12-19　主发送栏的单行输入上限
+
+[附加通道长度 CI](https://github.com/Liccsu/wirepeek/actions/runs/50459543063) 三端通过。Chromium 复现主发送栏收到 65,537 个 ASCII 字符后只保留 65,536 个，原表单仍有效，模拟提交到达发送接口。现让浏览器为越界字符保留两个 UTF-16 单元，原 64 KiB 校验会阻止预览和发送，并提示重新输入。Go 限制和合法的 65,536 字节内容不变。
+
+独立审阅通过。Node 113 项、Python 32 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、MCP 回环、八组边界与 Linux 打包通过。Chromium 模拟 IPC 在 760、900、1100 宽度复测 65,536 字节边界、末尾双单元字符和 70,000 字符输入。未接硬件。下一步按审阅提示复测主发送栏多行粘贴，保留 HEX 合法空白，防止文本被浏览器改写，尤其避免误发空行。Windows 原始 stream_test.go 核对仍待环境。

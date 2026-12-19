@@ -238,7 +238,8 @@
       <form id="sendForm" autocomplete="off">
         <div class="send-input">
           <i data-icon="chevron-right"></i>
-          <input id="sendText" placeholder="发送内容" spellcheck="false" aria-label="发送内容" aria-describedby="sendSize" maxlength="65536">
+          <!-- Keep room for a final surrogate pair beyond 64 KiB. send.js must see overflow before submission. -->
+          <input id="sendText" placeholder="发送内容" spellcheck="false" aria-label="发送内容" aria-describedby="sendSize" maxlength="65538">
           <button type="button" id="sendSize" class="muted" title="预览发送字节" aria-haspopup="dialog"></button>
           <button type="button" id="history" title="收藏与发送历史  ↑ ↓" data-icon="history" class="icon" aria-label="收藏与发送历史"></button>
         </div>
