@@ -23,7 +23,9 @@ type Line struct {
 	Level     string    `json:"level"`
 	Continued bool      `json:"continued"`
 	Highlight bool      `json:"highlight"`
-	Codec     TextCodec `json:"-"` // Retained lines can belong to an earlier session.
+	Codec     TextCodec `json:"-"`                  // Retained lines can belong to an earlier session.
+	HasDelta  bool      `json:"hasDelta,omitempty"` // Zero milliseconds is valid only with HasDelta.
+	DeltaMS   uint32    `json:"deltaMs,omitempty"`
 	Trigger   uint64    `json:"trigger,omitempty"`
 	Gap       uint64    `json:"gap,omitempty"`
 	Session   string    `json:"session,omitempty"`

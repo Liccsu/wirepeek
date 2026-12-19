@@ -382,3 +382,57 @@ func TestLiveRetryToggleAndSessionBoundary(t *testing.T) {
 		t.Fatalf("cross-session capture: %+v %v", c, err)
 	}
 }
+
+func TestAdjacentReadIntervals(t *testing.T) {
+	e := New()
+	defer e.Close()
+	first := time.Date(2026, 12, 18, 23, 59, 59, 990000000, time.UTC)
+	later := first.Add(25 * time.Millisecond)
+	e.input <- packet{boundary: "start", meta: map[string]string{"transport": "rtt"}}
+	e.input <- packet{data: []byte("start\nHard"), received: first}
+	e.input <- packet{data: []byte("Fault\nstack\n"), received: later}
+	e.input <- packet{data: []byte("after gap\n"), received: later, gap: 9}
+	e.input <- packet{data: []byte("after reset\n"), received: later, reset: 1}
+	e.input <- packet{boundary: "new", meta: map[string]string{"transport": "serial"}}
+	e.input <- packet{data: []byte("next\n"), received: later}
+	e.input <- packet{data: []byte("backwards\n"), received: first}
+	lines := feed(t, e, []byte("file\nfile\n")).Lines
+	if len(lines) != 9 {
+		t.Fatal(lines)
+	}
+	for i, l := range lines {
+		if l.HasDelta != (i == 1 || i == 2) || (i == 1 && l.DeltaMS != 25) || (i == 2 && l.DeltaMS != 0) {
+			t.Fatal(i, l)
+		}
+	}
+	c, err := e.Capture(1)
+	if err != nil || len(c.Lines) < 2 || !c.Lines[1].HasDelta || c.Lines[1].DeltaMS != 25 {
+		t.Fatal(c, err)
+	}
+	page, err := e.Search(Query{Text: "HardFault"})
+	if err != nil || len(page.Lines) != 1 || page.Lines[0].DeltaMS != 25 {
+		t.Fatal(page, err)
+	}
+	e.input <- packet{data: []byte("before clear\n"), received: first}
+	if err := e.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	e.input <- packet{data: []byte("after clear\n"), received: later}
+	if got := feed(t, e, nil).Lines; len(got) != 1 || got[0].HasDelta {
+		t.Fatal(got)
+	}
+}
+
+func TestReadIntervalLimit(t *testing.T) {
+	const maxMS = 1<<32 - 1
+	w := worker{received: time.Unix(1, 0)}
+	w.line(nil, false)
+	w.received = w.received.Add(maxMS * time.Millisecond)
+	if l := w.line(nil, false); !l.HasDelta || l.DeltaMS != maxMS {
+		t.Fatal(l)
+	}
+	w.received = w.received.Add((maxMS + 1) * time.Millisecond)
+	if l := w.line(nil, false); l.HasDelta {
+		t.Fatal("wrapped interval", l)
+	}
+}

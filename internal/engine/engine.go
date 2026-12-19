@@ -81,6 +81,7 @@ type worker struct {
 	reset               uint64
 	nextSession         string
 	received            time.Time
+	previousLine        time.Time
 	stamp               string
 	meta                map[string]string
 	highlights          []*regexp.Regexp
@@ -91,6 +92,7 @@ func newLogRing() *stream.Ring { return stream.NewRing(10000, 16<<20) }
 func (w *worker) clear(reason string) {
 	w.linkEnd = ""
 	w.ring = newLogRing()
+	w.previousLine = time.Time{}
 	w.framer = stream.Framer{Codec: w.framer.Codec}
 	w.detector.Boundary(reason)
 	w.nextGap, w.nextSession = 0, ""
@@ -105,6 +107,14 @@ func (w *worker) line(b []byte, continued bool) stream.Line {
 	}
 	l := w.framer.Codec.MakeLineAt(w.seq, b, continued, w.stamp)
 	l.Gap, l.Session = w.nextGap, w.nextSession
+	// Use the read completing each line, never the formatted wall clock.
+	// Fit the interval in existing header padding. Omit overlong spans.
+	if l.Gap == 0 && l.Session == "" && !w.previousLine.IsZero() && !w.received.IsZero() && !w.received.Before(w.previousLine) {
+		if ms := w.received.Sub(w.previousLine).Milliseconds(); ms <= int64(^uint32(0)) {
+			l.HasDelta, l.DeltaMS = true, uint32(ms)
+		}
+	}
+	w.previousLine = w.received
 	w.nextGap, w.nextSession = 0, ""
 	return l
 }
@@ -914,6 +924,7 @@ func (e *Engine) process() {
 				}
 				w.framer.Flush(emit)
 				w.detector.Boundary(p.boundary)
+				w.previousLine = time.Time{}
 				if p.meta != nil {
 					w.detector.SetTimed(p.timed)
 					// Config.Validate checked this before the link opened.
