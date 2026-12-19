@@ -1,4 +1,4 @@
-import { capturePage } from './capture-page.js';
+import { capturePage, capturePageIndex } from './capture-page.js';
 import { $, call, click, element, notify, on, prefs, pressed, report, save, text } from './ui.js';
 import { panel } from './panels.js';
 import { readingPosition } from './reading.js';
@@ -32,6 +32,7 @@ function displayRules() {
   $('ruleList').replaceChildren(...prefs.rules.map((r) => element('div', r.name)));
 }
 function locate() {
+  $('snapshot').querySelector('.anchor')?.classList.remove('anchor');
   reading.center($('snapshot').querySelector('.trigger'), 0.42);
 }
 const explain = (reason) =>
@@ -67,6 +68,30 @@ function coverage(c) {
 const span = (ms) => (ms == null ? '—' : `${ms} ms`);
 const readSpan = (c) => `主机接收跨度 · 前 ${span(c.beforeMs)} · 后 ${span(c.afterMs)}`;
 
+function showRegisters(c, isNew) {
+  const hints = c.registerHints || [];
+  const panel = $('registerPanel');
+  panel.hidden = !hints.length;
+  if (isNew) panel.open = false;
+  $('registerLimit').hidden = !c.moreRegisters;
+  $('registerList').replaceChildren(...hints.map(({ name, value, lineId }) => {
+    const entry = element('button', `${name} ${value} · 第 ${lineId} 行`, 'subtle');
+    entry.onclick = () => {
+      if (detail !== c || selected !== c.id) return;
+      const index = c.lines.findIndex(line => line.id === lineId);
+      if (index < 0) return;
+      detailPage = capturePageIndex(c, index);
+      renderPage(true);
+      const row = $('snapshot').querySelector(`[data-line="${lineId}"]`);
+      if (row) {
+        row.classList.add('anchor');
+        reading.center(row);
+      }
+    };
+    return entry;
+  }));
+}
+
 function show(c) {
   const isNew = detail?.id !== c.id;
   detail = c;
@@ -95,6 +120,7 @@ function show(c) {
   text('triggerLine', `第 ${c.triggerId} 行`);
   text('reason', reason);
   $('reason').hidden = !reason;
+  showRegisters(c, isNew);
   if (isNew) detailPage = 0;
   renderPage(isNew);
   if (isNew) locate();
@@ -118,6 +144,7 @@ function renderPage(reset) {
       undefined,
       line.id === c.triggerId ? 'evidence-line trigger' : 'evidence-line'
     );
+    row.dataset.line = line.id;
     row.append(element('span', line.id), document.createTextNode(line.text));
     list.append(row);
   }

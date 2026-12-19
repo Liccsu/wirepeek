@@ -511,3 +511,27 @@ test('buffer coverage shows only a contiguous timed suffix, including zero', () 
   assert.doesNotMatch(show(1, 0), /跨度|行跨/);
   assert.doesNotMatch(show(0), /ms| s|NaN/);
 });
+
+test('register hints link to original lines and disappear on capture replacement', async () => {
+  const c = capture(160);
+  c.registerHints = [{ lineId: 103, name: 'BFAR', value: '0x4000390C' }];
+  await publish(c);
+  assert.equal($('registerPanel').hidden, false);
+  assert.match($('registerList').firstChild.textContent, /BFAR.*0x4000390C.*103/);
+  await publish(capture(161));
+  assert.equal($('registerPanel').hidden, true);
+  assert.equal($('registerList').childElementCount, 0);
+});
+
+test('a register on the next page links to the evidence, then returns to the trigger', async () => {
+  const c = capture(162, 30, 300);
+  c.registerHints = [{ lineId: 303, name: 'LR', value: '0xA' }];
+  await publish(c);
+  const snapshot = $('snapshot');
+  assert.equal(snapshot.firstChild.dataset.line, 1);
+  $('registerList').firstChild.onclick();
+  assert.equal(snapshot.firstChild.dataset.line, 302);
+  assert.equal(snapshot.children[1].dataset.line, 303);
+  $('locate').click();
+  assert.equal(snapshot.firstChild.dataset.line, 1);
+});

@@ -434,6 +434,9 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 .context-label .row { gap: 0 }
 #locate { color: var(--error); padding-inline: 4px; font-weight: 600 }
 .evidence { overflow: hidden; border-radius: 12px; border: 1px solid var(--border); margin-inline: 9px }
+#registerPanel { margin-top: 8px; font-size: .8125rem }
+#registerList button { width: 100%; justify-content: flex-start; font: .75rem var(--mono) }
+.evidence-line.anchor { outline: 1px solid var(--accent); outline-offset: -1px }
 #snapshot { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; padding: 8px 0; font: .8125rem/1.55 var(--mono); background: var(--canvas); font-variant-ligatures: none; border-radius: inherit }
 .evidence-line { display: grid; grid-template-columns: var(--gutter, 5ch) minmax(0,1fr); gap: 10px; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid transparent; padding: 2px 8px 2px 1px; color: var(--secondary) }
 .evidence-line span { text-align: right; color: var(--muted); -webkit-user-select: none; user-select: none }

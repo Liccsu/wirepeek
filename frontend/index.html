@@ -269,6 +269,12 @@
           <div class="between muted"><span id="beforeCount"></span><span id="afterCount"></span></div>
           <div id="captureSpan" class="hint" hidden></div>
           <p id="reason" class="hint" hidden></p>
+          <details id="registerPanel" hidden>
+            <summary>寄存器线索</summary>
+            <p class="hint">仅提取触发行及随后 30 段的文本，未核验固件。点击定位原行。</p>
+            <div id="registerList"></div>
+            <p class="hint" id="registerLimit" hidden>仅列出前 16 项。</p>
+          </details>
         </div>
         <div class="between context-label">
           <button id="locate" class="subtle" title="定位触发行" data-icon="crosshair"><span id="triggerLine"></span></button>

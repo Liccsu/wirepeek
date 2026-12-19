@@ -265,22 +265,25 @@ type compiledRule struct {
 	builtin bool
 }
 type Capture struct {
-	ID          uint64            `json:"id"`
-	Rule        string            `json:"rule"`
-	TriggeredAt string            `json:"triggeredAt"`
-	TriggerID   uint64            `json:"triggerId"`
-	Lines       []Line            `json:"lines"`
-	Before      int               `json:"before"`
-	After       int               `json:"after"`
-	Complete    bool              `json:"complete"`
-	Reason      string            `json:"reason"`
-	Metadata    map[string]string `json:"metadata"`
-	BeforeMS    *int64            `json:"beforeMs,omitempty"`
-	AfterMS     *int64            `json:"afterMs,omitempty"`
+	RegisterHints []RegisterHint    `json:"registerHints,omitempty"`
+	MoreRegisters bool              `json:"moreRegisters,omitempty"`
+	ID            uint64            `json:"id"`
+	Rule          string            `json:"rule"`
+	TriggeredAt   string            `json:"triggeredAt"`
+	TriggerID     uint64            `json:"triggerId"`
+	Lines         []Line            `json:"lines"`
+	Before        int               `json:"before"`
+	After         int               `json:"after"`
+	Complete      bool              `json:"complete"`
+	Reason        string            `json:"reason"`
+	Metadata      map[string]string `json:"metadata"`
+	BeforeMS      *int64            `json:"beforeMs,omitempty"`
+	AfterMS       *int64            `json:"afterMs,omitempty"`
 
 	Timed        bool   `json:"timed,omitempty"`
 	BeforeReason string `json:"beforeReason,omitempty"`
 
+	triggerContinued                 bool // Previous fragment may already have expired from a timed window.
 	afterBytes                       int
 	firstRead, triggerRead, lastRead time.Time
 }
@@ -370,7 +373,7 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 			}
 			c := &Capture{
 				ID: d.next, Rule: name, TriggeredAt: triggeredAt, TriggerID: l.ID,
-				Timed: d.timed != nil, BeforeReason: reason,
+				Timed: d.timed != nil, BeforeReason: reason, triggerContinued: d.tail != "",
 				Before: len(before), Lines: append(before, l), Metadata: meta, triggerRead: received,
 			}
 			if c.Before > 0 {
