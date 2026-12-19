@@ -19,8 +19,21 @@ type PageOptions struct {
 	Limit      int    `json:"limit,omitempty" jsonschema:"1..200, default 50"`
 	IncludeHex bool   `json:"includeHex,omitempty" jsonschema:"Include raw bytes as hex"`
 }
-type searchInput struct {
+
+// SearchPattern keeps inverse filters out of wait and write assertions.
+type SearchPattern struct {
 	Pattern
+	Exclude bool `json:"exclude,omitempty" jsonschema:"Keep lines NOT matching the text or regex. Incompatible with hex."`
+}
+
+func (s SearchPattern) query() engine.Query {
+	q := s.Pattern.query()
+	q.Exclude = s.Exclude
+	return q
+}
+
+type searchInput struct {
+	SearchPattern
 	PageOptions
 }
 
@@ -119,7 +132,7 @@ func (s *service) logs() {
 	tool(s, "read_logs", "Read retained lines in order. Default is the tail. Page with before, after or around, and keep until fixed. See get_log_stats for partial bytes.", read, func(_ context.Context, in PageOptions) (any, error) {
 		return s.read(in, engine.Query{})
 	})
-	tool(s, "search_logs", "Search retained lines by literal, regex or byte-aligned hex. Returns matching line count, page offset, lines, upper ID, scanned lines and buffer evictions. Evicted lines are not searched.", read, func(_ context.Context, in searchInput) (any, error) {
+	tool(s, "search_logs", "Search retained lines by literal, regex or byte-aligned hex. Returns result line count (retained nonmatches when exclude=true), page offset, lines, upper ID, scanned lines and buffer evictions. Evicted lines are not searched.", read, func(_ context.Context, in searchInput) (any, error) {
 		if in.Text == "" {
 			return nil, fmt.Errorf("empty search: use read_logs")
 		}

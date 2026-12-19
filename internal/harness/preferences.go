@@ -68,17 +68,18 @@ type saveProfileInput struct {
 // ViewRequest contains only declared presentation operations. There is no
 // script evaluation or generic invocation of methods on the desktop bridge.
 type ViewRequest struct {
-	Format      string   `json:"format,omitempty" jsonschema:"ascii or hex"`
-	Follow      *bool    `json:"follow,omitempty" jsonschema:"True resumes live display, false freezes it"`
-	Connections *bool    `json:"connections,omitempty"`
-	Inspector   *bool    `json:"inspector,omitempty"`
-	CaptureID   uint64   `json:"captureId,omitempty" jsonschema:"Open this capture in the terminal"`
-	LineID      uint64   `json:"lineId,omitempty" jsonschema:"Pause and center the terminal on this retained line ID"`
-	Search      *Pattern `json:"search,omitempty" jsonschema:"Show matching logs. Sets the view format and pauses live display. Use follow=true to clear."`
-	SendMode    string   `json:"sendMode,omitempty" jsonschema:"Desktop send bar only. ascii (UTF-8), gbk, gb18030 or hex. Does not transmit."`
-	Ending      string   `json:"ending,omitempty" jsonschema:"Desktop send bar only. raw, lf or crlf."`
+	Format      string         `json:"format,omitempty" jsonschema:"ascii or hex"`
+	Follow      *bool          `json:"follow,omitempty" jsonschema:"True resumes live display, false freezes it"`
+	Connections *bool          `json:"connections,omitempty"`
+	Inspector   *bool          `json:"inspector,omitempty"`
+	CaptureID   uint64         `json:"captureId,omitempty" jsonschema:"Open this capture in the terminal"`
+	LineID      uint64         `json:"lineId,omitempty" jsonschema:"Pause and center the terminal on this retained line ID"`
+	Search      *SearchPattern `json:"search,omitempty" jsonschema:"Show matching logs. Sets the view format and pauses live display. Use follow=true to clear."`
+	SendMode    string         `json:"sendMode,omitempty" jsonschema:"Desktop send bar only. ascii (UTF-8), gbk, gb18030 or hex. Does not transmit."`
+	Ending      string         `json:"ending,omitempty" jsonschema:"Desktop send bar only. raw, lf or crlf."`
 }
 type ViewState struct {
+	Exclude     bool   `json:"exclude"`
 	Format      string `json:"format"`
 	Follow      bool   `json:"follow"`
 	Connections bool   `json:"connections"`
@@ -110,7 +111,7 @@ func (in *ViewRequest) validate() error {
 		return fmt.Errorf("viewing a capture, line or search pauses the view")
 	}
 	if in.Search != nil {
-		if err := engine.ValidateMatch(in.Search.query()); err != nil {
+		if err := engine.ValidateSearch(in.Search.query()); err != nil {
 			return err
 		}
 		format := "ascii"

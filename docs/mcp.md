@@ -120,6 +120,7 @@ Linux 上，桌面刷新串口和 MCP `list_ports` 只读取 `/dev` 的目录信
 
 - `get_log_stats.partialRule` 是界面最近一次刷新的尾行预警，可能被后续字节撤销。确认故障请以 `list_captures` 或 `wait_for_capture` 的结果为准。
 - 默认内置词允许跨续段匹配。自定义正则仍按单段匹配。默认 Watchdog 采集中重复触发会增加 `suppressed`。
+- `search_logs` 与 `set_view.search` 支持 `{"text":"^DEBUG","regex":true,"exclude":true}`。排除匹配文本或正则的行，`count` 或视图的 `matches` 表示保留的行数，`scanned` 仍为扫描总行数。HEX、等待与发送断言不支持排除。
 - `search_logs` 的 Hex 匹配可跨连续的行和续段，遇到接收缺口、连接分界或目标复位会中断。一次匹配覆盖两行时 `count` 计两行。
 - 多段录制需保留 RAW 和同名追加 `.wpidx` 的索引。停止录制时 `index` 给出索引文件名，回放后 `status.indexState` 标注 `verified` 或 `absent`。仅复制 RAW 时按单段处理。打开带索引的录制先校验长度、边界和 SHA-256，失败返回 `RAW_INDEX` 并保留原缓冲。
 

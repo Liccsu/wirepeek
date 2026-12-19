@@ -203,6 +203,7 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
 }
 .find input:focus, .send-input input:focus { outline: none }
 .find .icon { width: max(27px, 1.6rem); height: max(27px, 1.6rem); border-radius: 7px; color: var(--muted) }
+#exclude { width: auto; padding-inline: 5px; font-size: .75rem; white-space: nowrap }
 .find .icon[aria-pressed=true] { color: var(--on-fill); background: var(--fill) }
 .find:focus-within kbd, #filter:not(:placeholder-shown) ~ kbd { display: none }
 .find:has([aria-invalid=true]), #sendForm:has(#sendText:invalid) { border-color: var(--error) }

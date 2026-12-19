@@ -36,3 +36,15 @@ func TestOfflineSearchScope(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestExcludeScope(t *testing.T) {
+	f := start(t, options(t))
+	f.call("open_example", nil)
+	hits := f.call("search_logs", fields{"text": "HardFault"})
+	rest := f.call("search_logs", fields{"text": "HardFault", "exclude": true})
+	if hits["count"].(float64)+rest["count"].(float64) != hits["scanned"] || rest["scanned"] != hits["scanned"] {
+		t.Fatal(hits["count"], rest["count"])
+	}
+	f.fail("search_logs", fields{"text": "0A", "hex": true, "exclude": true}, "HEX")
+	f.fail("wait_for_log", fields{"text": "HardFault", "exclude": true}, "exclude")
+}

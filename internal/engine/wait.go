@@ -142,6 +142,9 @@ func ValidateMatch(q Query) error {
 }
 
 func matchPattern(q Query) (lineMatcher, error) {
+	if q.Exclude {
+		return lineMatcher{}, fmt.Errorf("exclude is only valid for log searches")
+	}
 	if q.Text == "" {
 		return lineMatcher{}, fmt.Errorf("non-empty match text required")
 	}

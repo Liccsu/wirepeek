@@ -127,7 +127,7 @@ export function updateEmpty() {
   $('empty').hidden = !empty;
   if (!empty) return;
   if (paused) {
-    text('emptyTitle', page ? '缓冲区内无匹配' : '显示已暂停');
+    text('emptyTitle', page?.query?.exclude ? '排除后无剩余行' : page ? '缓冲区内无匹配' : '显示已暂停');
     text('emptyText', page?.evicted
       ? '已移出的 ' + number(page.evicted) + ' 行不在搜索范围内。'
       : page ? '修改搜索条件，或按 Esc 查看最新日志。' : '按 Esc 查看最新日志。');
@@ -210,7 +210,9 @@ function pagination() {
   }
   let label = n ? `第 ${number(first)}–${number(last)} 行` : '0 行';
   if (page && $('filter').value)
-    label = n ? `匹配 ${number(offset + 1)}–${number(offset + n)} / ${number(count)} 行` : '0 条匹配';
+    label = page.query.exclude
+      ? `保留 ${n ? number(offset + 1) + '–' + number(offset + n) + ' / ' : ''}${number(count)} 行`
+      : n ? `匹配 ${number(offset + 1)}–${number(offset + n)} / ${number(count)} 行` : '0 条匹配';
   text('pageStatus', label);
 }
 function updatePausedLines() {
@@ -251,6 +253,7 @@ export function resume() {
   text('logTitle', '终端');
   $('filter').value = '';
   $('filter').disabled = false;
+  press('exclude', false);
   text('pauseLabel', '暂停');
   icon($('pause'), 'pause');
   press('pause', false);
@@ -284,6 +287,7 @@ export async function applyView({ format: next, follow, search, lineId }) {
       $('filter').value = search.text;
       press('regex', !!search.regex);
       press('case', !!search.case);
+      press('exclude', !!search.exclude);
     }
     pause('正在回看历史日志', start);
     showPage(result, q, sequence, 0);
@@ -299,6 +303,7 @@ export function terminalState() {
     follow: !paused,
     captureId: snapshot?.id || 0,
     filter: $('filter').value,
+    exclude: !!page?.query?.exclude,
     regex: mode !== 'hex' && pressed('regex'),
     case: pressed('case'),
     lineId: Number($('rows').querySelector('.anchor')?.dataset.line || 0),
@@ -379,6 +384,7 @@ function scheduleSearch(cursor = {}, delay = 0, step = 0) {
   const serial = ++sequence;
   const q = {
     text: query,
+    exclude: !!query && mode !== 'hex' && pressed('exclude'),
     hex: mode === 'hex',
     regex: mode !== 'hex' && pressed('regex'),
     case: pressed('case'),
@@ -431,7 +437,10 @@ function showPage(result, q, serial, step) {
   log.scrollTop = q.after || q.text ? 0 : log.scrollHeight;
   if (q.around) locate(q.around);
   if (q.text) {
-    text('reviewText', searchScope(page) + (lines.length ? ' · F3 跳转匹配行' : ' · 0 条匹配'));
+    const hint = q.exclude
+      ? (lines.length ? 'F3 跳转保留行' : '保留 0 行')
+      : (lines.length ? 'F3 跳转匹配行' : '0 条匹配');
+    text('reviewText', (q.exclude ? '已排除匹配行 · ' : '') + searchScope(page) + ' · ' + hint);
     if (step) moveMatch(step);
   }
 }
@@ -453,7 +462,7 @@ function moveMatch(step) {
   locate(lines[next].id);
   text(
     'reviewText',
-    '匹配 ' + number(page.offset + next + 1) + ' / ' + number(page.count) + ' · 按 Enter 查看上下文'
+    (page.query.exclude ? '排除后保留 ' : '匹配 ') + number(page.offset + next + 1) + ' / ' + number(page.count) + ' · 按 Enter 查看上下文'
   );
 }
 
@@ -461,7 +470,8 @@ function format(next) {
   if (mode === next) return;
   mode = next;
   selectSegment($(mode));
-  $('case').hidden = $('regex').hidden = mode === 'hex';
+  $('exclude').hidden = $('case').hidden = $('regex').hidden = mode === 'hex';
+  if (mode === 'hex') press('exclude', false);
   $('filter').placeholder = mode === 'hex' ? '搜索字节，如 0D 0A' : '搜索日志';
   if ($('filter').value) scheduleSearch();
   const anchor = $('rows').querySelector('.anchor')?.dataset.line;
@@ -572,6 +582,7 @@ export function initTerminal() {
     const around = +e.target.dataset.context;
     if (!around) return;
     $('filter').value = '';
+    press('exclude', false);
     scheduleSearch({ around, until: page.until });
     log.focus({ preventScroll: true });
   });
@@ -584,7 +595,7 @@ export function initTerminal() {
       resume();
     }
   });
-  for (const id of ['case', 'regex']) {
+  for (const id of ['case', 'regex', 'exclude']) {
     click(id, () => {
       press(id, !pressed(id));
       if ($('filter').value) scheduleSearch();
