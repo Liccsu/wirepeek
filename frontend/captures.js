@@ -73,8 +73,9 @@ let resolvedHash = '';
 let fileBusy = false;
 let sourceButtons = [];
 
-function sourceButton(c, index, digest) {
-  const label = '选择源码核对版本';
+const checkLabel = '选择源码核对版本';
+function sourceButton(c, index, digest, checkButton) {
+  const label = checkButton ? '选择源码并在 VS Code 定位…' : checkLabel;
   const button = element('button', label, 'subtle');
   sourceButtons.push(button);
   const current = () => detail === c && selected === c.id && resolvedHash === digest && sourceButtons.includes(button);
@@ -84,6 +85,12 @@ function sourceButton(c, index, digest) {
     button.textContent = label;
     updateAnnotationActions();
     try {
+      if (checkButton) {
+        checkButton.textContent = checkLabel;
+        const sent = await call('OpenSource', c.id, digest, index);
+        if (current() && sent) notify('已向系统发送 VS Code 定位请求');
+        return;
+      }
       const state = await call('CheckSource', c.id, digest, index);
       if (!current() || !state) return;
       const result = state === 'equal' ? '校验值一致' : state === 'different' ? '校验值不同' : '无法核对版本';
@@ -186,7 +193,8 @@ function showRegisters(c, isNew, firmware) {
         : match?.status === 'ambiguous' ? '多个候选，无法唯一定位' : '未匹配到 Thumb 函数';
       const nodes = [entry, element('p', label, 'hint')];
       if (resolvedHash && match?.status === 'matched' && match.source) {
-        nodes.push(sourceButton(c, index - 1, resolvedHash));
+        const check = sourceButton(c, index - 1, resolvedHash);
+        nodes.push(check, sourceButton(c, index - 1, resolvedHash, check));
       }
       return nodes;
     }

@@ -79,7 +79,11 @@ func (t *Terminal) chooseFirmware(ctx context.Context, c stream.Capture, choose 
 
 // CheckSource takes only a candidate index and the selection key from the UI.
 func (t *Terminal) CheckSource(ctx context.Context, id uint64, digest string, index int) (string, error) {
-	return t.selectSource(ctx, id, digest, index, func() (string, error) {
+	return t.selectSource(ctx, id, digest, index, sourcePicker(ctx))
+}
+
+func sourcePicker(ctx context.Context) func() (string, error) {
+	return func() (string, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "选择同名源码文件核对版本（最大 4 MiB）"})
 		if err != nil {
 			return "", errors.New("无法选择源码文件")
@@ -88,7 +92,7 @@ func (t *Terminal) CheckSource(ctx context.Context, id uint64, digest string, in
 			return "", nil
 		}
 		return paths[0], nil
-	})
+	}
 }
 
 func (t *Terminal) selectSource(ctx context.Context, id uint64, digest string, index int, choose func() (string, error)) (string, error) {
@@ -96,11 +100,7 @@ func (t *Terminal) selectSource(ctx context.Context, id uint64, digest string, i
 		return "", errors.New("固件操作尚未结束")
 	}
 	defer t.firmwareBusy.Store(false)
-	a := t.annotations
-	if a == nil || a.CaptureID != id || a.digest != digest || index < 0 || index >= len(t.sources) || index >= len(a.Rows) || a.Rows[index].SourceLine == 0 {
-		return "", errors.New("定位结果已变更，请重新选择固件")
-	}
-	if err := ctx.Err(); err != nil {
+	if err := t.validateSource(ctx, id, digest, index); err != nil {
 		return "", err
 	}
 	path, err := choose()
@@ -110,4 +110,13 @@ func (t *Terminal) selectSource(ctx context.Context, id uint64, digest string, i
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	return t.sources[index].CheckSource(ctx, path)
+}
+
+// Called with firmwareBusy held.
+func (t *Terminal) validateSource(ctx context.Context, id uint64, digest string, index int) error {
+	a := t.annotations
+	if a == nil || a.CaptureID != id || a.digest != digest || index < 0 || index >= len(t.sources) || index >= len(a.Rows) || a.Rows[index].SourceLine == 0 {
+		return errors.New("定位结果已变更，请重新选择固件")
+	}
+	return ctx.Err()
 }
