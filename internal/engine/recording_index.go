@@ -97,9 +97,13 @@ func readIndex(name string, stat func(string) (os.FileInfo, error), open func(st
 	return b, nil
 }
 
-// Verify before clearing the previous logs. No unverified offset reaches the
-// framer. Large recordings are hashed on the cancellable file worker.
-func verifyIndex(ctx context.Context, f io.ReaderAt, size int64, idx []byte) (replayEntries, error) {
+// indexLayout validates framing and offsets only. No result may leave the
+// reader until the digest over the same RAW bytes and index has passed.
+func indexLayout(size int64, idx []byte) (replayEntries, error) {
+	n := len(idx) - len(indexMagic) - 8 - sha256.Size
+	if size < 0 || n < entrySize || n%entrySize != 0 || len(idx) > maxIndexSize || !bytes.HasPrefix(idx, []byte(indexMagic)) {
+		return nil, fmt.Errorf("invalid or unfinished index")
+	}
 	body := idx[:len(idx)-sha256.Size]
 	if binary.LittleEndian.Uint64(body[len(body)-8:]) != uint64(size) {
 		return nil, fmt.Errorf("RAW length mismatch")
@@ -112,6 +116,25 @@ func verifyIndex(ctx context.Context, f io.ReaderAt, size int64, idx []byte) (re
 			return nil, fmt.Errorf("invalid recording boundary at %d", offset)
 		}
 		prev = offset
+	}
+	return entries, nil
+}
+
+func checkIndexDigest(h hash.Hash, idx []byte) error {
+	end := len(idx) - sha256.Size
+	h.Write(idx[:end])
+	if !bytes.Equal(h.Sum(nil), idx[end:]) {
+		return fmt.Errorf("SHA-256 mismatch between RAW and index")
+	}
+	return nil
+}
+
+// Verify before clearing the previous logs. No unverified offset reaches the
+// framer. Large recordings are hashed on the cancellable file worker.
+func verifyIndex(ctx context.Context, f io.ReaderAt, size int64, idx []byte) (replayEntries, error) {
+	entries, err := indexLayout(size, idx)
+	if err != nil {
+		return nil, err
 	}
 	digest := sha256.New()
 	buf := make([]byte, 128<<10)
@@ -126,9 +149,8 @@ func verifyIndex(ctx context.Context, f io.ReaderAt, size int64, idx []byte) (re
 		digest.Write(buf[:n])
 		pos += int64(n)
 	}
-	digest.Write(body)
-	if !bytes.Equal(digest.Sum(nil), idx[len(body):]) {
-		return nil, fmt.Errorf("SHA-256 mismatch between RAW and index")
+	if err := checkIndexDigest(digest, idx); err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
