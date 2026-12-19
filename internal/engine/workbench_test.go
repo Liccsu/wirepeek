@@ -40,7 +40,7 @@ func TestIncrementalFramesRecoverAfterPauseClearAndLag(t *testing.T) {
 	}
 	feed(t, e, []byte(strings.Repeat("stack\n", 30)))
 	paused := e.Update(f.Version, 3, f.Epoch, true).Frame
-	if paused.Lines != nil || !paused.Captures[0].Complete || paused.Stats.Lines != 33 {
+	if paused.Lines != nil || !paused.Captures[0].Complete || paused.Stats.Lines != 33 || paused.LastID != 33 {
 		t.Fatal(paused)
 	}
 	feed(t, e, []byte(strings.Repeat("warn\n", 600)))
@@ -60,7 +60,7 @@ func TestIncrementalFramesRecoverAfterPauseClearAndLag(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := feed(t, e, []byte("new\n"))
-	if after.Partial != "" || len(after.Lines) != 1 || after.Lines[0].Text != "new" || len(after.Captures) != 1 {
+	if after.LastID != 634 || after.Partial != "" || len(after.Lines) != 1 || after.Lines[0].Text != "new" || len(after.Captures) != 1 {
 		t.Fatal(after)
 	}
 }

@@ -225,7 +225,8 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
 #targetState { white-space: pre-wrap; max-height: 80px }
 #targetState, #reviewBar { color: var(--warn); background: var(--warn-bg) }
 #reviewBar { padding-block: 3px; padding-right: 4px; flex: none }
-#resume { color: inherit; font-weight: 600 }
+#pausedLines { flex: none; margin-left: auto; font-variant-numeric: tabular-nums }
+#resume { flex: none; color: inherit; font-weight: 600 }
 #errorBox summary { color: inherit }
 #errorBox i:last-child { margin-left: auto }
 #errorBox pre { margin: 4px 0 6px }
