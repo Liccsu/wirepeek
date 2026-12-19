@@ -71,7 +71,8 @@ function updateSize() {
   const pending = transcode && !measured;
   const length = transcode ? measured?.length : (binary ? raw.length / 2 : bytes) + { raw: 0, lf: 1, crlf: 2 }[c.ending];
   const end = crc?.end ?? length;
-  const error = bytes > 65536 ? '超过 64 KiB'
+  const error = c.data.length > 65536 ? '超过 64 KiB，输入可能已截断，请重新输入'
+    : bytes > 65536 ? '超过 64 KiB'
     : measured?.error ? '编码失败'
     : binary && !/^(?:[a-f0-9]{2})*$/i.test(raw) ? 'HEX 格式错误'
       : length === 0 ? '内容为空'
