@@ -124,7 +124,7 @@ async function preview() {
   }
 }
 let profileName = '', profileTarget, generation = 0, saving = false;
-const activeProfile = () => prefs?.profiles.find((p) => p.name === profileName);
+export const activeProfile = () => prefs?.profiles?.find((p) => p.name === profileName);
 // Desktop drafts omit zero-value fields that Go adds on settings refresh.
 function targetKey(profile) {
   if (!profile) return;

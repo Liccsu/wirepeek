@@ -531,3 +531,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [实时图 CI](https://github.com/Liccsu/wirepeek/actions/runs/50452001696) 三端通过。点击图上横坐标选最近样本，实时图自动定格。“定位原行”从主缓冲查询，行号、原文和 HEX 一致才切换终端视图。过期、重开、选择变化均不替换当前视图。离线快照和冻结时间线在本页定位，使用通道及行号，保留原视图的 HEX 模式。
 
 独立审阅通过，补测不同通道同号且无主机时间的记录。Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 98 项、MCP 回环、八组边界和 Linux 打包通过。Chromium 模拟 IPC 三种宽度验证实时与冻结定位。未接硬件。下一步在用户显式选择后将字段、单位与阈值存入连接方案，保持 MCP 权限不变。
+
+### 2026-12-19　方案内保存绘图偏好
+
+[样本定位 CI](https://github.com/Liccsu/wirepeek/actions/runs/50452277519) 三端通过。主通道实时图内可明确保存字段、单位、阈值，载入对应连接方案后复用，也可单独移除。保存前验证格式和当前目标，旧工作区兼容，不写入样本和游标。MCP 不返回这些偏好，含绘图设置的方案由桌面管理，阻止远程覆盖和删除。
+
+独立审阅复现切换目标后沿用旧单位，已在远端链路变化时关闭实时图并在刷新前核对方案，复审通过。工作区与 MCP 定向竞态十轮、Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 99 项、MCP 回环、八组边界、Linux 打包及 Chromium 模拟 IPC 三种宽度通过。未接硬件。下一步从终端选中文字直接指定字段，支持暂停页定位，并处理含单位的数值。

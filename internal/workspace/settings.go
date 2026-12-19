@@ -27,6 +27,7 @@ type Command struct {
 }
 
 type Profile struct {
+	Plot     *Plot            `json:"plot,omitempty"`
 	Commands []Command        `json:"commands,omitempty"`
 	Name     string           `json:"name"`
 	Config   transport.Config `json:"config"`
@@ -89,6 +90,9 @@ func (s Settings) Validate() error {
 			return fmt.Errorf("连接名称为空、过长或重复")
 		}
 		seen[p.Name] = true
+		if p.Plot != nil && !p.Plot.valid() {
+			return fmt.Errorf("方案 %s 的绘图字段、单位或阈值无效", p.Name)
+		}
 		if len(p.Commands) > 32 {
 			return fmt.Errorf("每个方案最多收藏 32 条命令")
 		}

@@ -390,6 +390,12 @@
   </dialog>
   <dialog id="plotDialog" aria-labelledby="plotHeading">
     <div class="between"><h2 id="plotHeading">字段绘图</h2><div class="row"><button id="plotHold" hidden>定格</button><button data-close>返回原文</button></div></div>
+    <div id="plotProfile" class="row" hidden>
+      <span id="plotProfileName" class="hint"></span>
+      <button id="savePlot">保存绘图设置</button>
+      <button id="forgetPlot">移除设置</button>
+      <span id="plotMessage" role="status"></span>
+    </div>
     <div class="plot-fields">
       <label>数据来源<select id="plotLane"></select></label>
       <label>数值字段<input id="plotField" list="plotChoices" maxlength="48" autocomplete="off" spellcheck="false" placeholder="例如 temp"></label>
