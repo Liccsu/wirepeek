@@ -30,6 +30,11 @@
 #mcpButton[data-mode=control] { background-color: var(--warn-bg); color: var(--warn) }
 #mcpButton[data-attached=true] i { background: var(--success); border-color: var(--success) }
 #mcpButton[data-error=true] i { background: var(--error); border-color: var(--error) }
+#paletteQuery { margin: 12px 0 8px; width: 100% }
+#paletteList { max-height: 48vh; overflow: auto }
+#paletteList [role=option] { padding: 9px 12px; border-radius: 8px; cursor: pointer }
+#paletteList [role=option]:hover { background: var(--hover) }
+#paletteList [aria-selected=true] { background: var(--selected); color: var(--accent); outline: 1px solid currentColor; outline-offset: -1px }
 #mcpDialog { width: min(446px, 92vw) }
 #mcpDialog .hint { margin-top: 9px }
 #mcpSession { margin-top: 9px; min-height: 30px; line-height: 1.4; flex-wrap: wrap }
