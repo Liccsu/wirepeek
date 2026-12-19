@@ -1,3 +1,4 @@
+import { openPlot } from './plot.js';
 import { $, call, click, element, on, press, text } from './ui.js';
 import { clockDetails, label } from './clocks.js';
 import { capturePage } from './capture-page.js';
@@ -58,6 +59,17 @@ export function initOffline() {
     } finally {
       open.disabled = false;
     }
+  });
+  click('offlinePlot', () => {
+    if (!file) return;
+    const pageRows = capturePage(file,page).lines;
+    const index = file.lines.indexOf(pageRows[0]);
+    const partialStart = index > 0 ? file.lines[index - 1].continued :
+      file.metadata?.trigger_prefix_missing === 'true' || pageRows[0]?.id > 1;
+    const lines = pageRows.map(l => l.id === file.triggerId ? { ...l, trigger:file.id } : l);
+    const live = ['serial','tcp-client','tcp-server','rtt'].includes(file.metadata?.transport) && !file.metadata?.imported_at;
+    const triggerClock = live ? label(file.triggeredAt) : '';
+    openPlot([{ name:'离线快照 #' + file.id, lines, partialStart, triggerClock, triggerId:file.triggerId }]);
   });
   click('offlinePrev', () => { page--; render(false); });
   click('offlineNext', () => { page++; render(false); });

@@ -1,0 +1,95 @@
+import { $, click, on, text } from './ui.js';
+import { fields, numeric, plotSeries } from './plot-data.js';
+
+let lanes = [], series;
+const lane = () => lanes[Number($('plotLane').value)];
+const x = index => series.count === 1 ? 400 : 10 + 780 * index / (series.count - 1);
+const y = value => series.min === series.max ? 116 : 218 - 204 * ((value - series.min) / (series.max - series.min));
+const path = (name, d) => $(name).setAttribute('d', d);
+
+function clear(message) {
+  series = null;
+  for (const name of ['plotTrace','plotLimit','plotFaults','plotDots','plotHere']) path(name, '');
+  $('plotCursor').disabled = true;
+  text('plotStatus', message);
+  text('plotReading', '');
+}
+
+function read() {
+  const p = series?.points[Number($('plotCursor').value)];
+  if (!p) return;
+  const unit = $('plotUnit').value.trim();
+  const clock = p.time || (p.id === lane().triggerId && lane().triggerClock);
+  const at = clock ? '主机接收 ' + clock : '主机时间未知';
+  const row = lane().lines[p.index];
+  text('plotReading', ['行 ' + p.id, $('plotField').value.trim() + ' = ' + p.value + (unit ? ' ' + unit : ''),
+    at, row.gap && '缺失 ' + row.gap + ' B', row.trigger && '触发 #' + row.trigger].filter(Boolean).join(' · '));
+  path('plotHere', 'M' + x(p.index) + ' 4V228');
+}
+
+function draw() {
+  const name = $('plotField').value.trim();
+  const raw = $('plotThreshold').value.trim(), threshold = raw ? numeric(raw) : null;
+  if (raw && threshold === null) return clear('请输入有效的十进制阈值或留空');
+  const source = lane();
+  if (!source) return clear('');
+  series = plotSeries(source.lines, source.clocks, name, threshold, source.regression);
+  const { points, faults, min, max, count } = series;
+  if (!points.length) return clear('未找到可绘制的字段。支持 temp=23.5 或 speed: -2，跳过重复字段及分片。');
+  path('plotTrace', points.map(p => (p.join ? 'L' : 'M') + x(p.index) + ' ' + y(p.value)).join(''));
+  path('plotDots', points.map(p => 'M' + x(p.index) + ' ' + y(p.value) + 'h0').join(''));
+  path('plotFaults', faults.map(i => 'M' + x(i) + ' 4V228').join(''));
+  path('plotLimit', threshold === null ? '' : 'M10 ' + y(threshold) + 'H790');
+  text('plotStatus', ['行 ' + source.lines[0].id + ' – ' + source.lines.at(-1).id, points.length + ' 个样本 / ' + count + ' 行',
+    '纵轴 ' + min + ' 至 ' + max, '故障 ' + faults.length, source.partialStart && '首行前缀不明，已跳过', source.regression && '时钟回拨，仅显示散点'].filter(Boolean).join(' · '));
+  const cursor = $('plotCursor');
+  cursor.disabled = false;
+  cursor.max = String(points.length - 1);
+  cursor.value = cursor.max;
+  read();
+}
+
+function choose() {
+  const names = new Set();
+  const rows = lane().lines;
+  for (const [i,row] of rows.entries()) {
+    if (row.continued || rows[i-1]?.continued) continue;
+    for (const key of fields(row.text).keys()) {
+      names.add(key);
+      if (names.size >= 64) break;
+    }
+    if (names.size >= 64) break;
+  }
+  $('plotChoices').replaceChildren(...Array.from(names, n => new Option(n,n)));
+  $('plotField').value = names.values().next().value ?? '';
+  $('plotUnit').value = $('plotThreshold').value = '';
+  draw();
+}
+
+on('plotLane', 'change', choose);
+on('plotCursor', 'input', read);
+for (const id of ['plotThreshold','plotField','plotUnit']) on(id,'input', () => clear('点击绘图应用设置'));
+click('plotApply', draw);
+on('plotDialog','close', () => {
+  if ($('plotDialog').open) return;
+  lanes = [];
+  clear('');
+  $('plotChoices').replaceChildren();
+  $('plotLane').replaceChildren();
+  $('plotField').value = $('plotUnit').value = $('plotThreshold').value = '';
+});
+
+// The caller supplies one frozen tail per channel or a single offline page.
+export function openPlot(sources) {
+  lanes = sources.map(s => {
+    const lines = s.lines.slice(-400);
+    const cut = s.lines.length - lines.length;
+    const partial = cut ? s.lines[cut - 1].continued : s.partialStart;
+    if (partial && lines.length) lines[0] = { ...lines[0], text:'' };
+    return { ...s, lines, clocks:(s.clocks ?? []).slice(cut), partialStart:!!partial };
+  });
+  $('plotLane').replaceChildren(...lanes.map((s,i) => new Option(s.name,String(i))));
+  $('plotLane').value = String(Math.max(0, lanes.findIndex(s => s.lines.length)));
+  choose();
+  $('plotDialog').showModal();
+}

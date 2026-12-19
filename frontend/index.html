@@ -387,10 +387,29 @@
       <section><h3 id="extraName">附加通道</h3><div class="hint" id="extraStatus"></div><div class="hint" id="extraCounts"></div><pre tabindex="0" aria-label="附加通道日志" id="extraLog"></pre></section>
     </div>
   </dialog>
+  <dialog id="plotDialog" aria-labelledby="plotHeading">
+    <div class="between"><h2 id="plotHeading">字段绘图</h2><button data-close>返回原文</button></div>
+    <div class="plot-fields">
+      <label>数据来源<select id="plotLane"></select></label>
+      <label>数值字段<input id="plotField" list="plotChoices" maxlength="48" autocomplete="off" spellcheck="false" placeholder="例如 temp"></label>
+      <datalist id="plotChoices"></datalist>
+      <label>单位<input id="plotUnit" maxlength="16" placeholder="可选"></label>
+      <label>阈值<input id="plotThreshold" maxlength="64" placeholder="可选"></label>
+      <button id="plotApply" class="primary">绘图</button>
+    </div>
+    <p class="hint">横轴为行序。红色竖线标记故障，水平虚线表示阈值。缺口、换行分片、会话切换或缺少数值时断线。</p>
+    <div id="plotStatus" role="status"></div>
+    <svg id="plotGraph" viewBox="0 0 800 232" role="img" aria-label="按原始行序绘制的字段值" aria-describedby="plotStatus">
+      <path id="plotGrid" d="M10 14H790M10 65H790M10 116H790M10 167H790M10 218H790"/>
+      <path id="plotLimit"/><path id="plotTrace"/><path id="plotDots"/><path id="plotFaults"/><path id="plotHere"/>
+    </svg>
+    <input id="plotCursor" type="range" aria-label="选择样本" min="0" max="0" step="1">
+    <div id="plotReading" role="status"></div>
+  </dialog>
   <dialog id="timelineDialog" aria-labelledby="timelineHeading">
     <div class="between">
       <h2 id="timelineHeading">多通道时间线</h2>
-      <div class="row"><button id="timelineExport">导出联合记录</button><button id="timelineHex" aria-pressed="false">HEX</button><button data-close>返回实时分栏</button></div>
+      <div class="row"><button id="timelinePlot" aria-haspopup="dialog">字段绘图</button><button id="timelineExport">导出联合记录</button><button id="timelineHex" aria-pressed="false">HEX</button><button data-close>返回实时分栏</button></div>
     </div>
     <p class="hint">各路依次取样，接收仍在继续。按主机读完成时间排序，同刻不代表因果。每路最多 400 行，未完成的尾行不参与。待归属缺口与累计丢弃不能相加。</p>
     <p class="hint">导出的 JSON 包含附加通道地址、日志原文和原始 HEX，分享前请检查敏感信息。</p>
@@ -429,6 +448,7 @@
       <span class="muted" id="offlineRange" role="status"></span>
       <button id="offlineNext">下一页</button>
       <button id="offlineTrigger"></button>
+      <button id="offlinePlot" aria-haspopup="dialog">本页绘图</button>
       <button id="offlineHex" aria-pressed="false">HEX</button>
     </div>
     <div id="offlineRows" tabindex="0" role="region" aria-label="快照原文"></div>

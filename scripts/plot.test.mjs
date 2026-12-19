@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fields, plotSeries, numeric } from '../frontend/plot-data.js';
+
+test('parse exact unique finite decimal fields, not units, partial values or duplicate keys', () => {
+  const values = fields('t=7 temp: -1.5e2; a.b = +.3, bad=9V n=0x7 nan=NaN a=1 a=2 b=bad b=4');
+  assert.deepEqual([...values], [['t',7],['temp',-150],['a.b',0.3]]);
+  for (const s of ['1e999', '1e-999','Infinity','1.1e', '1_000','0xff','','9007199254740993'])
+    assert.equal(numeric(s), null, s);
+  assert.equal(numeric('-0.0'),-0);
+  assert.equal(fields('x=1 '.repeat(1024)).size,0);
+});
+
+test('bounded plots never draw across a gap, session, partial fragment, clock jump or missing value', () => {
+  const lines = Array.from({length:406},(_,i)=>({id:i+1,text:'v='+i}));
+  lines[8].gap=6;
+  lines[10].session='new device';
+  lines[12].continued=true;
+  lines[15].text='v=NaN';
+  lines[15].trigger=5;
+  lines[18].id=500;
+  const stamps = lines.map(()=> '2026-12-19T13:14:00.000000001Z');
+  const s = plotSeries(lines,stamps,'v',30);
+  assert.equal(s.count,400);
+  assert.equal(s.points[0].id,7);
+  assert.equal(s.points[0].time,stamps[6]);
+  assert.deepEqual(s.points.slice(0,12).map(p=>[p.id,p.join]),
+    [[7,false],[8,true],[9,false],[10,true],[11,false],[12,true],[15,false],[17,false],[18,true],[500,false],[20,false],[21,true]]);
+  assert.deepEqual(s.faults,[9]);
+  assert.equal(s.min,6);
+  assert.equal(s.max,405);
+  assert.equal(s.points.at(-1).value,405);
+  assert.equal(plotSeries(lines,stamps,'v',30,true).points.some(p=>p.join),false);
+});
+
+test('constant and unknown-time samples stay local and axes include the threshold',()=>{
+  const lines = [{id:1,text:'x=4',time:'legacy'},{id:2,text:'x=4'}];
+  const s = plotSeries(lines,[],'x',-5);
+  assert.deepEqual([s.min,s.max],[-5,4]);
+  assert.equal(s.points[0].time,'');
+  assert.equal(s.points[0].value,4);
+  assert.equal(plotSeries(lines,['0001-01-01T00:00:00Z'],'x',null).points[0].time,'');
+  assert.equal(plotSeries(lines,[],'y',null).points.length,0);
+});
+
+test('a missing value cannot hide the next field or a duplicate', () => {
+  assert.equal(fields('temp=1 other= temp=99').has('temp'),false);
+  assert.equal(fields('other= temp=99').get('temp'),99);
+  assert.equal(fields('other=  temp : 99').get('temp'),99);
+  assert.equal(fields('temp=  temp:3').has('temp'),false);
+});

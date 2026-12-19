@@ -1276,3 +1276,80 @@ test('joint capture closes safely during mark or freeze and reports canceled wai
     assert.ok(!$('timelineDialog').open);
   } finally { $('channelDialog').close(); }
 });
+
+test('offline field plots show values, threshold and fault marks without inventing host times', async t => {
+  const file=capture(64,2,3);
+  file.lines.forEach((line,i)=>{line.text='temp='+i;line.time='legacy';});
+  file.lines[2].gap=7;
+  t.mock.method(window.mygo,'call',async method=>{
+    assert.equal(method,'Terminal.OpenSnapshot');
+    return file;
+  });
+  await $('openSnapshot').click();
+  try {
+    await $('offlinePlot').click();
+    assert.ok($('plotDialog').open);
+    assert.equal($('plotField').value,'temp');
+    assert.equal($('plotCursor').max,'5');
+    assert.match($('plotFaults').d,/M/);
+    assert.equal($('plotTrace').d.match(/M/g).length,2);
+    $('plotThreshold').value='4';
+    $('plotUnit').value='°C';
+    await $('plotApply').click();
+    assert.match($('plotLimit').d,/M/);
+    assert.match($('plotReading').textContent,/5 °C.*主机时间未知/);
+    $('plotCursor').value='0';
+    await $('plotCursor').events.input();
+    assert.match($('plotReading').textContent,/0 °C/);
+    $('plotThreshold').value='NaN';
+    await $('plotApply').click();
+    assert.match($('plotStatus').textContent,/阈值/);
+    assert.equal($('plotTrace').d,'');
+  } finally { $('plotDialog').close(); $('offlineDialog').close(); }
+  assert.equal($('plotReading').textContent,'');
+});
+
+test('offline plots skip page-leading continuations, including a missing trigger prefix', async t => {
+  const file=capture(18,310,0);
+  file.lines.forEach((line,i)=>{line.text='v='+i;});
+  file.lines[300].continued=true;
+  file.lines[301].text='invalid=88';
+  file.lines[0].text='cut=13';
+  file.metadata={trigger_prefix_missing:'true'};
+  t.mock.method(window.mygo,'call',async method=>{
+    assert.equal(method,'Terminal.OpenSnapshot');
+    return file;
+  });
+  await $('openSnapshot').click();
+  try {
+    await $('offlinePlot').click();
+    assert.equal($('plotField').value,'v');
+    $('plotDialog').close();
+    await $('offlineNext').click();
+    await $('offlinePlot').click();
+    assert.equal($('plotField').value,'v');
+    assert.equal($('plotCursor').max,'8');
+    $('plotField').value='invalid';
+    await $('plotApply').click();
+    assert.equal($('plotTrace').d,'');
+  } finally { $('plotDialog').close(); $('offlineDialog').close(); }
+});
+
+test('offline plots attribute a host clock only to a live trigger and never to imported data', async t => {
+  const file=capture(12,1,0);
+  file.triggeredAt='2026-12-19T10:11:12.123456789Z';
+  file.metadata={transport:'tcp-client'};
+  for (const line of file.lines) line.text='temp=12';
+  t.mock.method(window.mygo,'call',async()=>file);
+  for (const imported of [false,true]) {
+    if (imported) file.metadata.imported_at='later';
+    await $('openSnapshot').click();
+    try {
+      await $('offlinePlot').click();
+      assert.match($('plotReading').textContent,/时间未知/);
+      $('plotCursor').value='0';
+      await $('plotCursor').events.input();
+      assert.equal($('plotReading').textContent.includes(file.triggeredAt),!imported);
+    } finally { $('plotDialog').close(); $('offlineDialog').close(); }
+  }
+});

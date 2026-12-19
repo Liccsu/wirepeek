@@ -491,3 +491,14 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 .joint-controls { flex-wrap: wrap; margin-bottom: 10px }
 #timelineTrigger { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 12vh; user-select: text; color: var(--error); font: .8125rem/1.6 var(--mono) }
 #timelineTrigger:empty { display: none }
+#plotDialog { width: min(900px, 96vw); max-height: 96vh }
+.plot-fields { display: grid; grid-template-columns: 1.3fr 1.5fr .7fr 1fr auto; gap: 9px; align-items: end; margin-block: 14px }
+.plot-fields label { min-width: 0 }
+#plotGraph { width: 100%; display: block; border-radius: var(--radius); background: var(--canvas); margin-block: 12px; fill: none; stroke: var(--accent); stroke-width: 2 }
+#plotGrid { stroke: var(--border); stroke-width: 1 }
+#plotDots { stroke-linecap: round; stroke-width: 5 }
+#plotLimit, #plotFaults { stroke: var(--error) }
+#plotLimit { stroke-dasharray: 8 5 }
+#plotHere { stroke: currentColor; stroke-dasharray: 3 5; stroke-width: 1.5 }
+#plotCursor { accent-color: var(--accent); width: 100% }
+#plotStatus, #plotReading { font: .8125rem/1.6 var(--mono); overflow-wrap: anywhere; user-select: text; margin-top: 8px }

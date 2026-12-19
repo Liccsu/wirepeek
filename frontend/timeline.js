@@ -1,3 +1,4 @@
+import { openPlot } from './plot.js';
 import { $, call, click, on, press, text } from './ui.js';
 
 // Keep the server's ordering and timestamp precision. Parsing with Date would
@@ -47,6 +48,14 @@ export function initTimeline() {
     text('timelineRows', rows.join('\n'));
   }
 
+  click('timelinePlot', () => {
+    if (!snapshot) return;
+    openPlot(snapshot.sample.Channels.map((c,i) => ({
+      name: i ? '附加 #' + snapshot.tabs[i-1].id : '主通道',
+      partialStart: c.Omitted > 0 || c.Evicted > 0 || c.Lines?.[0]?.id > 1,
+      lines: c.Lines ?? [], clocks: c.Received, regression: c.ClockRegression,
+    })));
+  });
   click('timelineHex', () => {
     hex = !hex;
     press('timelineHex', hex);
