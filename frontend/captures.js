@@ -118,7 +118,7 @@ function showRegisters(c, isNew, firmware) {
     if (firmware && code(name)) {
       const match = firmware.matches[index++];
       const label = match?.status === 'matched'
-        ? `候选函数 ${match.name} + 0x${match.offset.toString(16)}`
+        ? `候选函数 ${match.name} + 0x${match.offset.toString(16)}${match.source ? ' · ' + match.source : ''}`
         : match?.status === 'ambiguous' ? '多个候选，无法唯一定位' : '未匹配到 Thumb 函数';
       return [entry, element('p', label, 'hint')];
     }

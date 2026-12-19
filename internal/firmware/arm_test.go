@@ -35,7 +35,7 @@ func TestARMThumbLookup(t *testing.T) {
 	if err != nil || got.SHA256 != wantHash || len(got.Matches) != 5 {
 		t.Fatal(got, err)
 	}
-	for i, want := range []Match{{"handler", 4, "matched"}, {"handler", 14, "matched"}, {"second", 0, "matched"}, {"", 0, "unknown"}, {"", 0, "unknown"}} {
+	for i, want := range []Match{{Name: "handler", Offset: 4, Status: "matched"}, {Name: "handler", Offset: 14, Status: "matched"}, {Name: "second", Status: "matched"}, {Status: "unknown"}, {Status: "unknown"}} {
 		if got.Matches[i] != want {
 			t.Fatal(i, got.Matches[i])
 		}
