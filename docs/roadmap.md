@@ -579,3 +579,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [回环输入指纹 CI](https://github.com/Liccsu/wirepeek/actions/runs/50454925936) 的 macOS 与 Linux 通过，Windows 在新目录和打包回环两次报 startup / RuntimeError。暂缓归档合入。检查 CPython 3.13 的 Windows 路径 stat 与句柄 fstat，模拟创建时间与变更时间不同，复现同一文件被误判为已替换。现优先比较明确的创建时间，保留文件标识、大小和修改时间检查。旧版 Python 保留原字段，POSIX 仍比较变更时间。
 
 独立复审通过。本地 Python 10 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界和 Linux 打包通过。未接设备。下一步核对修复提交的 Windows 新目录和打包回环，再接续已暂存的本地归档改动。
+
+### 2026-12-19　显式打包回环证据
+
+[Windows 文件时钟修复 CI](https://github.com/Liccsu/wirepeek/actions/runs/50455377455) 三端通过。接续已审的归档改动。外部回环脚本可选 --archive，将本轮 RAW、会话索引与故障快照按固定文件名和大小上限写入 evidence.zip。清单记录结果、字节数及各文件 SHA-256，省略输出目录。原始内容仍可能含敏感信息。默认不开启，不自动传出或覆盖文件。
+
+独立审阅发现回放失败时已验证的记录可能丢失，改为校验后立即保留摘要，打包时复核。拒绝已核验文件缺失、替换、超限、多重链接及特殊文件，增加读前后和最终路径链接数检查，复审通过。Python 16 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界和 Linux 打包通过。实际缺失样例时包内仅有失败清单和原始 12 字节，正常包逐字节核对。未接硬件。下一步离线比较不同程序的回环报告，区分输入变化和结果变化。
