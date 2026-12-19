@@ -36,6 +36,7 @@ var appManifest []byte
 
 type Terminal struct {
 	firmwareBusy atomic.Bool
+	annotations  *annotationSummary // protected by firmwareBusy
 	symbols      firmware.Cache
 	core         *engine.Engine
 	desktop      *desktop

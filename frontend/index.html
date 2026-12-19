@@ -274,6 +274,8 @@
             <p class="hint">仅提取触发行及随后 30 段的文本，未核验固件。点击定位原行。</p>
             <button hidden id="resolveFirmware" class="subtle">选择 ELF / AXF 查找函数</button>
             <p hidden id="firmwareInfo" class="hint" role="status"></p>
+            <button hidden id="exportAnnotations" class="subtle" aria-describedby="annotationHint">导出去敏定位摘要</button>
+            <p hidden class="hint" id="annotationHint">保留快照号、日志行号、源码行号、PC/LR 标记、匹配状态、函数内偏移和标识比对状态。省略日志、地址、设备信息、指纹及名称。</p>
             <div id="registerList"></div>
             <p class="hint" id="registerLimit" hidden>仅列出前 16 项。</p>
           </details>
