@@ -231,6 +231,7 @@
         <button id="newer" class="icon" data-icon="arrow-down" title="下一页" aria-label="下一页"></button>
         <span id="pageStatus"></span>
         <span class="spacer"></span>
+        <button id="livePlot" class="subtle" title="主通道实时字段绘图" aria-haspopup="dialog">绘图</button>
         <button id="bookmarks" class="subtle" data-icon="bookmark" title="本次书签" aria-haspopup="dialog">书签<span id="bookmarkCount" hidden></span></button>
         <button id="follow" class="subtle" data-icon="chevrons-down" aria-pressed="true" title="跟随最新日志">跟随滚动</button>
       </div>
@@ -388,7 +389,7 @@
     </div>
   </dialog>
   <dialog id="plotDialog" aria-labelledby="plotHeading">
-    <div class="between"><h2 id="plotHeading">字段绘图</h2><button data-close>返回原文</button></div>
+    <div class="between"><h2 id="plotHeading">字段绘图</h2><div class="row"><button id="plotHold" hidden>定格</button><button data-close>返回原文</button></div></div>
     <div class="plot-fields">
       <label>数据来源<select id="plotLane"></select></label>
       <label>数值字段<input id="plotField" list="plotChoices" maxlength="48" autocomplete="off" spellcheck="false" placeholder="例如 temp"></label>

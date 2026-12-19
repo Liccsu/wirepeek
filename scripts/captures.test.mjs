@@ -1353,3 +1353,67 @@ test('offline plots attribute a host clock only to a live trigger and never to i
     } finally { $('plotDialog').close(); $('offlineDialog').close(); }
   }
 });
+
+test('primary field plot follows published rows without polling or mutating main controls', async t => {
+  resume();
+  const requests = [];
+  t.mock.method(window.mygo, 'call', (method, ...args) => { requests.push([method,...args]); });
+  t.mock.timers.enable({apis:['setTimeout']});
+  const frame = (first, epoch = 1) => ({
+    stats: { rx: 72, tx: 0, memory: 72, lines: 3, evicted: 0, droppedBytes: 0 },
+    version:first, lastId:first+2, firstId:first, epoch, partial:'temp=99', partialHex:'ff',
+    lines:Array.from({length:3},(_,k)=>({id:first+k,text:'temp='+(first+k),time:'01:02:03.123',hasDelta:k>0,deltaMs:2,hex:'ff'})),
+  });
+  updateFrame(frame(1),pollRequest());
+  const before = pollRequest();
+  await $('livePlot').click();
+  try {
+    assert.ok($('plotDialog').open);
+    assert.deepEqual(pollRequest(),before);
+    assert.match($('plotReading').textContent,/temp = 3\b/);
+    for (let i=4; i<=90; i++) updateFrame(frame(i), pollRequest());
+    t.mock.timers.tick(1000);
+    assert.match($('plotReading').textContent,/temp = 92\b/);
+    await $('plotHold').click();
+    updateFrame(frame(100,2),pollRequest());
+    t.mock.timers.tick(1000);
+    assert.match($('plotReading').textContent,/temp = 92\b/);
+    await $('plotHold').click();
+    t.mock.timers.tick(1000);
+    assert.match($('plotReading').textContent,/temp = 102\b/);
+    updateFrame(frame(105,2),pollRequest());
+  } finally { $('plotDialog').close(); }
+  t.mock.timers.tick(2000);
+  assert.equal($('plotReading').textContent,'');
+  assert.deepEqual(requests,[]);
+});
+
+test('live choices follow incoming fields, retaining edits and breaking unknown intervals', async t => {
+  resume();
+  t.mock.timers.enable({apis:['setTimeout']});
+  const emit = (version, suffix) => updateFrame({
+    version, epoch:1, lastId:3, partial:'', partialHex:'',
+    stats:{rx:20,tx:0,memory:20,lines:3,evicted:0,droppedBytes:0},
+    lines:[1,2,3].map(id=>({id,text:'temp='+id+suffix,hex:'ff',time:'09:00:00.000',hasDelta:id===2})),
+  },pollRequest());
+  emit(1,'');
+  await $('livePlot').click();
+  try {
+    assert.equal($('plotTrace').d.match(/M/g).length,2);
+    $('plotThreshold').value='5';
+    await $('plotThreshold').events.input();
+    emit(2,' rpm=33');
+    t.mock.timers.tick(500);
+    assert.equal($('plotReading').textContent,'');
+    await $('plotApply').click();
+    assert.equal($('plotChoices').childElementCount,2);
+    emit(3,Array.from({length:100},(_,i)=>' v'+i+'=2').join(''));
+    t.mock.timers.tick(500);
+    assert.equal($('plotChoices').childElementCount,64);
+    assert.equal($('plotThreshold').value,'5');
+    assert.equal($('plotField').value,'temp');
+    await $('pause').click();
+    t.mock.timers.tick(500);
+    assert.equal($('plotReading').textContent,'');
+  } finally { $('plotDialog').close(); resume(); }
+});

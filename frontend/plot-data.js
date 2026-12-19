@@ -37,7 +37,7 @@ export function plotSeries(lines, clocks, key, threshold, regression = false) {
     const previous = points.at(-1);
     const at = clocks[i] || '';
     const time = at.startsWith('0001-01-01T') ? '' : at;
-    const join = !regression && !row.gap && !row.session && previous?.index === index - 1 &&
+    const join = !regression && !row.clockBreak && !row.gap && !row.session && previous?.index === index - 1 &&
       previous.id + 1 === row.id && !!previous.time === !!time;
     min = min === null ? value : Math.min(min, value);
     max = max === null ? value : Math.max(max, value);
