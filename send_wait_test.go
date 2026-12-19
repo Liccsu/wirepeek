@@ -237,7 +237,7 @@ func TestValidateExchangeDoesNotSend(t *testing.T) {
 	if err := term.ValidateExchange(req); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []engine.Query{{}, {Text: "[", Regex: true}, {Hex: true, Text: "ZZ"}, {Text: strings.Repeat("x", 513)}} {
+	for _, q := range []engine.Query{{}, {Text: "OK", Exclude: true}, {Text: "[", Regex: true}, {Hex: true, Text: "ZZ"}, {Text: strings.Repeat("x", 513)}} {
 		req.Expect = q
 		if err := term.ValidateExchange(req); err == nil {
 			t.Fatal(q)

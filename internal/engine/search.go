@@ -13,14 +13,15 @@ import (
 
 // Line IDs, rather than offsets into a moving ring, anchor each page.
 type Query struct {
-	Text   string `json:"text"`
-	Regex  bool   `json:"regex"`
-	Case   bool   `json:"case"`
-	Hex    bool   `json:"hex"`
-	Before uint64 `json:"before"`
-	After  uint64 `json:"after"`
-	Around uint64 `json:"around"`
-	Until  uint64 `json:"until"`
+	Exclude bool   `json:"exclude,omitempty"`
+	Text    string `json:"text"`
+	Regex   bool   `json:"regex"`
+	Case    bool   `json:"case"`
+	Hex     bool   `json:"hex"`
+	Before  uint64 `json:"before"`
+	After   uint64 `json:"after"`
+	Around  uint64 `json:"around"`
+	Until   uint64 `json:"until"`
 }
 
 type Page struct {
@@ -47,7 +48,19 @@ type lineMatcher struct {
 	hex string
 }
 
+// ValidateSearch rejects invalid desktop requests before changing the current view.
+func ValidateSearch(q Query) error {
+	if q.Text == "" {
+		return fmt.Errorf("non-empty match text required")
+	}
+	_, err := matcher(q)
+	return err
+}
+
 func matcher(q Query) (lineMatcher, error) {
+	if q.Exclude && (q.Text == "" || q.Hex) {
+		return lineMatcher{}, fmt.Errorf("排除仅适用于非空文本或正则表达式，不支持 HEX")
+	}
 	if len(q.Text) > maxQueryBytes {
 		return lineMatcher{}, fmt.Errorf("搜索条件最多 %d 字节", maxQueryBytes)
 	}
@@ -234,7 +247,7 @@ func (e *Engine) search(q Query, decorate bool) (Page, error) {
 		}
 	} else {
 		for _, line := range all {
-			if match.accepts(line) {
+			if match.accepts(line) != q.Exclude {
 				hits = append(hits, line)
 			}
 		}
@@ -268,7 +281,7 @@ func (e *Engine) search(q Query, decorate bool) (Page, error) {
 		return page, nil
 	}
 	highlight(lines, highlights)
-	if q.Text != "" {
+	if q.Text != "" && !q.Exclude {
 		page.Marks = make([][]span, len(lines))
 		for i, line := range lines {
 			if len(needle) != 0 {

@@ -473,3 +473,28 @@ test('only the latest bookmark jump wins and preserves the pause baseline', asyn
   assert.equal($('pausedLines').textContent, '新增 30 行');
   resetView();
 });
+
+test('excluded lines are labeled as retained results and navigation clears the filter', async t => {
+  const { terminalState } = await import('../frontend/terminal.js');
+  t.mock.method(window.mygo, 'call', (method, q) => {
+    assert.equal(method, 'Terminal.Search');
+    if (!q.around) assert.equal(q.exclude, true);
+    return { lines: [{ id: 123, text: 'ok', hex: '41' }], count: 1, offset: 0, scanned: 10 };
+  });
+  await applyView({ search: { text: '^DEBUG', regex: true, exclude: true } });
+  assert.equal(terminalState().exclude, true);
+  assert.match($('reviewText').textContent, /已排除.*F3 跳转保留行/);
+  assert.match($('pageStatus').textContent, /保留/);
+  await applyView({ lineId: 123 });
+  assert.equal(terminalState().exclude, false);
+  resume();
+});
+
+test('excluding every row reports zero retained lines, not zero matches', async t => {
+  t.mock.method(window.mygo, 'call', () => ({ lines: [], count: 0, offset: 0, scanned: 10 }));
+  await applyView({ search: { text: '.*', regex: true, exclude: true } });
+  assert.match($('reviewText').textContent, /保留 0 行/);
+  assert.doesNotMatch($('reviewText').textContent, /0 条匹配/);
+  assert.equal($('emptyTitle').textContent, '排除后无剩余行');
+  resume();
+});

@@ -216,6 +216,8 @@ func TestViewArgumentsAndSettings(t *testing.T) {
 	f.fail("set_view", fields{"search": fields{"text": "0d", "hex": true}, "format": "ascii"}, "conflicts")
 	f.fail("set_view", fields{"search": fields{"text": "0g", "hex": true}}, "HEX")
 	f.call("set_view", fields{"sendMode": "gbk"})
+	f.call("set_view", fields{"search": fields{"text": "debug", "exclude": true}})
+	f.fail("set_view", fields{"search": fields{"text": "0A", "hex": true, "exclude": true}}, "HEX")
 	f.fail("set_view", fields{"format": "gbk"}, "format")
 	f.fail("set_view", fields{"sendMode": "bogus"}, "sendMode")
 	f.fail("set_view", fields{"ending": "plain"}, "ending")
