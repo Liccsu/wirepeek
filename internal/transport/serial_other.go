@@ -31,7 +31,7 @@ func openSerial(c Config) (serialPort, error) {
 	if err = p.SetReadTimeout(100 * time.Millisecond); err != nil {
 		return nil, serialSetupError(err, p.Close())
 	}
-	return p, nil
+	return protectSerial(p), nil
 }
 
 func platformCode(syscall.Errno) (string, string) { return "", "" }
