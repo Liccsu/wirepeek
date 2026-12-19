@@ -603,3 +603,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [离线故障比较 CI](https://github.com/Liccsu/wirepeek/actions/runs/50456213970) 三端通过。faultdiff 支持 -decision same 或 separate，人工决定和自动建议分别显示。可选择 -save-review 独占新建小型复核文件，-review 只接受同一顺序和指纹的输入。复核文件只含版本、决定和四份文件摘要，不保存设备号、符号名、地址或日志，不覆盖证据。记录不具备身份认证，需从可信来源载入。
 
 独立审阅发现无 PC 时替换固件仍能复用决定，已复现并在保存或载入时补齐未解析固件的字节摘要，复审通过。命令定向竞态二十轮、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、Python 23 项、MCP 回环、八组边界和 Linux 打包通过。实际回环快照与合成 Thumb 固件的人工拆分不会修改自动建议或输入。未验生产固件或硬件。下一步比较两次故障触发前的错误、警告及事件顺序，保持缺口和会话边界。
+
+### 2026-12-19　故障触发前的事件变化
+
+[人工复核 CI](https://github.com/Liccsu/wirepeek/actions/runs/50456457876) 三端通过。faultdiff 通过 -context 选择回看 1 至 100 行，默认不输出日志。根据校验过的原始字节重新判定警告和错误，列出两边未配对的行号及共同事件顺序。缺口、会话、分片与未知前缀处停止，同类事件重复数不等时标记歧义。预览可能含设备标识，不写进复核记录。
+
+独立审阅后补充隐私回归及十进制参数校验，复审通过。实际两份 MCP 回环快照回看 30 行各有 4 条告警或错误，顺序一致。命令定向竞态二十轮、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、Python 23 项、MCP 回环、八组边界和 Linux 打包通过。没有实机或生产固件。下一步将回环报告、归档和离线比较的 Python 测试接入三平台持续集成。

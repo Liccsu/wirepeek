@@ -47,7 +47,9 @@ python .\examples\mcp_harness.py --wirepeek .\wirepeek.exe
 go run ./cmd/faultdiff -before a.json -before-elf a.elf -after b.json -after-elf b.axf
 ```
 
-输出 JSON。仅在完整触发行含可核对的内置规则和唯一 PC 时解析符号，按规则、函数名及函数内字节偏移比较，允许函数地址随构建改变。`candidate` 表示同组候选，`different` 表示比较字段有差异，`insufficient` 表示证据不足。地址不明、构建标识冲突或有歧义时不建议同组。缺少 Build ID 会标为 `unknown`，候选仍需人工核实。报告含文件指纹和可能敏感的函数名，只比较明确记录的设备 ID，不输出设备 ID 本身。它不能证明实物身份或故障根因。工具不修改原始快照，也不读取日志中提供的路径。
+输出 JSON。仅在完整触发行含可核对的内置规则和唯一 PC 时解析符号，按规则、函数名及函数内字节偏移比较，允许函数地址随构建改变。`candidate` 表示同组候选，`different` 表示比较字段有差异，`insufficient` 表示证据不足。地址不明、构建标识冲突或有歧义时不建议同组。缺少 Build ID 会标为 `unknown`，候选仍需人工核实。报告含文件指纹和可能敏感的函数名，只比较明确记录的设备 ID，默认不输出设备 ID 本身。它不能证明实物身份或故障根因。工具不修改原始快照，也不读取日志中提供的路径。
+
+追加 `-context 30` 可查看两边触发前 30 行中的警告与错误，最多回看 100 行。默认不输出上下文。遇到缺口、会话边界、分片或不确定的行首时停止回溯，`scanned` 和 `stop` 分别记录已检查行数和停止原因。启用后，每条预览最多取原文 96 个字符，可能含设备 ID、地址与其他敏感内容。预览不会写进复核文件。按完整行原始字节（含换行）匹配，从最靠近触发点的同类记录开始配对。`beforeOnly` 和 `afterOnly` 给出各窗口中未配对的行号，不推断窗口之外发生的事件。至少两类共同事件才判断相对顺序，重复次数不一致时标记 `ambiguous`。
 
 如需纠正分组，在同一命令末尾追加 `-decision separate -save-review review.json`（拆分）或 `-decision same -save-review review.json`（同组）。省略 `-save-review` 时只输出决定。之后用原来的参数顺序加 `-review review.json` 复核。输出中的 `suggestion` 仍由本次分析产生，`decision` 单列人工决定，二者可以不同。
 

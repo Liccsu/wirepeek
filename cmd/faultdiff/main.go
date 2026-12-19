@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,18 +23,20 @@ import (
 )
 
 type observation struct {
-	Snapshot string  `json:"snapshotSha256"`
-	Trigger  uint64  `json:"triggerId"`
-	Rule     string  `json:"rule,omitempty"`
-	Firmware string  `json:"firmwareSha256,omitempty"`
-	Build    string  `json:"buildIdComparison"`
-	Status   string  `json:"status"`
-	Function string  `json:"function,omitempty"`
-	Offset   *uint32 `json:"offset,omitempty"`
+	History  *history `json:"context,omitempty"`
+	Snapshot string   `json:"snapshotSha256"`
+	Trigger  uint64   `json:"triggerId"`
+	Rule     string   `json:"rule,omitempty"`
+	Firmware string   `json:"firmwareSha256,omitempty"`
+	Build    string   `json:"buildIdComparison"`
+	Status   string   `json:"status"`
+	Function string   `json:"function,omitempty"`
+	Offset   *uint32  `json:"offset,omitempty"`
 	device   string
 }
 
 type comparison struct {
+	Changes    *eventDiff  `json:"eventChanges,omitempty"`
 	Decision   string      `json:"decision,omitempty"`
 	Before     observation `json:"before"`
 	After      observation `json:"after"`
@@ -51,7 +54,7 @@ func relation(a, b string) string {
 	return "different"
 }
 
-func inspect(ctx context.Context, file, image string) (observation, error) {
+func inspect(ctx context.Context, file, image string, limit int) (observation, error) {
 	var o observation
 	invalid := errors.New("请选择不超过 16 MiB 的故障快照 JSON 普通文件")
 	if !strings.EqualFold(filepath.Ext(file), ".json") {
@@ -67,6 +70,9 @@ func inspect(ctx context.Context, file, image string) (observation, error) {
 	}
 	o.Snapshot = fmt.Sprintf("%x", sha256.Sum256(data))
 	o.Trigger = c.TriggerID
+	if limit > 0 {
+		o.History = historyOf(c, limit)
+	}
 	o.device = c.TriggerDeviceID()
 	o.Build = "unknown"
 	// A custom label alone does not establish the exception type.
@@ -117,16 +123,19 @@ func inspect(ctx context.Context, file, image string) (observation, error) {
 	return o, nil
 }
 
-func compare(ctx context.Context, a, x, b, y string) (comparison, error) {
-	first, err := inspect(ctx, a, x)
+func compare(ctx context.Context, a, x, b, y string, limit int) (comparison, error) {
+	first, err := inspect(ctx, a, x, limit)
 	if err != nil {
 		return comparison{}, fmt.Errorf("基线故障读取失败，%w", err)
 	}
-	next, err := inspect(ctx, b, y)
+	next, err := inspect(ctx, b, y, limit)
 	if err != nil {
 		return comparison{}, fmt.Errorf("待比较故障读取失败，%w", err)
 	}
 	r := comparison{Before: first, After: next, Device: relation(first.device, next.device), Suggestion: "insufficient"}
+	if limit > 0 {
+		r.Changes = diffEvents(first.History, next.History)
+	}
 	if first.Offset != nil && next.Offset != nil {
 		r.Suggestion = "different"
 		if first.Rule == next.Rule && first.Function == next.Function && *first.Offset == *next.Offset {
@@ -143,13 +152,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	x := flags.String("before-elf", "", "")
 	b := flags.String("after", "", "")
 	y := flags.String("after-elf", "", "")
+	rawLimit := flags.String("context", "0", "")
 	choice := flags.String("decision", "", "")
 	save := flags.String("save-review", "", "")
 	load := flags.String("review", "", "")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *a == "" || *x == "" || *b == "" || *y == "" {
-		return errors.New("用法 faultdiff -before a.json -before-elf a.elf -after b.json -after-elf b.elf [-decision same|separate [-save-review note.json] | -review note.json]")
+		return errors.New("用法 faultdiff -before a.json -before-elf a.elf -after b.json -after-elf b.elf [-context 0..100] [-decision same|separate [-save-review note.json] | -review note.json]")
 	}
-	result, err := compare(ctx, *a, *x, *b, *y)
+	limit, err := strconv.ParseUint(*rawLimit, 10, 8)
+	if err != nil || limit > 100 {
+		return errors.New("-context 需为 0 到 100 的十进制整数")
+	}
+	result, err := compare(ctx, *a, *x, *b, *y, int(limit))
 	if err != nil {
 		return err
 	}
