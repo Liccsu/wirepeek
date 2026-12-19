@@ -48,7 +48,7 @@ func BindSerial(port string, ports []PortInfo) (string, error) {
 		}
 		selected = p
 	}
-	if port == "" || selected.Serial == "" || descriptor(selected.Serial) == "" ||
+	if selected.DisplayOnly || port == "" || selected.Serial == "" || descriptor(selected.Serial) == "" ||
 		hexID(selected.VID, 4) == "" || hexID(selected.PID, 4) == "" ||
 		(selected.Interface != "" && hexID(selected.Interface, 2) == "") {
 		return "", ErrSerialIdentity
@@ -68,7 +68,7 @@ func BindSerial(port string, ports []PortInfo) (string, error) {
 }
 
 func (selected PortInfo) comparisonKey() SerialBinding {
-	if selected.VID == "" || selected.PID == "" || selected.Serial == "" {
+	if selected.DisplayOnly || selected.VID == "" || selected.PID == "" || selected.Serial == "" {
 		return ""
 	}
 	// USB IDs have fixed widths. The final serial cannot contain NUL.

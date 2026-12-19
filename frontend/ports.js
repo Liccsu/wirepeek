@@ -21,7 +21,7 @@ export function scanPorts(previous, current, selected) {
     ...p,
     inserted: previous !== null && !before.has(p.name),
     changed: before.has(p.name) && signature(before.get(p.name)) !== signature(p),
-    uncertain: !p.serial || repeatedNames.has(p.name) || duplicates.has(identity(p)) ||
+    uncertain: !!p.displayOnly || !p.serial || repeatedNames.has(p.name) || duplicates.has(identity(p)) ||
       (shared.has(p.serial) && unknown.has(p.serial)),
   }));
   ports.sort((a, b) => Number(b.inserted) - Number(a.inserted) ||
