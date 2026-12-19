@@ -621,8 +621,8 @@ test('source rows remain local annotations on matched candidates', async (t) => 
   await publish(c);
   await $('resolveFirmware').click();
   assert.match($('registerList').children[1].textContent, /handler.*0x4.*board\.c:42/);
-  assert.doesNotMatch($('registerList').children[4].textContent, /other/);
-  assert.equal($('registerList').childElementCount, 5);
+  assert.doesNotMatch($('registerList').children[5].textContent, /other/);
+  assert.equal($('registerList').childElementCount, 6);
   assert.match($('firmwareInfo').textContent, /未核验/);
 });
 
@@ -708,4 +708,37 @@ test('source chooser sends only selection keys and ignores late answers', async 
   await pending;
   assert.equal($('registerList').childElementCount, 0);
   assert.deepEqual(checks, Array(5).fill([171, sha256, 1]));
+});
+
+test('editor action passes only capture, digest and candidate, and serializes dialogs', async (t) => {
+  const c = capture(173);
+  c.registerHints = [{ name:'PC', lineId:101 }, { name:'LR', lineId:102 }];
+  const sha256 = '4'.repeat(64), opened = [], slow = Promise.withResolvers();
+  const original = window.mygo.call;
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ResolveFirmware') return { sha256, matches: [
+      {status:'unknown'}, {status:'matched', name:'main', source:'main.c:4', offset:0},
+    ] };
+    if (method === 'Terminal.CheckSource') return 'equal';
+    if (method === 'Terminal.OpenSource') { opened.push(args); return slow.promise; }
+    return original(method, ...args);
+  });
+  await publish(c);
+  await $('resolveFirmware').click();
+  const [check, editor] = $('registerList').children.slice(4);
+  assert.match(editor?.textContent || '', /VS Code/);
+  assert.deepEqual(opened, []);
+  await check.click();
+  assert.match(check.textContent, /校验值一致/);
+  const pending = editor.click();
+  assert.doesNotMatch(check.textContent, /校验值一致/);
+  editor.click();
+  assert.ok(check.disabled && editor.disabled && $('exportAnnotations').disabled);
+  slow.resolve(false);
+  await pending;
+  assert.deepEqual(opened, [[173, sha256, 1]]);
+  assert.ok(!check.disabled && !editor.disabled);
+  await $('resolveFirmware').click();
+  await editor.click();
+  assert.equal(opened.length, 1);
 });
