@@ -549,7 +549,7 @@ export function initTerminal() {
     )
       return;
     try {
-      await call('OpenDropped', paths[0]);
+      await call('OpenDropped', paths[0], $('receiveEncoding').value);
       clearNotice();
       resetView();
     } catch (err) {
@@ -567,7 +567,7 @@ export function initTerminal() {
     )
       return;
     clearNotice();
-    if (await call('OpenLog')) resetView();
+    if (await call('OpenLog', $('receiveEncoding').value)) resetView();
   });
   click('highlight', () => {
     $('highlightText').value = prefs.highlights.join('\n');

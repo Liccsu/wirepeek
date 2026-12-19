@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"net"
@@ -207,5 +208,43 @@ func TestRawIndexIntegrityAndCancellation(t *testing.T) {
 	}
 	if err := e.Import(path); err == nil || !strings.Contains(err.Error(), "RAW_INDEX") {
 		t.Fatalf("accepted interrupted index: %v", err)
+	}
+}
+
+func TestEncodedReplayAcrossIndex(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "encoded.raw")
+	raw := []byte("\xd6\xd0\xd6@\xd6\xd0HardFault\n")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var idx indexWriter
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := idx.add(root, "encoded.raw", newConnection, 3); err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.New()
+	h.Write(raw)
+	if err := idx.finish(nil, h, uint64(len(raw)), true); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	defer e.Close()
+	if err := e.ImportEncoded(path, "gbk"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "encoded replay", func() bool { return e.Poll(0).Status.State == "DISCONNECTED" })
+	v := e.Poll(0)
+	lines := v.Frame.Lines
+	if v.Status.IndexState != "verified" || v.Status.ReceiveEncoding != "gbk" || len(lines) != 2 || lines[0].Text != "中�" || lines[0].Hex != "d6d0d6" || lines[1].Session == "" || lines[1].Text != "@中HardFault" || lines[1].Hex != "40d6d0486172644661756c740a" {
+		t.Fatal(v.Status, lines)
+	}
+	p, err := e.Search(Query{Text: "@中"})
+	if err != nil || len(p.Lines) != 1 || p.Lines[0].ID != lines[1].ID {
+		t.Fatal(p, err)
 	}
 }

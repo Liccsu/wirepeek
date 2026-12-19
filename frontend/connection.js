@@ -467,7 +467,7 @@ export function connectionStatus(s, recording, changed) {
       invalid: '分段索引无效',
       absent: '无分段索引，按连续字节流读取',
     }[s.indexState];
-    text('fileState', [importing ? '读取中' : '日志', boundary, s.endpoint, progress].join(' · '));
+    text('fileState', [importing ? '读取中' : '日志', (s.receiveEncoding || 'utf-8').toUpperCase(), boundary, s.endpoint, progress].join(' · '));
     $('fileState').title = $('fileState').textContent;
   }
 }

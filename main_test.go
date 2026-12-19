@@ -19,19 +19,19 @@ func TestDroppedPathMustComeFromSingleNativeEvent(t *testing.T) {
 	if err := os.WriteFile(path, []byte("HardFault\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.OpenDropped(path); err == nil {
+	if err := app.OpenDropped(path, "utf-8"); err == nil {
 		t.Fatal("read a path without a native file drop")
 	}
 	app.onFileDrop(&mygo.FileDropEvent{Paths: []string{path}})
 	app.onFileDrop(&mygo.FileDropEvent{Paths: []string{path, path}})
-	if err := app.OpenDropped(path); err == nil {
+	if err := app.OpenDropped(path, "utf-8"); err == nil {
 		t.Fatal("stale drop consumed after another selection")
 	}
 	app.onFileDrop(&mygo.FileDropEvent{Paths: []string{path}})
-	if err := app.OpenDropped(path); err != nil {
+	if err := app.OpenDropped(path, "utf-8"); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.OpenDropped(path); err == nil {
+	if err := app.OpenDropped(path, "utf-8"); err == nil {
 		t.Fatal("drop token reused")
 	}
 }
@@ -52,7 +52,7 @@ func TestShippedExampleOffline(t *testing.T) {
 			} else {
 				path := filepath.Join("examples", "uart-fault.txt")
 				app.onFileDrop(&mygo.FileDropEvent{Paths: []string{path}})
-				if err := app.OpenDropped(path); err != nil {
+				if err := app.OpenDropped(path, "utf-8"); err != nil {
 					t.Fatal(err)
 				}
 			}

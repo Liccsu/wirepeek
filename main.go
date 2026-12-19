@@ -243,7 +243,7 @@ func (t *Terminal) onFileDrop(event *mygo.FileDropEvent) {
 
 // Only accept a path supplied by the native drop event. The web page cannot
 // turn this binding into a general file reader.
-func (t *Terminal) OpenDropped(path string) error {
+func (t *Terminal) OpenDropped(path, encoding string) error {
 	t.dropMu.Lock()
 	if path == "" || path != t.dropped {
 		t.dropMu.Unlock()
@@ -251,17 +251,17 @@ func (t *Terminal) OpenDropped(path string) error {
 	}
 	t.dropped = ""
 	t.dropMu.Unlock()
-	return t.core.Import(path)
+	return t.core.ImportEncoded(path, encoding)
 }
 
 func (t *Terminal) OpenExample() error { return t.core.ImportExample(exampleLog) }
 
-func (t *Terminal) OpenLog(ctx context.Context) (bool, error) {
+func (t *Terminal) OpenLog(ctx context.Context, encoding string) (bool, error) {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "打开原始日志"})
 	if err != nil || len(paths) == 0 {
 		return false, err
 	}
-	if err := t.core.Import(paths[0]); err != nil {
+	if err := t.core.ImportEncoded(paths[0], encoding); err != nil {
 		return false, err
 	}
 	return true, nil

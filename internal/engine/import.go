@@ -18,15 +18,29 @@ import (
 // live session. Only file reads may wait for the ingest queue. A live device
 // is never disconnected or throttled to make room for an import.
 func (e *Engine) Import(path string) error {
-	return e.openLog(path, os.Stat, os.Lstat, os.Open, false)
+	return e.ImportEncoded(path, "")
+}
+
+// ImportEncoded applies a single explicit text encoding to a raw file.
+// Boundary indexes always refer to unmodified byte offsets.
+func (e *Engine) ImportEncoded(path, encoding string) error {
+	return e.openLog(path, os.Stat, os.Lstat, os.Open, false, encoding)
 }
 
 // ImportAt confines both the preflight check and open to the same directory.
 func (e *Engine) ImportAt(root *os.Root, name string, replace bool) error {
-	return e.openLog(name, root.Stat, root.Lstat, root.Open, !replace)
+	return e.ImportAtEncoded(root, name, replace, "")
 }
 
-func (e *Engine) openLog(path string, stat, lstat func(string) (os.FileInfo, error), open func(string) (*os.File, error), emptyOnly bool) error {
+func (e *Engine) ImportAtEncoded(root *os.Root, name string, replace bool, encoding string) error {
+	return e.openLog(name, root.Stat, root.Lstat, root.Open, !replace, encoding)
+}
+
+func (e *Engine) openLog(path string, stat, lstat func(string) (os.FileInfo, error), open func(string) (*os.File, error), emptyOnly bool, encoding string) error {
+	codec, err := stream.NewTextCodec(encoding)
+	if err != nil {
+		return err
+	}
 	// Opening a named pipe can wait forever for a writer. Check the path
 	// before opening it, then check the actual descriptor again below.
 	if info, err := stat(path); err != nil {
@@ -49,19 +63,21 @@ func (e *Engine) openLog(path string, stat, lstat func(string) (os.FileInfo, err
 	if err != nil {
 		return errors.Join(fmt.Errorf("RAW_INDEX: %w", err), f.Close())
 	}
-	return e.importLog(filepath.Base(path), logSource{f, f.Close, idx}, info.Size(), emptyOnly)
+	return e.importLog(filepath.Base(path), logSource{ReaderAt: f, Close: f.Close, index: idx, codec: codec, encoding: encoding}, info.Size(), emptyOnly)
 }
 
 // ImportExample goes through the file reader, including its connection and
 // recording guards. Mark the source in snapshot metadata as well as the UI.
 func (e *Engine) ImportExample(data []byte) error {
-	return e.importLog("示例 · uart-fault.txt", logSource{bytes.NewReader(data), func() error { return nil }, nil}, int64(len(data)), true)
+	return e.importLog("示例 · uart-fault.txt", logSource{ReaderAt: bytes.NewReader(data), Close: func() error { return nil }}, int64(len(data)), true)
 }
 
 type logSource struct {
 	io.ReaderAt
-	Close func() error
-	index []byte
+	Close    func() error
+	index    []byte
+	codec    stream.TextCodec
+	encoding string
 }
 
 func (e *Engine) importLog(name string, f logSource, size int64, emptyOnly bool) error {
@@ -89,7 +105,7 @@ func (e *Engine) importLog(name string, f logSource, size int64, emptyOnly bool)
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	e.sessionDone = make(chan struct{})
-	state := transport.Status{State: "IMPORTING", Source: "file", Endpoint: name, FileSize: size}
+	state := transport.Status{ReceiveEncoding: f.encoding, State: "IMPORTING", Source: "file", Endpoint: name, FileSize: size}
 	if f.index != nil {
 		state.IndexState = "checking"
 	}
@@ -120,10 +136,13 @@ func (e *Engine) importFile(ctx context.Context, f logSource, state transport.St
 	}
 	e.input <- packet{command: func(w *worker) {
 		w.clear("打开日志")
-		w.framer.Codec = stream.TextCodec{}
+		w.framer.Codec = f.codec
 		// Raw logs and examples have no receive clock.
 		w.detector.SetTimed(false)
 		w.meta = map[string]string{"transport": "file", "endpoint": name, "boundary_index": state.IndexState, "imported_at": importedAt}
+		if f.encoding != "" {
+			w.meta["receive_encoding"] = f.encoding
+		}
 	}}
 	// Read the length seen at open, even if another program keeps appending.
 	reader := io.NewSectionReader(f, 0, state.FileSize)

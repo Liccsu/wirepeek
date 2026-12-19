@@ -115,10 +115,11 @@ func (s *service) files() {
 	})
 	tool(s, "open_log", "Load a regular RX file under root when disconnected and not recording. Wait for completion (120 s) or use disconnect to interrupt.", control, func(ctx context.Context, in struct {
 		FileInput
-		Replace bool `json:"replace,omitempty" jsonschema:"Explicitly replace any current log buffer, retaining captures"`
+		ReceiveEncoding string `json:"receiveEncoding,omitempty" jsonschema:"Text for the whole file: utf-8 (default), gbk, gb18030. Raw evidence is unchanged."`
+		Replace         bool   `json:"replace,omitempty" jsonschema:"Explicitly replace any current log buffer, retaining captures"`
 	}) (any, error) {
 		return s.importLog(ctx, func() error {
-			return s.file(in.Name, false, func(r *os.Root) error { return s.Engine.ImportAt(r, in.Name, in.Replace) })
+			return s.file(in.Name, false, func(r *os.Root) error { return s.Engine.ImportAtEncoded(r, in.Name, in.Replace, in.ReceiveEncoding) })
 		})
 	})
 }
