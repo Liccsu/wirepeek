@@ -639,3 +639,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [被动描述 CI](https://github.com/Liccsu/wirepeek/actions/runs/50458690884) 三端通过。Chromium 模拟 IPC 在 760、900、1100 像素宽度均复现收起后保留原文，快速收起展开合并 toggle 事件，还可沿用上次预览。现于标题激活时先清空草稿并撤销预览，收起状态拒绝预览和确认，迟到的预览与写入完成提示不再恢复旧内容。已发出的写入无法撤回。
 
 独立审阅通过。三个宽度复测模拟发送次数均为 0，键盘 Enter 和空格通过。主程序和引擎通道定向竞态二十轮、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 111 项、Python 32 项、MCP 回环、八组边界及 Linux 打包通过。未接设备或实测原生窗口。下一步核对附加发送区和地址栏长文本粘贴，防止浏览器静默截断。
+
+### 2026-12-19　附加通道拒绝被截短的地址和指令
+
+[发送区收起修复 CI](https://github.com/Liccsu/wirepeek/actions/runs/50459074043) 三端通过。Chromium 模拟输入复现地址前有 246 个空格时 127.0.0.1:12345 被截为 127.0.0.1:1234，长命令也能只预览前缀。现给原生长度限制多留两个 UTF-16 单元，超出地址 260、指令 1024 的原有界限即清空并提示。后端字节上限不变。
+
+独立审阅后另复现多行指令被浏览器合并，增加 paste 和 beforeinput 回归并通过复审。Chromium 模拟 IPC 在 760、900、1100 像素宽度复测，未连接设备。Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 112 项、Python 32 项、MCP 回环、八组边界和 Linux 打包通过。主发送栏另有 64 KiB 边界问题，下一步验证超长文本不能触发发送或收藏。
