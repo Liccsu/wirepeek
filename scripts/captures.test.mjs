@@ -1000,6 +1000,7 @@ test('channel creation is explicit and single flight, removal only affects its o
   });
   await $('openChannels').click();
   $('channelAddress').value='127.0.0.1:7150';
+  await $('channelAddress').events.input();
   $('channelKind').value='rtt';
   $('channelEncoding').value='gbk';
   const add=$('addChannel').click();
@@ -1732,5 +1733,66 @@ test('closing the secondary sender clears drafts and consumes previews before a 
     assert.deepEqual(sent, [27]);
     assert.equal($('extraBytes').textContent, '');
     assert.equal($('extraSend').disabled, true);
+  } finally { $('channelDialog').close(); }
+});
+
+test('secondary targets and commands cannot submit a silently clipped prefix', async t => {
+  const seen = [];
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ChannelList') return [{id:38,kind:'tcp',address:'localhost:38'}];
+    if (method === 'Terminal.PollChannels') return {id:args[0],primary:{status:{}},secondary:{status:{state:'CONNECTED'},connectionId:9}};
+    seen.push([method, method === 'Terminal.AddChannel' ? args[1] : args[0]]);
+    if (method === 'Terminal.PreviewSend') return {bytes:1,hex:'41'};
+    if (method === 'Terminal.AddChannel') return 39;
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  try {
+    await nextTurn();
+    $('extraTX').open = true;
+    $('channelKind').value = 'tcp';
+    const input = $('extraInput'), address = $('channelAddress');
+    assert.equal(address.maxLength, 262);
+    assert.equal(input.maxLength, 1026);
+    const set = async (field, value) => {
+      field.value = value;
+      await field.events.input();
+    };
+    await set(input, 'A');
+    await $('extraPreview').click();
+    assert.equal($('extraSend').disabled, false);
+    seen.length = 0;
+    for (const value of ['X'.repeat(1025), 'A'.repeat(1024)+'😀']) {
+      await set(input, value);
+      assert.match($('channelActionError').textContent, /1024/);
+      assert.equal(input.value, '');
+      assert.equal($('extraSend').disabled, true);
+      assert.equal($('extraPreview').disabled, true);
+      await $('extraPreview').click();
+      await $('extraSend').click();
+    }
+    await set(address, ' '.repeat(246)+'127.0.0.1:12345');
+    assert.match($('channelActionError').textContent, /260/);
+    assert.equal(address.value, '');
+    await $('addChannel').click();
+    assert.deepEqual(seen, []);
+    for (const field of [address, input]) {
+      for (const type of ['paste','beforeinput']) {
+        await set(field, 'A');
+        let blocked = false;
+        const value = 'AT\r\nOK';
+        await field.events[type]({preventDefault() { blocked = true; },
+          ...(type === 'paste' ? {clipboardData:{getData: () => value}} : {data:value})});
+        assert.equal(blocked, true);
+        assert.equal(field.value, '');
+        assert.match($('channelActionError').textContent, /换行/);
+      }
+    }
+    const exact = 'A'.repeat(1022)+'😀';
+    await set(input, exact);
+    await $('extraPreview').click();
+    await set(address, ' '.repeat(245)+'127.0.0.1:12345');
+    await $('addChannel').click();
+    assert.deepEqual(seen, [['Terminal.PreviewSend',exact],['Terminal.AddChannel','127.0.0.1:12345']]);
   } finally { $('channelDialog').close(); }
 });

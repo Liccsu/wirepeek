@@ -29,7 +29,43 @@ export function initChannels() {
     invalidate();
   }
 
-  on('extraInput', 'input', invalidate);
+  // Allow one extra Unicode scalar so native maxlength truncation cannot
+  // turn an oversized paste into a valid command or a different port.
+  const addressField = $('channelAddress');
+  const commandLimit = 1024, addressLimit = 260;
+
+  function withinLimit(field, limit, label) {
+    const warning = label + '超过 ' + limit + ' 个 UTF-16 代码单元，已清空，请重新输入。';
+    if (field.value.length > limit) {
+      field.value = '';
+      text('channelActionError', warning);
+      return false;
+    }
+    if ($('channelActionError').textContent === warning) text('channelActionError', '');
+    return true;
+  }
+
+  function guardField(id, limit, label, changed) {
+    const field = $(id);
+    field.maxLength = limit + 2;
+    const warning = label + '含换行，已清空。请使用单行内容。';
+    function rejectLines(e, data) {
+      if (!/[\r\n]/.test(data ?? '')) return;
+      e.preventDefault();
+      field.value = '';
+      changed();
+      text('channelActionError', warning);
+    }
+    on(id, 'paste', e => rejectLines(e, e.clipboardData?.getData('text/plain')));
+    on(id, 'beforeinput', e => rejectLines(e, e.data));
+    on(id, 'input', () => {
+      if ($('channelActionError').textContent === warning) text('channelActionError', '');
+      withinLimit(field, limit, label);
+      changed();
+    });
+  }
+  guardField('extraInput', commandLimit, '发送内容', invalidate);
+  guardField('channelAddress', addressLimit, '地址', controls);
   on('extraMode', 'change', invalidate);
   on('extraEnding', 'change', invalidate);
   // Toggle events may be delayed or coalesced. Revoke the draft before
@@ -48,6 +84,7 @@ export function initChannels() {
     invalidate();
     const ch = tabs.find(ch => ch.id === selected);
     if (!dialog.open || !sender.open || !ch || !connection || !input.value) return;
+    if (!withinLimit(input, commandLimit, '发送内容')) return;
     const draft = { id:selected, link:connection, revision, value:input.value, mode:mode.value, ending:ending.value };
     const r = await call('PreviewSend', draft.value, draft.mode, draft.ending);
     if (!current(draft) || !r.bytes) return;
@@ -174,7 +211,7 @@ export function initChannels() {
     $('openChannels').disabled = locked;
     $('openTimeline').disabled = locked;
     $('freezeChannels').disabled = locked || !tabs.length;
-    $('addChannel').disabled = locked || tabs.length >= 3;
+    $('addChannel').disabled = locked || tabs.length >= 3 || !addressField.value?.trim();
     $('removeChannel').disabled = locked || !selected;
     for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = locked;
     text('channelCount', tabs.length);
@@ -221,7 +258,8 @@ export function initChannels() {
   }));
   click('addChannel', () => change(async () => {
     if (!dialog.open || tabs.length >= 3) return;
-    const address = $('channelAddress').value.trim(), kind = $('channelKind').value, encoding = $('channelEncoding').value;
+    if (!withinLimit(addressField, addressLimit, '地址')) return;
+    const address = addressField.value.trim(), kind = $('channelKind').value, encoding = $('channelEncoding').value;
     if (!address) throw Error('请输入主机和端口');
     const id = await call('AddChannel', kind, address, encoding);
     tabs.push({ id, kind, address, encoding });
