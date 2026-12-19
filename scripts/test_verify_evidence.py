@@ -118,5 +118,54 @@ class VerifyEvidence(unittest.TestCase):
             self.assertFalse(check.stderr)
 
 
+
+class CompareEvidence(unittest.TestCase):
+    def check_pair(self, baseline, candidate, expected):
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp)/"private-a.zip", Path(tmp)/"private-b.zip"
+            a.write_bytes(baseline)
+            b.write_bytes(candidate)
+            proc = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("verify_evidence.py")),
+                                   str(a), "--compare", str(b)], capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, expected, proc.stderr)
+            self.assertFalse(proc.stderr)
+            self.assertNotIn(b"private", proc.stdout)
+            self.assertEqual(set(a.parent.iterdir()), {a, b})
+            self.assertEqual((a.read_bytes(), b.read_bytes()), (baseline, candidate))
+            return json.loads(proc.stdout)
+
+    def test_ordered_comparison_uses_only_verified_members(self):
+        files = {"rx.raw": b"private\x00\xff", "fault.json": b"{}"}
+        run = dict(result="PASS", trigger=125, lines=131, tools=29, rx=9,
+                   executableSha256="1"*64, fixtureSha256="2"*64,
+                   sha256=hashlib.sha256(files["rx.raw"]).hexdigest(),
+                   snapshotSha256=hashlib.sha256(files["fault.json"]).hexdigest())
+        old = package(files, run)
+        same = self.check_pair(old, package(files, dict(run, executableSha256="0"*64)), 0)
+        self.assertEqual(same["outcome"], "same_observations")
+        self.assertFalse(same["sameExecutable"])
+        self.assertEqual(same["raw"], {"sizes": [9, 9], "firstDifference": None})
+        partial = dict(result="FAIL", stage="capture", error="TimeoutError",
+                       fixtureSha256="2"*64, executableSha256="3"*64)
+        for raw, expected in [(b"private", 7), (b"private\x00\x7f", 8), (b"", 0)]:
+            new = package({"rx.raw": raw}, partial)
+            result = self.check_pair(old, new, 1)
+            self.assertEqual(result["outcome"], "pass_to_fail")
+            self.assertEqual(result["raw"], {"sizes": [9, len(raw)], "firstDifference": expected})
+            self.assertEqual(self.check_pair(new, old, 1)["outcome"], "fail_to_pass")
+        self.assertNotIn("raw", self.check_pair(old, package({}, partial), 1))
+        changed = package(files, dict(run, fixtureSha256="3"*64))
+        result = self.check_pair(old, changed, 1)
+        self.assertEqual(result["outcome"], "incomparable")
+        self.assertNotIn("raw", result)
+
+    def test_invalid_archive_on_either_side_stops_comparison(self):
+        run = dict(result="FAIL", stage="startup", error="RuntimeError")
+        valid = package({}, run)
+        invalid = package({"rx.raw": b"private"}, run, mutate=lambda m: m["files"].clear())
+        for pair in ((valid, invalid), (invalid, valid)):
+            self.assertEqual(self.check_pair(*pair, 2), {"outcome": "invalid_evidence"})
+
+
 if __name__ == "__main__":
     unittest.main()

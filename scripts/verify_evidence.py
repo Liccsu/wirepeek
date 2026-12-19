@@ -10,7 +10,7 @@ import struct
 import zipfile
 from pathlib import Path
 
-from compare_runs import HASHES, MAX_REPORT, STAGES, read_regular, require, unique, validate
+from compare_runs import HASHES, MAX_REPORT, STAGES, compare, read_regular, require, unique, validate
 
 LIMITS = {"rx.raw": 2 << 20, "rx.raw.wpidx": 1 << 20, "fault.json": 8 << 20,
           "manifest.json": MAX_REPORT}
@@ -48,7 +48,7 @@ def members(data):
         return {item.filename: z.read(item) for item in z.infolist()}
 
 
-def verify(data):
+def verified_contents(data):
     try:
         files = members(data)
     except (zipfile.BadZipFile, NotImplementedError, struct.error, OSError, EOFError) as exc:
@@ -80,14 +80,39 @@ def verify(data):
             require(name in listed and run[key] == listed[name]["sha256"])
     if "rx" in run:
         require(run["rx"] == listed["rx.raw"]["size"])
-    return run
+    return run, files.get("rx.raw")
+
+
+def verify(data):
+    return verified_contents(data)[0]
+
+
+def compare_archives(baseline, candidate):
+    # Keep only the verified RAW from each bounded read. Never reopen a
+    # member by path or follow a link to a separate result.json.
+    before, left = verified_contents(read_regular(baseline, MAX_ARCHIVE))
+    after, right = verified_contents(read_regular(candidate, MAX_ARCHIVE))
+    result = compare(before, after)
+    if result["outcome"] != "incomparable" and left is not None and right is not None:
+        offset = None
+        if left != right:
+            offset = next((i for i, (a, b) in enumerate(zip(left, right)) if a != b),
+                          min(len(left), len(right)))
+        result["raw"] = {"sizes": [len(left), len(right)], "firstDifference": offset}
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--compare", metavar="CANDIDATE", type=Path,
+                        help="compare a second verified archive against the first")
     args = parser.parse_args()
     try:
+        if args.compare is not None:
+            result = compare_archives(args.archive, args.compare)
+            print(json.dumps(result, sort_keys=True))
+            return 0 if result["outcome"] == "same_observations" else 1
         run = verify(read_regular(args.archive, MAX_ARCHIVE))
     except (OSError, ValueError, RecursionError):
         print(json.dumps({"outcome": "invalid_evidence"}))
