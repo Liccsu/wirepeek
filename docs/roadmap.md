@@ -573,3 +573,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [失败报告 CI](https://github.com/Liccsu/wirepeek/actions/runs/50454269356) 三端通过。接续上轮失败用例，程序按 1 MiB 分块计算 SHA-256，使用同一绝对路径启动并核对元数据，样例按实际交给模拟器的字节计算，另保留原有完整接收流 SHA-256。仅标识回环输入，不能代替真实设备或目标固件身份核验，也不提供原子执行保证。
 
 审阅指出启动前替换和握手异常丢失指纹，已补测修复并复审。Python 9 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界及 Linux 打包通过。临时移除样例时仍保留程序指纹、失败阶段和已有 12 字节 RAW。未接硬件，Windows 原测试仍不可访问。下一步显式导出有界回归证据包，再比对不同版本报告。
+
+### 2026-12-19　Windows 回环程序的文件时钟
+
+[回环输入指纹 CI](https://github.com/Liccsu/wirepeek/actions/runs/50454925936) 的 macOS 与 Linux 通过，Windows 在新目录和打包回环两次报 startup / RuntimeError。暂缓归档合入。检查 CPython 3.13 的 Windows 路径 stat 与句柄 fstat，模拟创建时间与变更时间不同，复现同一文件被误判为已替换。现优先比较明确的创建时间，保留文件标识、大小和修改时间检查。旧版 Python 保留原字段，POSIX 仍比较变更时间。
+
+独立复审通过。本地 Python 10 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界和 Linux 打包通过。未接设备。下一步核对修复提交的 Windows 新目录和打包回环，再接续已暂存的本地归档改动。

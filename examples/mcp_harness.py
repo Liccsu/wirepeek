@@ -76,7 +76,13 @@ class Client:
 
 def file_stamp(info):
     check(stat.S_ISREG(info.st_mode), "expected a regular file")
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # CPython on Windows can return creation time for stat().st_ctime_ns
+    # and metadata change time for fstat().st_ctime_ns. Compare like clocks.
+    if os.name == "nt" and hasattr(info, "st_birthtime_ns"):
+        identity_time = info.st_birthtime_ns
+    else:
+        identity_time = info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, identity_time
 
 
 def executable_input(name):
