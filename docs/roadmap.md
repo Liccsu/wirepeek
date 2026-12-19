@@ -621,3 +621,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [回环测试 CI](https://github.com/Liccsu/wirepeek/actions/runs/50457000782) 三端各 23 项通过。实测只修改 RAW 一字节后重新打包，普通 ZIP 校验仍通过。新增 scripts/verify_evidence.py，只读核对有界 v1 证据包、清单与回环摘要。区分证据一致和原回环通过，允许失败包只含清单。不验证来源，不输出路径或原文。
 
 独立审阅后复现并修复末项目录字段损坏仍误报一致，读取前先核对全部目录与本地头。Python 30 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界和 Linux 打包通过。未接真实硬件，Windows 原始测试仍不可访问。下一步在核验后直接比较两份归档，避免解压及手动选错报告。
+
+### 2026-12-19　直接比较回环证据包
+
+[离线核验 CI](https://github.com/Liccsu/wirepeek/actions/runs/50457739299) 三端各 30 项通过。原报告比较器只接受 JSON。现可使用 scripts/verify_evidence.py 的 --compare 直接比对两份 ZIP，先核验两包，再比较包内结果。输入可比时额外标出已有 RAW 的长度和首个差异偏移，不显示原文。缺失文件与空文件分开判断。失败包中的字节只代表已保存的部分。
+
+独立审阅通过，另核对 2 MiB 末字节变化，准确定位偏移 2,097,151。两份不同构建的真实回环包各 6,485 字节，报告观测相同。临时模拟端只更改一个发送字节，原回环在 verify_rx 失败，归档比较正确定位偏移 31。Python 32 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界及 Linux 打包通过。无硬件。下一步检查 macOS 被动描述的无 cgo 路径，先验证读取边界及别名归属，保留身份不明时的回退。

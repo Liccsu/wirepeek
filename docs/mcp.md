@@ -86,6 +86,10 @@ python scripts/compare_runs.py runs/old/result.json runs/new/result.json
 
 退出码 0 表示两轮均通过且上述观测相同。退出码 1 表示需要复核，包括观测变化、通过与失败之间的转换、两次失败和不可比较。退出码 2 表示输入无效。报告值由本地文件提供，不能据此断言某一程序版本导致了故障。
 
+如果两次运行都生成了证据包，可直接执行 `python -B scripts/verify_evidence.py old/evidence.zip --compare new/evidence.zip`。两包都通过核验后，按上述规则比较包内回环结果，使用相同退出码。任一包无效则只返回 `invalid_evidence`，不读取旁边的报告。
+
+当输入可比且两包都有 RAW 时，`raw.sizes` 按先后列出归档字节数，`raw.firstDifference` 表示从 0 起的首个差异偏移。一份是另一份的前缀时取较短长度，完全一样时为 `null`。失败包中的 RAW 可能只是部分记录，偏移仅用于定位文件差异，不能判断设备或程序是否丢包。输出不含原文。
+
 ## 编排一次设备测试
 
 客户端用 `tools/list` 读取本次权限下的工具及参数。下列各行是独立的 `tools/call` 参数，设备地址和命令仅为格式示例。先确认台架允许发送。录制文件和快照名需在每次运行时唯一。
