@@ -477,3 +477,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、�
 [串口关闭 CI](https://github.com/Liccsu/wirepeek/actions/runs/50443376207) 三端通过。临时模拟 16 次驱动关闭不返回，旧实现积累 16 个等待者。非 Windows 原生串口现在在进入驱动前占用进程级名额，最多 4 个，打开失败或底层关闭返回后归还。独立审阅后拆分容量耗尽和清理失败，补测容量耗尽不调用驱动、不自动重连且保留已有让口状态，复审通过。不能强行中断驱动调用。附加串口仍未在非 Windows 开放。
 
 临时 Linux 双伪终端竞态测试共 300 次同名重开，旧句柄写入均被拒绝，两端字节正确。容量及让口定向竞态三十轮、Go 和竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、vet、Node 77 项、Linux 打包、MCP 回环及八组边界通过。未接真实设备。下一步将双伪终端检查固化并扩展到并发收发与关闭，随后评估附加串口支持。桌面多通道仍需显式选择、独立显示、迟到帧丢弃及发送前核对目标。
+
+### 2026-12-19　双伪终端关闭和同名重开回归
+
+[串口容量 CI](https://github.com/Liccsu/wirepeek/actions/runs/50443656939) 三端通过。将交接中的临时用例固化为 Linux TestDualPTYConcurrentRetire。用真实伪终端驱动读取一个尾字节，暂缓返回并核对另一端双向通信，关闭后检查尾字节及关闭错误，重开同名从端后拒绝上一代和最初句柄的迟到写入。独立审阅后增加读操作进入超时，先放行再等待并发操作退出。竞态五十轮共 300 次重开通过。
+
+Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、vet、Node 77 项、Linux 打包、MCP 回环及八组边界通过。未接真实设备。伪终端不能验证 USB 身份、DTR/RTS 或同设备重复打开的互斥，非 Windows 附加串口仍待评估。下一步用 TCP 回环接入只读通道分栏，显式区分主通道与附加通道。
