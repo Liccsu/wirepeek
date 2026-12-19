@@ -49,3 +49,23 @@ test('a missing value cannot hide the next field or a duplicate', () => {
   assert.equal(fields('other=  temp : 99').get('temp'),99);
   assert.equal(fields('temp=  temp:3').has('temp'),false);
 });
+
+test('only select one complete, unique numeric field from the original row',async()=>{
+  const { selectedField }=await import('../frontend/plot-data.js');
+  assert.equal(selectedField('a=7 temp=-2.3 rpm=4',' temp=-2.3 '),'temp');
+  assert.equal(selectedField('a=7 temp=-2.3','temp'),'temp');
+  for (const [line,s] of [['atemp=1','temp'],['temp=11','temp=1'],['temp=1 temp=2','temp'],['temp=1 a=2','temp=1 a=2'],['temp=1','1'],['temp=1','temp=4'],['t=4','x'.repeat(160)]])
+    assert.equal(selectedField(line,s),'');
+});
+
+test('a selected substring must be the actual assignment, including UTF-16 offsets',async()=>{
+  const {selectedField}=await import('../frontend/plot-data.js');
+  assert.equal(selectedField('atemp=1 temp=2','temp',1),'');
+  assert.equal(selectedField('📈 temp=3','temp',3),'temp');
+  assert.equal(selectedField('📈 temp=3','temp',2),'');
+});
+
+test('a visible non-adjacent split does not hide a subsequent complete field',()=>{
+  const lines=[{id:1,continued:true,text:'temp=1'},{id:3,text:'temp=3'}];
+  assert.deepEqual(plotSeries(lines,[],'temp',null).points.map(p=>p.id),[3]);
+});

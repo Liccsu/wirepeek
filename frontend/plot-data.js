@@ -8,10 +8,24 @@ export function numeric(raw) {
   return n;
 }
 
+// Leave a following assignment for the next match when a value is missing.
+const token = /(?:^|[\s,;])([A-Za-z_][A-Za-z0-9_.-]{0,47})[ \t]*[:=](?:(?=[ \t]+[A-Za-z_][A-Za-z0-9_.-]{0,47}[ \t]*[:=])|[ \t]*([^\s,;]*))/g;
+
+export function selectedField(text, selection, offset) {
+  if (!selection || selection.length > 128) return '';
+  const value = selection.trim();
+  const known = fields(text);
+  for (const match of text.matchAll(token)) {
+    const [part, name] = match;
+    const start = match.index + part.indexOf(name);
+    if (offset !== undefined && offset + selection.length - selection.trimStart().length !== start) continue;
+    if (known.has(name) && (value === name || value === part.replace(/^[\s,;]/, ''))) return name;
+  }
+  return '';
+}
+
 export function fields(text) {
   const values = new Map(), seen = new Set();
-  // Leave a following assignment for the next match when a value is missing.
-  const token = /(?:^|[\s,;])([A-Za-z_][A-Za-z0-9_.-]{0,47})[ \t]*[:=](?:(?=[ \t]+[A-Za-z_][A-Za-z0-9_.-]{0,47}[ \t]*[:=])|[ \t]*([^\s,;]*))/g;
   for (const [, name, raw = ''] of text.matchAll(token)) {
     if (seen.has(name)) {
       values.delete(name);
@@ -24,6 +38,11 @@ export function fields(text) {
   return values;
 }
 
+export function isFragment(lines, i) {
+  const prev = lines[i - 1];
+  return lines[i].continued || (prev?.continued && prev.id + 1 === lines[i].id);
+}
+
 export function plotSeries(lines, clocks, key, threshold, regression = false) {
   const points = [], faults = [];
   const start = Math.max(0, lines.length - 400);
@@ -31,7 +50,7 @@ export function plotSeries(lines, clocks, key, threshold, regression = false) {
   for (let i = start; i < lines.length; i++) {
     const row = lines[i], index = i - start;
     if (row.trigger) faults.push(index);
-    if (row.continued || lines[i - 1]?.continued) continue;
+    if (isFragment(lines, i)) continue;
     const value = fields(row.text).get(key);
     if (value === undefined) continue;
     const previous = points.at(-1);

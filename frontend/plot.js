@@ -1,6 +1,6 @@
 import { activeProfile } from './send.js';
 import { $, click, on, prefs, save, text } from './ui.js';
-import { fields, numeric, plotSeries } from './plot-data.js';
+import { fields, isFragment, numeric, plotSeries } from './plot-data.js';
 
 let profile, saving = false;
 let lanes = [], series, jump, selection = 0;
@@ -163,7 +163,7 @@ function candidates() {
   const names = new Set();
   const rows = lane().lines;
   for (const [i,row] of rows.entries()) {
-    if (row.continued || rows[i-1]?.continued) continue;
+    if (isFragment(rows, i)) continue;
     for (const key of fields(row.text).keys()) {
       names.add(key);
       if (names.size >= 64) break;
@@ -253,7 +253,7 @@ function bounded(s) {
   return { ...s, lines, clocks:(s.clocks ?? []).slice(cut), partialStart:!!partial };
 }
 
-export function openPlot(sources, locate) {
+export function openPlot(sources, locate, selected) {
   profile = null;
   $('plotProfile').hidden = true;
   text('plotProfileName','');
@@ -267,5 +267,9 @@ export function openPlot(sources, locate) {
   $('plotLane').replaceChildren(...lanes.map((s,i) => new Option(s.name,String(i))));
   $('plotLane').value = String(Math.max(0, lanes.findIndex(s => s.lines.length)));
   choose();
+  if (selected) {
+    $('plotField').value = selected;
+    draw();
+  }
   $('plotDialog').showModal();
 }

@@ -1,4 +1,5 @@
-import { openLivePlot, requestPlot } from './plot.js';
+import { isFragment, selectedField } from './plot-data.js';
+import { openLivePlot, openPlot, requestPlot } from './plot.js';
 import { initRawSearch } from './raw-search.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
 import {
@@ -33,6 +34,7 @@ let lines = [],
   partialRule = '',
   mode = 'ascii';
 let latestLine = 0, pauseStart = 0;
+let plotSelection;
 let paused = false,
   page = null,
   snapshot = null,
@@ -104,7 +106,7 @@ function draw(incoming, delta = false) {
   const rows = $('rows');
   const gutter = Math.max(5, String(lastID()).length) + 'ch';
   if (log.style.getPropertyValue('--gutter') !== gutter) log.style.setProperty('--gutter', gutter);
-  if (!delta) rows.replaceChildren();
+  if (!delta) { plotSelection = null; rows.replaceChildren(); }
   if (incoming.length) {
     const fragment = document.createDocumentFragment();
     incoming.forEach((line, index) => fragment.append(row(line, index)));
@@ -228,7 +230,7 @@ function updatePausedLines() {
 function pause(label = '已暂停显示，接收和捕获继续', start = latestLine) {
   const wasLive = !paused;
   paused = true;
-  $('livePlot').disabled = true;
+  $('livePlot').title = '绘制当前页，支持先选中数值字段';
   requestPlot();
   if (wasLive) {
     pauseStart = start;
@@ -255,7 +257,8 @@ function invalidate() {
 export function resume() {
   invalidate();
   paused = false;
-  $('livePlot').disabled = false;
+  plotSelection = null;
+  $('livePlot').title = '主通道实时字段绘图';
   requestPlot();
   version = 0;
   if (snapshot) $('older').disabled = $('newer').disabled = true;
@@ -560,6 +563,42 @@ async function jumpBookmark(id) {
   log.focus({ preventScroll: true });
 }
 
+// Resolve selection before a button or palette takes focus. Keep just a
+// field name and row ID, never a Range that pins detached log nodes.
+function selectField(s) {
+  plotSelection = null;
+  if (mode === 'hex' || !s || s.isCollapsed) return;
+  const body = s.anchorNode?.parentElement?.closest('.body');
+  if (!body || !body.contains(s.focusNode) || !$('rows').contains(body)) return;
+  const id = Number(body.closest('.line').dataset.line);
+  const i = lines.findIndex(row => row.id === id);
+  if (i < 0 || isFragment(lines, i)) return;
+  if (page?.fragmentIds?.includes(id) || !s.rangeCount) return;
+  const range = s.getRangeAt(0);
+  const prefix = document.createRange();
+  prefix.selectNodeContents(body);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const field = selectedField(lines[i].text, s.toString(), prefix.toString().length);
+  if (field) plotSelection = { id, field };
+}
+
+function plotPage() {
+  const request = generation;
+  const source = lines;
+  const selected = plotSelection && source.some(l => l.id === plotSelection.id) ? plotSelection.field : '';
+  const fragments = new Set(page?.fragmentIds);
+  const data = source.map(l => {
+    if (fragments.has(l.id)) return { ...l, text:'' };
+    return l.time && !l.hasDelta ? { ...l, clockBreak:true } : l;
+  });
+  openPlot([{ name:'终端 · 当前页', lines:data, clocks:data.map(l=>l.time),
+    partialStart:page ? fragments.has(data[0]?.id) : data[0]?.id > 1 }], sample => {
+    if (!paused || generation !== request || source !== lines)
+      throw Error('终端页面已变化，请重新打开绘图');
+    return () => locate(sample.id);
+  },selected);
+}
+
 async function findSample(line) {
   const request = generation, q = { around: line.id };
   const result = await call('Search', q);
@@ -577,7 +616,8 @@ async function findSample(line) {
 export function initTerminal() {
   initRawSearch();
   click('livePlot', () => {
-    if (!paused) openLivePlot(() => paused ? null : version ? lines : [], findSample);
+    if (paused) plotPage();
+    else openLivePlot(() => paused ? null : version ? lines : [], findSample);
   });
   click('bookmarks', () => {
     bookmarkRequest++;
@@ -648,7 +688,12 @@ export function initTerminal() {
   });
   document.addEventListener('selectionchange', () => {
     const s = getSelection();
-    if (s && !s.isCollapsed && log.contains(s.anchorNode) && !paused) pause();
+    if (s && !s.isCollapsed && log.contains(s.anchorNode)) {
+      if (!paused) pause();
+      selectField(s);
+    } else if (document.activeElement !== $('livePlot') && !document.querySelector('dialog[open]')) {
+      plotSelection = null;
+    }
   });
   document.addEventListener('transport', updateEmpty);
   document.addEventListener('panels', updateEmpty);

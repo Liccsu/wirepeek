@@ -149,3 +149,19 @@ func BenchmarkHexSearchCrossLine(b *testing.B) {
 		}
 	}
 }
+
+func TestSearchPlotPrefixes(t *testing.T) {
+	e := New()
+	defer e.Close()
+	feed(t, e, []byte("temp=2\n"+strings.Repeat("x", stream.MaxLineBytes)+"temp=99\nhidden\ntemp=4\n"))
+	for _, q := range []Query{{Text: "temp"}, {Hex: true, Text: "74656d70"}} {
+		p := searchHexTestPage(t, e, q)
+		if len(p.Lines) != 3 || !slices.Equal(p.FragmentIDs, []uint64{3}) {
+			t.Fatal(p.FragmentIDs)
+		}
+		raw, err := e.SearchLogs(q)
+		if err != nil || len(raw.FragmentIDs) != 0 {
+			t.Fatal(raw, err)
+		}
+	}
+}
