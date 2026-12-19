@@ -1546,3 +1546,44 @@ test('profile plots persist only by choice and reject stale profile targets',asy
   assert.equal(writes.length,2);
  }finally{$('plotDialog').close(); selectSendProfile('');ui.prefs.profiles=[];}
 });
+
+test('selected field plots the paused page without resuming or reaching another source', async t=>{
+  const calls=[];
+  t.mock.method(window.mygo,'call',async method=>{calls.push(method);});
+  resume();
+  const lines=[1,2,3].map(id=>({id,text:'rpm=11 temp='+id,hex:'ff'}));
+  updateFrame({version:88,epoch:1,lines,lastId:3,partial:'',partialHex:'',
+    stats:{rx:12,tx:0,memory:12,lines:3,evicted:0,droppedBytes:0}},pollRequest());
+  await $('pause').click();
+  const before=pollRequest();
+  try {
+    await $('livePlot').click();
+    assert.equal($('plotDialog').open,true);
+    assert.equal($('plotProfile').hidden,true);
+    assert.equal($('plotHold').hidden,true);
+    assert.equal($('plotField').value,'rpm');
+    $('plotCursor').value='0';
+    await $('plotCursor').events.input();
+    await $('plotJump').click();
+    assert.equal($('plotDialog').open,false);
+    assert.deepEqual(before,pollRequest());
+    await $('livePlot').click();
+    resume();
+    await $('plotJump').click();
+    assert.equal($('plotDialog').open,true);
+    assert.match($('plotStatus').textContent,/变化/);
+    assert.deepEqual(calls,[]);
+  } finally { $('plotDialog').close(); resume(); }
+});
+
+test('filtered plot excludes continuations even when the previous fragment is hidden',async t=>{
+  const result={lines:[1,3,5].map(id=>({id,text:'temp='+id,hex:'ff'})),fragmentIds:[3],offset:0,scanned:5,count:3};
+  t.mock.method(window.mygo,'call',async()=>result);
+  await applyView({search:{text:'temp'}});
+  try{
+    await $('livePlot').click();
+    assert.equal($('plotCursor').max,'1');
+    assert.equal($('plotTrace').d.match(/M/g).length,2);
+    assert.match($('plotReading').textContent,/temp = 5/);
+  }finally{$('plotDialog').close();resume();}
+});

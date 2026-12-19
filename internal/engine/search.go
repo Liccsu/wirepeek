@@ -25,14 +25,15 @@ type Query struct {
 }
 
 type Page struct {
-	Lines   []stream.Line `json:"lines"`
-	Marks   [][]span      `json:"marks,omitempty"`
-	Count   int           `json:"count"`
-	Offset  int           `json:"offset"`
-	Until   uint64        `json:"until"`
-	Oldest  uint64        `json:"oldest"`
-	Scanned int           `json:"scanned"`
-	Evicted uint64        `json:"evicted"`
+	FragmentIDs []uint64      `json:"fragmentIds,omitempty"`
+	Lines       []stream.Line `json:"lines"`
+	Marks       [][]span      `json:"marks,omitempty"`
+	Count       int           `json:"count"`
+	Offset      int           `json:"offset"`
+	Until       uint64        `json:"until"`
+	Oldest      uint64        `json:"oldest"`
+	Scanned     int           `json:"scanned"`
+	Evicted     uint64        `json:"evicted"`
 }
 
 // A span uses UTF-16 indices in displayed text or byte indices in raw data.
@@ -230,6 +231,16 @@ func (e *Engine) search(q Query, decorate bool) (Page, error) {
 	// not imply that the entire source file was still in the ring.
 	scanned := sort.Search(len(all), func(i int) bool { return all[i].ID > q.Until })
 	all = all[:scanned]
+	// Filtering compacts all in place. Keep the original predecessor flags
+	// outside the ingest worker so plots never parse a hidden continuation.
+	var fragments []bool
+	if decorate && len(all) > 0 {
+		fragments = make([]bool, len(all))
+		fragments[0] = oldest > 1
+		for i := 1; i < len(all); i++ {
+			fragments[i] = all[i-1].Continued
+		}
+	}
 	hits := all[:0]
 	var rows []int
 	needle := []byte(match.hex)
@@ -279,6 +290,11 @@ func (e *Engine) search(q Query, decorate bool) (Page, error) {
 		Scanned: scanned, Evicted: evicted}
 	if !decorate {
 		return page, nil
+	}
+	for _, l := range lines {
+		if fragments[l.ID-oldest] {
+			page.FragmentIDs = append(page.FragmentIDs, l.ID)
+		}
 	}
 	highlight(lines, highlights)
 	if q.Text != "" && !q.Exclude {
