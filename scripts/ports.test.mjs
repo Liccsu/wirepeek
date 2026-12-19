@@ -308,3 +308,13 @@ test('TCP client disconnect clears draft but keeps favorites for the configured 
   assert.equal(get('sendText').value, '');
   assert.equal(get('history').disabled, false);
 });
+
+test('passive macOS descriptions cannot authorize serial binding even without the other alias', () => {
+  const item = { ...a, name: '/dev/cu.bridge', displayOnly: true };
+  const first = scanPorts(null, [item], '');
+  const label = portLabel(first.ports[0]);
+  assert.match(label, /82E4.*接口 00.*身份未确认/);
+  assert.doesNotMatch(label, /board-/);
+  assert.equal(scanPorts(first.ports, [{ ...item, serial: b.serial }], item.name).selected, '');
+  assert.equal(scanPorts(first.ports, [{ name: item.name }], item.name).selected, '');
+});

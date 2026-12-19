@@ -9,13 +9,14 @@ import (
 // PortInfo is a best-effort desktop snapshot, never authorization to open a port.
 // The MCP port list deliberately exposes names only.
 type PortInfo struct {
-	Binding   SerialBinding `json:"binding,omitempty"`
-	Name      string        `json:"name"`
-	Product   string        `json:"product,omitempty"`
-	VID       string        `json:"vid,omitempty"`
-	PID       string        `json:"pid,omitempty"`
-	Serial    string        `json:"serial,omitempty"`
-	Interface string        `json:"interface,omitempty"`
+	DisplayOnly bool          `json:"displayOnly,omitempty"`
+	Binding     SerialBinding `json:"binding,omitempty"`
+	Name        string        `json:"name"`
+	Product     string        `json:"product,omitempty"`
+	VID         string        `json:"vid,omitempty"`
+	PID         string        `json:"pid,omitempty"`
+	Serial      string        `json:"serial,omitempty"`
+	Interface   string        `json:"interface,omitempty"`
 }
 
 func PortDetails() ([]PortInfo, error) {

@@ -627,3 +627,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [离线核验 CI](https://github.com/Liccsu/wirepeek/actions/runs/50457739299) 三端各 30 项通过。原报告比较器只接受 JSON。现可使用 scripts/verify_evidence.py 的 --compare 直接比对两份 ZIP，先核验两包，再比较包内结果。输入可比时额外标出已有 RAW 的长度和首个差异偏移，不显示原文。缺失文件与空文件分开判断。失败包中的字节只代表已保存的部分。
 
 独立审阅通过，另核对 2 MiB 末字节变化，准确定位偏移 2,097,151。两份不同构建的真实回环包各 6,485 字节，报告观测相同。临时模拟端只更改一个发送字节，原回环在 verify_rx 失败，归档比较正确定位偏移 31。Python 32 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界及 Linux 打包通过。无硬件。下一步检查 macOS 被动描述的无 cgo 路径，先验证读取边界及别名归属，保留身份不明时的回退。
+
+### 2026-12-19　macOS 桌面串口被动描述
+
+[证据包对比 CI](https://github.com/Liccsu/wirepeek/actions/runs/50458128583) 三端各 32 项通过。额外本地持续收流 60 秒接收 5,529,600 字节，丢弃 0，环形缓冲淘汰 162,800 行。原 macOS 元数据函数只返回空值。桌面现以固定参数只读查询系统 ioreg，最多一个在途进程，超时 1.5 秒，XML 上限 4 MiB、4096 个节点、32 层子树。只为已枚举的路径匹配 USB 父设备及接口。仅显示，前后端都不允许据此绑定，MCP 仍只列名称。
+
+独立审阅后补测并修复无关属性嵌套过深及接口与设备标识冲突，复审通过。模拟双别名、复合接口、嵌套设备、无序列号与重复归属。无 cgo 的 darwin/arm64 传输包编译及 vet 通过，解析模糊测试 56,561 次、定向竞态十轮、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 110 项、Python 32 项、MCP 回环、八组边界与 Linux 打包通过。未实测 macOS USB 树、原生窗口或硬件。下一步核对附加通道异步状态及发送目标，在真机互斥和身份未验前保留附加串口限制。
