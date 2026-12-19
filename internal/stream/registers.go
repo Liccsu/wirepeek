@@ -61,7 +61,7 @@ func (c Capture) TriggerDeviceID() string {
 	return c.triggerHexID("DEVICE_ID=", 8)
 }
 
-func (c Capture) triggerHexID(prefix string, minimum int) string {
+func (c Capture) completeTriggerText() string {
 	if c.Before < 0 || c.Before >= len(c.Lines) || c.triggerContinued {
 		return ""
 	}
@@ -70,8 +70,12 @@ func (c Capture) triggerHexID(prefix string, minimum int) string {
 		c.Before > 0 && c.Lines[c.Before-1].Continued {
 		return ""
 	}
+	return l.Text
+}
+
+func (c Capture) triggerHexID(prefix string, minimum int) string {
 	var id string
-	for field := range strings.FieldsSeq(l.Text) {
+	for field := range strings.FieldsSeq(c.completeTriggerText()) {
 		raw, ok := strings.CutPrefix(field, prefix)
 		if !ok {
 			continue

@@ -108,13 +108,12 @@ func (w *worker) bufferSpan() (int, int64) {
 	return n, last.Sub(first).Milliseconds()
 }
 
-func (w *worker) clear(reason string) {
+func (w *worker) clearBuffer() {
 	w.linkEnd = ""
 	w.ring = newLogRing()
 	w.contiguous = 0
 	w.previousLine = time.Time{}
 	w.framer = stream.Framer{Codec: w.framer.Codec}
-	w.detector.Boundary(reason)
 	w.nextGap, w.nextSession = 0, ""
 	w.generation++
 	w.epoch++
@@ -763,7 +762,10 @@ func (e *Engine) Highlights(patterns []string) error {
 	return e.command(func(w *worker) { w.highlights = rules; w.epoch++ })
 }
 func (e *Engine) Clear() error {
-	return e.command(func(w *worker) { w.clear("日志已清空") })
+	return e.command(func(w *worker) {
+		w.detector.ClearHistory(w.framer.PendingBytes() != 0 || w.nextGap != 0)
+		w.clearBuffer()
+	})
 }
 func (e *Engine) History(before uint64) ([]stream.Line, error) {
 	page, err := e.Search(Query{Before: before})

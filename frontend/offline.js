@@ -1,13 +1,6 @@
 import { $, call, click, element, on, press, text } from './ui.js';
+import { clockDetails, label } from './clocks.js';
 import { capturePage } from './capture-page.js';
-
-// Metadata is supplied by the file. Keep it on one line, with a visible
-// truncation marker. Never trim the actual log text or the raw bytes.
-function label(value) {
-  if (!value) return '';
-  const clipped = value.slice(0, 160).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '·');
-  return value.length > 160 ? clipped + '…（已截断）' : clipped;
-}
 
 // Keep imported evidence entirely separate from live capture IDs and actions.
 export function initOffline() {
@@ -49,9 +42,8 @@ export function initOffline() {
       page = 0;
       hex = false;
       const state = c.complete ? '采集已结束' : c.reason ? `截断（${label(c.reason)}）` : '导出时仍在采集';
-      const when = c.triggeredAt ? `主机接收 ${label(c.triggeredAt)}` : '主机接收时间未知';
-      const context = [`#${c.id} ${label(c.rule)}`, state, label(c.beforeReason), when, c.metadata?.receive_encoding || 'utf-8',
-        c.metadata?.imported_at && `原日志导入 ${label(c.metadata.imported_at)}`, `共 ${c.lines.length} 行`];
+      const context = [`#${c.id} ${label(c.rule)}`, state, label(c.beforeReason), clockDetails(c),
+        c.metadata?.receive_encoding || 'utf-8', `共 ${c.lines.length} 行`];
       text('offlineInfo', context.filter(Boolean).join(' · '));
       const hints = (c.registerHints || []).map(h => {
         const flags = h.cortexM4 ? [...h.cortexM4.flags, h.cortexM4.unknownBits].filter(Boolean).join(' | ') || '已知标志位均为 0' : '';

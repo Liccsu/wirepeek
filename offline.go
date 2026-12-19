@@ -13,7 +13,7 @@ import (
 )
 
 // OpenSnapshot has no path argument and never consults the live engine.
-func (t *Terminal) OpenSnapshot(ctx context.Context) (*stream.Capture, error) {
+func (t *Terminal) OpenSnapshot(ctx context.Context) (*desktopCapture, error) {
 	return t.openSnapshot(ctx, func() (string, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: mygo.CallerWindow(ctx), Title: "只读打开故障快照",
@@ -29,7 +29,7 @@ func (t *Terminal) OpenSnapshot(ctx context.Context) (*stream.Capture, error) {
 	})
 }
 
-func (t *Terminal) openSnapshot(ctx context.Context, choose func() (string, error)) (*stream.Capture, error) {
+func (t *Terminal) openSnapshot(ctx context.Context, choose func() (string, error)) (*desktopCapture, error) {
 	if !t.snapshotBusy.CompareAndSwap(false, true) {
 		return nil, errors.New("正在读取快照")
 	}
@@ -55,5 +55,5 @@ func (t *Terminal) openSnapshot(ctx context.Context, choose func() (string, erro
 	if err != nil {
 		return nil, err
 	}
-	return &c, nil
+	return &desktopCapture{Capture: c, DeviceTime: c.TriggerDeviceTime()}, nil
 }

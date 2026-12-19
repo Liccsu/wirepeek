@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"maps"
 	"slices"
 	"time"
 )
@@ -46,6 +47,14 @@ func readSpan(start, end time.Time) *int64 {
 }
 
 func (c Capture) withSpans() Capture {
+	// Clearing an unterminated first line can leave TriggerID == 1. Preserve
+	// the missing prefix on export without mutating shared session metadata.
+	if c.triggerContinued && c.Before == 0 {
+		meta := make(map[string]string, len(c.Metadata)+1)
+		maps.Copy(meta, c.Metadata)
+		meta["trigger_prefix_missing"] = "true"
+		c.Metadata = meta
+	}
 	c.BeforeMS = readSpan(c.firstRead, c.triggerRead)
 	c.AfterMS = readSpan(c.triggerRead, c.lastRead)
 	return c

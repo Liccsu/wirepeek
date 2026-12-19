@@ -119,6 +119,9 @@ func DecodeSnapshot(ctx context.Context, data []byte) (Capture, error) {
 		previous = l.ID
 		l.Codec = codec
 	}
+	if c.Metadata["trigger_prefix_missing"] == "true" {
+		c.triggerContinued = true
+	}
 	// Older exports may lack annotations. Never synthesize missing ones.
 	// The first visible row can have an expired prefix not serialized in JSON.
 	if len(c.RegisterHints) != 0 || c.MoreRegisters {

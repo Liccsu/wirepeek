@@ -924,3 +924,26 @@ test('closing before native dispatch aborts the pending IPC request', async t =>
   assert.equal(signal?.aborted, true);
   assert.equal($('rawStatus').textContent, '');
 });
+
+test('clock details keep device, host and import distinct even in legacy file snapshots', async t => {
+  const device = '2026-01-02T03:04:05.000000001+08:00';
+  const host = '2026-01-02T03:04:06.002Z';
+  const imported = '2026-02-03T02:03:04Z';
+  const live = { ...capture(201), metadata: { transport: 'serial' }, triggeredAt: host, triggerDeviceTime: device };
+  await publish(live);
+  assert.ok($('captureClocks').textContent.includes('主机接收 ' + host));
+  assert.ok($('captureClocks').textContent.includes('设备自报 ' + device));
+  const file = { ...capture(202), metadata: { transport: 'file', imported_at: imported } };
+  await publish(file);
+  assert.match($('captureClocks').textContent, /主机接收时间未知.*设备时间未知.*原日志导入 /);
+  assert.ok($('captureClocks').textContent.includes(imported));
+  assert.ok(!$('captureClocks').textContent.includes(device));
+  t.mock.method(window.mygo, 'call', async () => ({ ...file, triggeredAt: host, triggerDeviceTime: device }));
+  await $('openSnapshot').click();
+  const info = $('offlineInfo').textContent;
+  assert.ok(info.includes('设备自报 ' + device));
+  assert.ok(info.includes('主机接收时间未知'));
+  assert.ok(info.includes('原记录时间（来源未核实）' + host));
+  assert.ok(info.includes('原日志导入 ' + imported));
+  $('offlineDialog').close();
+});

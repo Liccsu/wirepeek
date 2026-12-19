@@ -193,16 +193,17 @@ func (t *Terminal) Signals(dtr, rts bool) error                { return t.core.S
 func (t *Terminal) Clear() error                               { return t.core.Clear() }
 func (t *Terminal) Search(q engine.Query) (engine.Page, error) { return t.core.Search(q) }
 
-// desktopCapture adds an optional comparison hint only to the detail view.
+// desktopCapture adds optional device hints only to the detail view.
 // The evidence file and MCP keep their existing schema.
 type desktopCapture struct {
 	stream.Capture
-	DeviceID string `json:"triggerDeviceId,omitempty"`
+	DeviceID   string `json:"triggerDeviceId,omitempty"`
+	DeviceTime string `json:"triggerDeviceTime,omitempty"`
 }
 
 func (t *Terminal) Capture(id uint64) (desktopCapture, error) {
 	c, err := t.core.Capture(id)
-	return desktopCapture{Capture: c, DeviceID: c.TriggerDeviceID()}, err
+	return desktopCapture{Capture: c, DeviceID: c.TriggerDeviceID(), DeviceTime: c.TriggerDeviceTime()}, err
 }
 
 type SendPreview struct {

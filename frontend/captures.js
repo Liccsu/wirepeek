@@ -1,3 +1,4 @@
+import { clockDetails } from './clocks.js';
 import { initOffline } from './offline.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
 import { $, call, click, element, notify, on, prefs, pressed, report, save, text } from './ui.js';
@@ -240,6 +241,7 @@ function show(c) {
   text('deviceContext', c.triggerDeviceId
     ? `${source || '日志'} · 第 ${c.triggerId} 行自报标识，仅在本页比对，不探测设备。` : '');
   compareDevice();
+  text('captureClocks', clockDetails(c));
   const imported = meta.imported_at ? ` · 导入时间 ${time(meta.imported_at)}` : '';
   text('captureMeta', `${source} · ${meta.endpoint || ''}${imported}`);
   $('captureMeta').title = Object.entries(meta)
