@@ -1201,3 +1201,78 @@ test('timeline export transmits only the frozen ID, serializes dialogs and relea
   } finally { $('timelineDialog').close(); $('channelDialog').close(); }
   assert.deepEqual(calls.at(-1),['Terminal.ReleaseTimeline',82]);
 });
+
+test('one-shot joint capture ignores old alerts and pins only the selected source and next ID', async t => {
+  let refresh, observed=3;
+  const calls=[];
+  t.mock.method(globalThis,'setTimeout',fn=>{refresh=fn;});
+  const pane=id=>({status:{state:'CONNECTED'},connectionId:1,frame:{version:1,stats:{rx:1},captures:[{id}]}});
+  t.mock.method(window.mygo,'call',async(method,...args)=>{
+    if (method==='Terminal.ChannelList') return [{id:22,kind:'rtt',address:'localhost:22'}];
+    if (method==='Terminal.PollChannels') return {id:22,primary:pane(99),secondary:pane(observed)};
+    calls.push([method,...args]);
+    if (method==='Terminal.ChannelTriggerMark') return 3;
+    if (method==='Terminal.TriggerTimeline') return {id:51,tabs:[],sample:{Channels:[],Order:null},
+      trigger:{channel:22,rule:'HardFault',line:{id:8,trigger:4,hex:'ff',text:'old'},at:'',inTail:false}};
+    if (method!=='Terminal.ReleaseTimeline') throw Error(method);
+  });
+  await $('openChannels').click();
+  try {
+    await nextTurn();
+    await $('armExtra').click();
+    await refresh();
+    assert.equal(calls.length,1);
+    assert.equal($('removeChannel').disabled,true);
+    await $('cancelArm').click();
+    observed=4;
+    await refresh();
+    assert.equal(calls.length,1);
+    await $('armExtra').click();
+    observed=6;
+    await refresh();
+    await refresh();
+    assert.deepEqual(calls,[['Terminal.ChannelTriggerMark',22],['Terminal.ChannelTriggerMark',22],['Terminal.TriggerTimeline',22,4]]);
+    assert.match($('timelineTrigger').textContent,/#22.*HardFault.*未知.*窗口外/s);
+    assert.equal($('timelineDialog').open,true);
+  } finally { $('timelineDialog').close(); $('channelDialog').close(); }
+});
+
+test('joint capture closes safely during mark or freeze and reports canceled waits persistently', async t => {
+  const mark=Promise.withResolvers(), freeze=Promise.withResolvers(), released=[];
+  let refresh, marks=0, failed=false;
+  t.mock.method(globalThis,'setTimeout',fn=>{refresh=fn;});
+  t.mock.method(window.mygo,'call',async(method,id)=>{
+    if (method==='Terminal.ChannelList') return [{id:22,kind:'rtt',address:'localhost:22'}];
+    if (method==='Terminal.PollChannels') {
+      if (failed) throw Error('lost');
+      return {id,primary:{status:{},frame:{version:1,stats:{rx:1},captures:[{id:1}]}},secondary:{status:{}}};
+    }
+    if (method==='Terminal.ChannelTriggerMark') return ++marks===1 ? mark.promise : 0;
+    if (method==='Terminal.TriggerTimeline') return freeze.promise;
+    if (method==='Terminal.ReleaseTimeline') released.push(id);
+  });
+  await $('openChannels').click();
+  const start=$('armMain').click();
+  $('channelDialog').close();
+  mark.resolve(0);
+  await start;
+  assert.equal($('openChannels').disabled,false);
+  await $('openChannels').click();
+  try {
+    await nextTurn();
+    await $('armMain').click();
+    failed=true;
+    await refresh();
+    failed=false;
+    await refresh();
+    assert.match($('channelActionError').textContent,/已取消/);
+    await $('armMain').click();
+    const pending=refresh();
+    await nextTurn();
+    $('channelDialog').close();
+    freeze.resolve({id:83});
+    await pending;
+    assert.deepEqual(released,[83]);
+    assert.ok(!$('timelineDialog').open);
+  } finally { $('channelDialog').close(); }
+});

@@ -5,6 +5,7 @@ export function initChannels() {
   const dialog = $('channelDialog');
   let tabs = [], selected = 0, epoch = 0, busy = false, hex = false, timer, polling = false;
   const showTimeline = initTimeline();
+  let armed = null;
   const frames = new Map();
 
   const input = $('extraInput'), mode = $('extraMode'), ending = $('extraEnding');
@@ -87,6 +88,39 @@ export function initChannels() {
     }
   }
 
+  function arm(id) {
+    if (armed || !tabs.length || !dialog.open) return;
+    return change(async () => {
+      invalidate();
+      const request = epoch;
+      const mark = await call('ChannelTriggerMark', id);
+      if (dialog.open && request === epoch) armed = { id, next: mark + 1 };
+    });
+  }
+
+  click('armMain', () => arm(0));
+  click('armExtra', () => selected && arm(selected));
+  click('cancelArm', () => {
+    armed = null;
+    controls();
+  });
+
+  // A frame is only a wake-up hint. Always ask for the exact next capture,
+  // even if it has already aged out. Never silently substitute a later fault.
+  async function observe() {
+    if (!armed || busy) return;
+    const { id, next } = armed;
+    const frame = frames.get(id ? 'extra' : 'main');
+    if (!frame?.captures?.some(c => c.id >= next)) return;
+    armed = null;
+    await change(async () => {
+      const request = epoch;
+      const snapshot = await call('TriggerTimeline', id, next);
+      if (dialog.open && request === epoch) showTimeline(snapshot);
+      else await call('ReleaseTimeline', snapshot.id);
+    });
+  }
+
   async function poll() {
     if (!dialog.open || polling) return;
     polling = true;
@@ -99,9 +133,13 @@ export function initChannels() {
       text('channelError', '');
       update('main', r.primary);
       if (selected && r.secondary) update('extra', r.secondary);
+      await observe();
     } catch (e) {
       if (request === epoch && dialog.open) {
+        if (armed) text('channelActionError', '刷新失败，联合等待已取消，请重新选择触发通道');
+        armed = null;
         target(0);
+        controls();
         text('channelError', '分栏刷新失败 · ' + e.message);
       }
     } finally {
@@ -114,14 +152,21 @@ export function initChannels() {
   }
 
   function controls() {
-    input.disabled = mode.disabled = ending.disabled = busy || !connection;
+    const locked = busy || !!armed;
+    $('armMain').disabled = locked || !tabs.length;
+    $('armExtra').disabled = locked || !selected;
+    $('cancelArm').hidden = !armed;
+    text('armExtra', selected ? '附加 #' + selected + ' 触发' : '附加通道触发');
+    text('armState', armed ? '等待' + (armed.id ? '附加 #' + armed.id : '主通道') + ' 的快照 #' + armed.next + '，收起将取消'
+      : '选一路，出现下一次故障快照时冻结各路最新记录');
+    input.disabled = mode.disabled = ending.disabled = locked || !connection;
     $('extraPreview').disabled = input.disabled || !input.value;
-    $('extraSend').disabled = busy || !current(preview);
-    $('openChannels').disabled = busy;
-    $('freezeChannels').disabled = busy || !tabs.length;
-    $('addChannel').disabled = busy || tabs.length >= 3;
-    $('removeChannel').disabled = busy || !selected;
-    for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = busy;
+    $('extraSend').disabled = locked || !current(preview);
+    $('openChannels').disabled = locked;
+    $('freezeChannels').disabled = locked || !tabs.length;
+    $('addChannel').disabled = locked || tabs.length >= 3;
+    $('removeChannel').disabled = locked || !selected;
+    for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = locked;
     text('channelCount', tabs.length);
   }
 
@@ -139,7 +184,7 @@ export function initChannels() {
       const button = element('button', label);
       button.title = label + ' · ' + (ch.encoding || 'utf-8');
       button.setAttribute('aria-pressed', ch.id === selected);
-      button.onclick = () => { if (!busy && selected !== ch.id) select(ch.id); };
+      button.onclick = () => { if (!busy && !armed && selected !== ch.id) select(ch.id); };
       return button;
     }));
     controls();
@@ -196,9 +241,11 @@ export function initChannels() {
   });
   on('channelDialog', 'close', () => {
     if (dialog.open) return;
+    armed = null;
     epoch++;
     clearTimeout(timer);
     target(0);
+    controls();
     $('extraTX').open = false;
     frames.clear();
     for (const prefix of ['main', 'extra']) {

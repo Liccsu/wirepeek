@@ -365,6 +365,12 @@
       <button id="removeChannel" disabled>移除所选通道</button>
     </div>
     <div id="channelActionError" role="alert"></div><div id="channelError" role="status"></div>
+    <div class="row joint-controls">
+      <button id="armMain" disabled>主通道触发</button>
+      <button id="armExtra" disabled>附加通道触发</button>
+      <button id="cancelArm" hidden>取消等待</button>
+      <span id="armState" class="hint" role="status"></span>
+    </div>
     <details id="extraTX">
       <summary>向所选附加通道发送</summary>
       <div class="extra-fields">
@@ -389,6 +395,7 @@
     <p class="hint">各路依次取样，接收仍在继续。按主机读完成时间排序，同刻不代表因果。每路最多 400 行，未完成的尾行不参与。待归属缺口与累计丢弃不能相加。</p>
     <p class="hint">导出的 JSON 包含附加通道地址、日志原文和原始 HEX，分享前请检查敏感信息。</p>
     <div id="timelineMessage" role="status"></div>
+    <pre id="timelineTrigger" tabindex="0"></pre>
     <div id="timelineStats" tabindex="0"></div>
     <pre id="timelineRows" tabindex="0" aria-label="按主机时间排列的记录及未排序记录"></pre>
   </dialog>

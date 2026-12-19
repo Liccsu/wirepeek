@@ -116,15 +116,31 @@ func (t *Terminal) SendChannel(ctx context.Context, id, connection uint64, text,
 }
 
 type desktopTimeline struct {
-	Schema string          `json:"schema"`
-	ID     uint64          `json:"id"`
-	Tabs   []channelInfo   `json:"tabs"`
-	Sample engine.Timeline `json:"sample"`
+	Trigger *engine.TimelineTrigger `json:"trigger,omitempty"`
+	Schema  string                  `json:"schema"`
+	ID      uint64                  `json:"id"`
+	Tabs    []channelInfo           `json:"tabs"`
+	Sample  engine.Timeline         `json:"sample"`
 }
 
 // ChannelTimeline freezes only the display. Tab IDs are never reused. A
 // concurrent removal may fail the read, but cannot relabel another lane.
 func (t *Terminal) ChannelTimeline() (desktopTimeline, error) {
+	return t.freezeChannels(0, 0)
+}
+
+func (t *Terminal) ChannelTriggerMark(id uint64) (uint64, error) {
+	return t.channels.extra.TriggerMark(t.core, id)
+}
+
+func (t *Terminal) TriggerTimeline(id, capture uint64) (desktopTimeline, error) {
+	if capture == 0 {
+		return desktopTimeline{}, errors.New("触发编号无效")
+	}
+	return t.freezeChannels(id, capture)
+}
+
+func (t *Terminal) freezeChannels(source, capture uint64) (desktopTimeline, error) {
 	tabs := t.ChannelList()
 	if len(tabs) == 0 {
 		return desktopTimeline{}, errors.New("请先添加附加通道")
@@ -133,9 +149,16 @@ func (t *Terminal) ChannelTimeline() (desktopTimeline, error) {
 	for i, ch := range tabs {
 		ids[i] = ch.ID
 	}
-	sample, err := t.channels.extra.Timeline(t.core, ids...)
+	var snapshot desktopTimeline
+	snapshot.Tabs = tabs
+	var err error
+	if capture != 0 {
+		snapshot.Sample, snapshot.Trigger, err = t.channels.extra.TriggeredTimeline(t.core, source, capture, ids...)
+	} else {
+		snapshot.Sample, err = t.channels.extra.Timeline(t.core, ids...)
+	}
 	if err != nil {
 		return desktopTimeline{}, err
 	}
-	return t.archive.freeze(desktopTimeline{Tabs: tabs, Sample: sample})
+	return t.archive.freeze(snapshot)
 }

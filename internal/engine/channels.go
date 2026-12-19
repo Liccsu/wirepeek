@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"sync"
 
+	"github.com/Liccsu/wirepeek/internal/stream"
 	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
@@ -151,4 +153,74 @@ func (g *ExtraChannels) Close() {
 	g.mu.Lock()
 	g.slots = nil
 	g.mu.Unlock()
+}
+
+// Channel zero is the primary only for these read-only queries. No engine
+// pointer escapes and retired secondary IDs never resolve to the primary.
+func (g *ExtraChannels) triggerSource(primary *Engine, id uint64) (*Engine, error) {
+	if id == 0 && primary != nil {
+		return primary, nil
+	}
+	return g.lookup(id)
+}
+
+// TriggerMark is ordered with received packets, even if the published frame
+// still predates the last trigger.
+func (g *ExtraChannels) TriggerMark(primary *Engine, id uint64) (uint64, error) {
+	e, err := g.triggerSource(primary, id)
+	if err != nil {
+		return 0, err
+	}
+	index, err := e.CaptureIndex()
+	return index.LastID, err
+}
+
+type TimelineTrigger struct {
+	Previous      *stream.Line `json:"previous,omitempty"`
+	PrefixMissing bool         `json:"prefixMissing,omitempty"`
+	Channel       uint64       `json:"channel"`
+	Rule          string       `json:"rule"`
+	At            string       `json:"at"`
+	Line          stream.Line  `json:"line"`
+	InTail        bool         `json:"inTail"`
+}
+
+// TriggeredTimeline retains the exact triggering line independently of the
+// live tails. A missing capture must not be replaced by a more recent one.
+func (g *ExtraChannels) TriggeredTimeline(primary *Engine, source, capture uint64, ids ...uint64) (Timeline, *TimelineTrigger, error) {
+	lane := 0
+	if source != 0 {
+		lane = slices.Index(ids, source) + 1
+		if lane == 0 {
+			return Timeline{}, nil, errChannel
+		}
+	}
+	e, err := g.triggerSource(primary, source)
+	if err != nil {
+		return Timeline{}, nil, err
+	}
+	c, err := e.Capture(capture)
+	if err != nil {
+		return Timeline{}, nil, err
+	}
+	if c.Before < 0 || c.Before >= len(c.Lines) || c.Lines[c.Before].ID != c.TriggerID || c.Lines[c.Before].Trigger != capture {
+		return Timeline{}, nil, errors.New("未找到对应的触发行")
+	}
+	sample, err := g.Timeline(primary, ids...)
+	if err != nil {
+		return Timeline{}, nil, err
+	}
+	event := &TimelineTrigger{Channel: source, Rule: c.Rule, At: c.TriggeredAt, Line: c.Lines[c.Before]}
+	// Built-ins can match across one split. Keep that predecessor even if
+	// it aged out of the sampled tail. Never join across a missing prefix.
+	event.PrefixMissing = c.Metadata["trigger_prefix_missing"] == "true"
+	if c.Before > 0 && c.Lines[c.Before-1].Continued {
+		prev := c.Lines[c.Before-1]
+		event.Previous = &prev
+		if c.Before > 1 && c.Lines[c.Before-2].Continued {
+			event.PrefixMissing = true
+		}
+	}
+	event.InTail = slices.ContainsFunc(sample.Channels[lane].Lines, func(l stream.Line) bool { return l.ID == c.TriggerID && l.Trigger == capture })
+	return sample, event, nil
 }
