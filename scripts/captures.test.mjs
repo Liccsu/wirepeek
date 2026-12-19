@@ -621,7 +621,8 @@ test('source rows remain local annotations on matched candidates', async (t) => 
   await publish(c);
   await $('resolveFirmware').click();
   assert.match($('registerList').children[1].textContent, /handler.*0x4.*board\.c:42/);
-  assert.doesNotMatch($('registerList').children[3].textContent, /other/);
+  assert.doesNotMatch($('registerList').children[4].textContent, /other/);
+  assert.equal($('registerList').childElementCount, 5);
   assert.match($('firmwareInfo').textContent, /未核验/);
 });
 
@@ -674,4 +675,37 @@ test('sanitized export uses only the selected capture and resolved file hash', a
   await switching;
   assert.equal(button.hidden, true);
   assert.deepEqual(exports, [[169, sha256]]);
+});
+
+test('source chooser sends only selection keys and ignores late answers', async (t) => {
+  const c = capture(171), b = capture(172);
+  c.registerHints = [{ name: 'PC', lineId: 101 }, { name: 'LR', lineId: 102 }];
+  const sha256 = '3'.repeat(64), checks = [];
+  const original = window.mygo.call, slow = Promise.withResolvers();
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ResolveFirmware') return { sha256, matches: [
+      { status: 'unknown' }, { status: 'matched', name: 'handler', source: 'board.c:3', offset: 4 },
+    ] };
+    if (method === 'Terminal.CheckSource') {
+      checks.push(args);
+      return ['equal', 'different', 'unknown', '', slow.promise][checks.length - 1];
+    }
+    return original(method, ...args);
+  });
+  await publish(c, b);
+  await select(171);
+  await $('resolveFirmware').click();
+  const button = $('registerList').children[4];
+  assert.match(button?.textContent || '', /选择源码/);
+  for (const state of [/校验值一致/, /校验值不同/, /无法核对/, /选择源码/]) {
+    await button.click();
+    assert.match(button.textContent, state);
+  }
+  const pending = button.click();
+  assert.ok($('resolveFirmware').disabled && $('exportAnnotations').disabled);
+  await select(172);
+  slow.resolve('equal');
+  await pending;
+  assert.equal($('registerList').childElementCount, 0);
+  assert.deepEqual(checks, Array(5).fill([171, sha256, 1]));
 });

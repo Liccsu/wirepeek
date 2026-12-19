@@ -70,31 +70,58 @@ const readSpan = (c) => `主机接收跨度 · 前 ${span(c.beforeMs)} · 后 ${
 
 let resolving = false;
 let resolvedHash = '';
-let exporting = false;
+let fileBusy = false;
+let sourceButtons = [];
+
+function sourceButton(c, index, digest) {
+  const label = '选择源码核对版本';
+  const button = element('button', label, 'subtle');
+  sourceButtons.push(button);
+  const current = () => detail === c && selected === c.id && resolvedHash === digest && sourceButtons.includes(button);
+  button.addEventListener('click', async () => {
+    if (!current() || resolving || fileBusy) return;
+    fileBusy = true;
+    button.textContent = label;
+    updateAnnotationActions();
+    try {
+      const state = await call('CheckSource', c.id, digest, index);
+      if (!current() || !state) return;
+      const result = state === 'equal' ? '校验值一致' : state === 'different' ? '校验值不同' : '无法核对版本';
+      button.textContent = result + ' · 重新选择源码';
+    } catch (err) {
+      if (current()) report(err);
+    } finally {
+      fileBusy = false;
+      updateAnnotationActions();
+    }
+  });
+  return button;
+}
 
 function updateAnnotationActions() {
   const pending = detail?.id !== selected;
-  $('resolveFirmware').disabled = pending || resolving || exporting;
-  $('exportAnnotations').disabled = pending || resolving || exporting || !resolvedHash;
+  for (const button of sourceButtons) button.disabled = pending || resolving || fileBusy || !resolvedHash;
+  $('resolveFirmware').disabled = pending || resolving || fileBusy;
+  $('exportAnnotations').disabled = pending || resolving || fileBusy || !resolvedHash;
 }
 
 async function exportAnnotations() {
-  if (!resolvedHash || !detail || detail.id !== selected || resolving || exporting) return;
+  if (!resolvedHash || !detail || detail.id !== selected || resolving || fileBusy) return;
   const id = detail.id;
-  exporting = true;
+  fileBusy = true;
   updateAnnotationActions();
   try {
     const path = await call('ExportAnnotations', id, resolvedHash);
     if (path) notify(`快照 #${id} 的去敏定位摘要已保存到 ${path}`);
   } finally {
-    exporting = false;
+    fileBusy = false;
     updateAnnotationActions();
   }
 }
 
 async function resolveFirmware() {
   const c = detail;
-  if (!c || c.id !== selected || resolving || exporting) return;
+  if (!c || c.id !== selected || resolving || fileBusy) return;
   resolving = true;
   const button = $('resolveFirmware');
   showRegisters(c, false);
@@ -122,7 +149,7 @@ function showRegisters(c, isNew, firmware) {
   const conflict = comparable && buildId !== triggerBuildId;
   resolvedHash = !conflict && firmware?.matches?.length ? firmware.sha256 : '';
   $('exportAnnotations').hidden = $('annotationHint').hidden = !resolvedHash;
-  updateAnnotationActions();
+  sourceButtons = [];
   const notes = [];
   if (firmware) {
     if (comparable) notes.push(conflict ? 'Build ID 不一致，已隐藏候选函数' : 'Build ID 一致');
@@ -157,7 +184,11 @@ function showRegisters(c, isNew, firmware) {
       const label = match?.status === 'matched'
         ? `候选函数 ${match.name} + 0x${match.offset.toString(16)}${match.source ? ' · ' + match.source : ''}`
         : match?.status === 'ambiguous' ? '多个候选，无法唯一定位' : '未匹配到 Thumb 函数';
-      return [entry, element('p', label, 'hint')];
+      const nodes = [entry, element('p', label, 'hint')];
+      if (resolvedHash && match?.status === 'matched' && match.source) {
+        nodes.push(sourceButton(c, index - 1, resolvedHash));
+      }
+      return nodes;
     }
     if (!cortexM4) return [entry];
     const flags = cortexM4.flags.join(' | ') || '已知标志位均为 0';
@@ -165,6 +196,7 @@ function showRegisters(c, isNew, firmware) {
     const validity = cortexM4.bfarValidBit ? '请核对 BFAR 是否来自同次故障' : 'BFARVALID 未置位，不能据此使用 BFAR';
     return [entry, element('p', `按 Cortex-M4 解读 · ${flags}${unknown} · ${validity}`, 'hint')];
   }));
+  updateAnnotationActions();
 }
 
 function show(c) {
