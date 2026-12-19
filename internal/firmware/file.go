@@ -2,7 +2,9 @@ package firmware
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -18,15 +20,29 @@ type Cache struct {
 
 var errRead = errors.New("请选择可读取的 ELF 或 AXF 普通文件（最大 64 MiB），不支持链接")
 
-func (c *Cache) Load(ctx context.Context, path string, addresses []uint32) (Result, error) {
+func readImage(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext != ".elf" && ext != ".axf" {
-		return Result{}, errRead
+		return nil, errRead
 	}
-	data, err := selectedfile.Read(ctx, path, 52, MaxSize, errRead)
+	return selectedfile.Read(ctx, path, 52, MaxSize, errRead)
+}
+
+// FileSHA256 binds a manual review even when there is no usable PC. This
+// identifies the supplied bytes, without making a claim about ELF validity.
+func FileSHA256(ctx context.Context, path string) (string, error) {
+	data, err := readImage(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), ctx.Err()
+}
+
+func (c *Cache) Load(ctx context.Context, path string, addresses []uint32) (Result, error) {
+	data, err := readImage(ctx, path)
 	if err != nil {
 		return Result{}, err
 	}

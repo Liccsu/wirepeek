@@ -34,6 +34,7 @@ type observation struct {
 }
 
 type comparison struct {
+	Decision   string      `json:"decision,omitempty"`
 	Before     observation `json:"before"`
 	After      observation `json:"after"`
 	Device     string      `json:"deviceIdComparison"`
@@ -142,11 +143,17 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	x := flags.String("before-elf", "", "")
 	b := flags.String("after", "", "")
 	y := flags.String("after-elf", "", "")
+	choice := flags.String("decision", "", "")
+	save := flags.String("save-review", "", "")
+	load := flags.String("review", "", "")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *a == "" || *x == "" || *b == "" || *y == "" {
-		return errors.New("用法 faultdiff -before a.json -before-elf a.elf -after b.json -after-elf b.elf")
+		return errors.New("用法 faultdiff -before a.json -before-elf a.elf -after b.json -after-elf b.elf [-decision same|separate [-save-review note.json] | -review note.json]")
 	}
 	result, err := compare(ctx, *a, *x, *b, *y)
 	if err != nil {
+		return err
+	}
+	if err := result.applyReview(ctx, *choice, *load, *save, *x, *y); err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(result)

@@ -49,6 +49,10 @@ go run ./cmd/faultdiff -before a.json -before-elf a.elf -after b.json -after-elf
 
 输出 JSON。仅在完整触发行含可核对的内置规则和唯一 PC 时解析符号，按规则、函数名及函数内字节偏移比较，允许函数地址随构建改变。`candidate` 表示同组候选，`different` 表示比较字段有差异，`insufficient` 表示证据不足。地址不明、构建标识冲突或有歧义时不建议同组。缺少 Build ID 会标为 `unknown`，候选仍需人工核实。报告含文件指纹和可能敏感的函数名，只比较明确记录的设备 ID，不输出设备 ID 本身。它不能证明实物身份或故障根因。工具不修改原始快照，也不读取日志中提供的路径。
 
+如需纠正分组，在同一命令末尾追加 `-decision separate -save-review review.json`（拆分）或 `-decision same -save-review review.json`（同组）。省略 `-save-review` 时只输出决定。之后用原来的参数顺序加 `-review review.json` 复核。输出中的 `suggestion` 仍由本次分析产生，`decision` 单列人工决定，二者可以不同。
+
+复核文件只新建，不覆盖。它仅保存版本、人工决定、两份快照及两份固件的 SHA-256。缺少可解析的 PC 时，保存和载入仍会读取对应固件计算指纹，此时不代表 ELF 已通过符号解析。文件或顺序不符时拒绝套用。复核文件未经签名，只载入可信来源的决定。
+
 [客户端配置与工具参数](docs/mcp.md) · [可运行的 Harness](examples/mcp_harness.py)
 
 ## 工作区
