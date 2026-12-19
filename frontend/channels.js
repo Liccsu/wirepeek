@@ -186,6 +186,7 @@ export function initChannels() {
     const request = epoch;
     const snapshot = await call('ChannelTimeline');
     if (dialog.open && request === epoch) showTimeline(snapshot);
+    else if (snapshot.id) await call('ReleaseTimeline', snapshot.id);
   }));
   click('channelHex', () => {
     hex = !hex;
@@ -194,6 +195,7 @@ export function initChannels() {
     render('extra');
   });
   on('channelDialog', 'close', () => {
+    if (dialog.open) return;
     epoch++;
     clearTimeout(timer);
     target(0);

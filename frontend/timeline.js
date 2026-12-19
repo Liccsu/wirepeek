@@ -1,4 +1,4 @@
-import { $, click, on, press, text } from './ui.js';
+import { $, call, click, on, press, text } from './ui.js';
 
 // Keep the server's ordering and timestamp precision. Parsing with Date would
 // truncate sub-millisecond differences and give untimed rows a fake position.
@@ -42,14 +42,35 @@ export function initTimeline() {
     press('timelineHex', hex);
     render();
   });
-  on('timelineDialog', 'close', () => {
+  click('timelineExport', async () => {
+    const file = snapshot, button = $('timelineExport');
+    if (!file?.id || button.disabled || !$('timelineDialog').open) return;
+    button.disabled = true;
+    text('timelineMessage', '正在选择保存位置…');
+    try {
+      const path = await call('ExportTimeline', file.id);
+      if (file === snapshot) text('timelineMessage', path ? '联合记录已保存' : '已取消导出');
+    } catch (e) {
+      if (file === snapshot) text('timelineMessage', '导出失败 · ' + e.message);
+    } finally {
+      if (file === snapshot) button.disabled = false;
+    }
+  });
+
+  on('timelineDialog', 'close', async () => {
+    if ($('timelineDialog').open) return; // Delayed close from a previous snapshot.
+    const file = snapshot;
+    text('timelineMessage', '');
     snapshot = null;
     text('timelineRows', '');
     text('timelineStats', '');
+    if (file?.id) await call('ReleaseTimeline', file.id);
   });
 
   return result => {
     snapshot = result;
+    $('timelineExport').disabled = !result.id;
+    text('timelineMessage', '');
     render();
     $('timelineDialog').showModal();
     $('timelineRows').scrollTop = $('timelineStats').scrollTop = 0;

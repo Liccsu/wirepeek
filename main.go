@@ -35,6 +35,7 @@ var exampleLog []byte
 var appManifest []byte
 
 type Terminal struct {
+	archive      timelineArchive
 	channels     channelMonitor
 	rawSearch    rawSearchState
 	snapshotBusy atomic.Bool

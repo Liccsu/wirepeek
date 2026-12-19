@@ -384,9 +384,11 @@
   <dialog id="timelineDialog" aria-labelledby="timelineHeading">
     <div class="between">
       <h2 id="timelineHeading">多通道时间线</h2>
-      <div class="row"><button id="timelineHex" aria-pressed="false">HEX</button><button data-close>返回实时分栏</button></div>
+      <div class="row"><button id="timelineExport">导出联合记录</button><button id="timelineHex" aria-pressed="false">HEX</button><button data-close>返回实时分栏</button></div>
     </div>
     <p class="hint">各路依次取样，接收仍在继续。按主机读完成时间排序，同刻不代表因果。每路最多 400 行，未完成的尾行不参与。待归属缺口与累计丢弃不能相加。</p>
+    <p class="hint">导出的 JSON 包含附加通道地址、日志原文和原始 HEX，分享前请检查敏感信息。</p>
+    <div id="timelineMessage" role="status"></div>
     <div id="timelineStats" tabindex="0"></div>
     <pre id="timelineRows" tabindex="0" aria-label="按主机时间排列的记录及未排序记录"></pre>
   </dialog>
