@@ -1,0 +1,135 @@
+import { $, bytes, call, click, element, on, press, report, text } from './ui.js';
+
+export function initChannels() {
+  const dialog = $('channelDialog');
+  let tabs = [], selected = 0, epoch = 0, busy = false, hex = false, timer, polling = false;
+  const frames = new Map();
+
+  function render(prefix) {
+    const f = frames.get(prefix), log = $(prefix + 'Log');
+    if (!f) {
+      log.textContent = '';
+      text(prefix + 'Counts', '');
+      return;
+    }
+    const stats = f.stats;
+    text(prefix + 'Counts', 'RX ' + bytes(stats.rx) + ' · 丢弃 ' + stats.droppedBytes + ' B · 淘汰 ' + stats.evicted + ' 行');
+    const rows = (f.lines ?? []).map(l => {
+      const marks = [l.session, l.gap && '缺失 ' + l.gap + ' B', l.trigger && '触发 #' + l.trigger].filter(Boolean);
+      const line = [l.id, l.time, ...marks, hex ? l.hex : l.text].filter(Boolean).join('  ');
+      return line + (l.continued ? ' ↪' : '');
+    });
+    if (f.partial || f.partialHex) rows.push('…  ' + (hex ? f.partialHex : f.partial));
+    log.textContent = rows.join('\n');
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function update(prefix, pane) {
+    const s = pane.status;
+    text(prefix + 'Status', [s.state, s.endpoint, s.error].filter(Boolean).join(' · '));
+    if (pane.frame) {
+      frames.set(prefix, pane.frame);
+      render(prefix);
+    }
+  }
+
+  async function poll() {
+    if (!dialog.open || polling) return;
+    polling = true;
+    const request = epoch;
+    try {
+      const r = await call('PollChannels', selected, frames.get('main')?.version ?? 0, frames.get('extra')?.version ?? 0);
+      if (request !== epoch || !dialog.open || r.id !== selected) return;
+      text('channelError', '');
+      update('main', r.primary);
+      if (selected && r.secondary) update('extra', r.secondary);
+    } catch (e) {
+      if (request === epoch && dialog.open) text('channelError', '分栏刷新失败 · ' + e.message);
+    } finally {
+      polling = false;
+      if (dialog.open) {
+        if (request !== epoch) poll();
+        else timer = setTimeout(poll, 250);
+      }
+    }
+  }
+
+  function controls() {
+    $('openChannels').disabled = busy;
+    $('addChannel').disabled = busy || tabs.length >= 3;
+    $('removeChannel').disabled = busy || !selected;
+    for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = busy;
+    text('channelCount', tabs.length);
+  }
+
+  function select(id) {
+    selected = id;
+    epoch++;
+    clearTimeout(timer);
+    frames.delete('extra');
+    render('extra');
+    text('extraStatus', id ? '正在读取…' : tabs.length ? '选择一个附加通道' : '添加附加通道后在此显示');
+    text('extraName', id ? '附加 #' + id : '附加通道');
+    $('channelTabs').replaceChildren(...tabs.map(ch => {
+      const label = '#' + ch.id + '  ' + ch.kind.toUpperCase() + ' · ' + ch.address;
+      const button = element('button', label);
+      button.title = label + ' · ' + (ch.encoding || 'utf-8');
+      button.setAttribute('aria-pressed', ch.id === selected);
+      button.onclick = () => { if (!busy && selected !== ch.id) select(ch.id); };
+      return button;
+    }));
+    controls();
+    poll();
+  }
+
+  async function change(fn) {
+    if (busy) return;
+    busy = true;
+    controls();
+    text('channelActionError', '');
+    try { await fn(); }
+    catch (e) {
+      if (dialog.open) text('channelActionError', e.message || String(e));
+      else report(e);
+    }
+    finally { busy = false; controls(); }
+  }
+
+  click('openChannels', () => change(async () => {
+    tabs = await call('ChannelList') ?? [];
+    dialog.showModal();
+    select(tabs.some(t => t.id === selected) ? selected : tabs[0]?.id ?? 0);
+  }));
+  click('addChannel', () => change(async () => {
+    if (!dialog.open || tabs.length >= 3) return;
+    const address = $('channelAddress').value.trim(), kind = $('channelKind').value, encoding = $('channelEncoding').value;
+    if (!address) throw Error('请输入主机和端口');
+    const id = await call('AddChannel', kind, address, encoding);
+    tabs.push({ id, kind, address, encoding });
+    $('channelAddress').value = '';
+    if (dialog.open) select(id);
+  }));
+  click('removeChannel', () => change(async () => {
+    if (!dialog.open || !selected) return;
+    const id = selected;
+    await call('RemoveChannel', id);
+    tabs = tabs.filter(t => t.id !== id);
+    if (dialog.open) select(0); // A repeated click must not remove another channel.
+  }));
+  click('channelHex', () => {
+    hex = !hex;
+    press('channelHex', hex);
+    render('main');
+    render('extra');
+  });
+  on('channelDialog', 'close', () => {
+    epoch++;
+    clearTimeout(timer);
+    frames.clear();
+    for (const prefix of ['main', 'extra']) {
+      render(prefix);
+      text(prefix + 'Status', '');
+    }
+    text('channelError', '');
+  });
+}

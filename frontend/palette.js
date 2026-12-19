@@ -4,6 +4,7 @@ import { $, click, element, on } from './ui.js';
 const actions = [
   ['filter', '搜索日志', 'find search', 'Ctrl F'],
   ['openRaw', '搜索整个文件', 'raw file search'],
+  ['openChannels', '多通道分栏', 'channel split monitor'],
   ['bookmarks', '本次书签', 'bookmark'],
   ['pause', '暂停或恢复显示', 'pause resume', 'Ctrl Space'],
   ['captures', '切换故障快照面板', 'capture fault', 'Ctrl J'],

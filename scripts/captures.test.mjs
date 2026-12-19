@@ -66,6 +66,8 @@ const { initTerminal, resume, updateFrame, pollRequest, applyView } = await impo
 initUI({ settings: { rules: [], highlights: [] } });
 initPanels();
 initTerminal();
+const { initChannels } = await import('../frontend/channels.js');
+initChannels();
 initCaptures([]);
 
 function capture(id, after = 30, before = 100) {
@@ -946,4 +948,89 @@ test('clock details keep device, host and import distinct even in legacy file sn
   assert.ok(info.includes('原记录时间（来源未核实）' + host));
   assert.ok(info.includes('原日志导入 ' + imported));
   $('offlineDialog').close();
+});
+
+test('channel panes discard late frames after switching and closing, with isolated IDs', async t => {
+  const slow = Promise.withResolvers(), old = Promise.withResolvers();
+  let reads = 0;
+  const sample = value => ({
+    status: {state:'CONNECTED', endpoint:'local'},
+    frame: { version: 1, lines:[{id:1, text:value, hex:'ff0a', gap:7}], partial:'tail', stats:{rx:2, droppedBytes:7, evicted:3} },
+  });
+  const requests = [];
+  t.mock.method(window.mygo,'call', async (method,...args) => {
+    requests.push([method,...args]);
+    if (method==='Terminal.ChannelList') return [1,2].map(id=>({id,kind:'tcp',address:'localhost:'+id}));
+    if (method==='Terminal.PollChannels') {
+      reads++;
+      if (reads===1) return slow.promise;
+      if (args[0]===1) return old.promise;
+      return {id:2,primary:sample('main'),secondary:sample('<img>')};
+    }
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  await nextTurn();
+  const tabs=$('channelTabs');
+  assert.equal(tabs.children.length,2);
+  tabs.children[1].onclick();
+  slow.resolve({id:1,primary:sample('old'),secondary:sample('stale')});
+  await nextTurn();
+  assert.match($('extraLog').textContent,/缺失 7.*<img>.*tail/s);
+  assert.match($('mainLog').textContent,/main/);
+  assert.doesNotMatch($('extraLog').textContent,/stale/);
+  await $('channelHex').click();
+  assert.match($('extraLog').textContent,/ff0a/);
+  tabs.children[0].onclick();
+  $('channelDialog').close();
+  old.resolve({id:1,primary:sample('old'),secondary:sample('stale')});
+  await nextTurn();
+  assert.equal($('extraLog').textContent,'');
+  assert.ok(requests.every(([m])=>['Terminal.ChannelList','Terminal.PollChannels'].includes(m)));
+});
+
+test('channel creation is explicit and single flight, removal only affects its own ID', async t => {
+  const pending=Promise.withResolvers(),calls=[];
+  t.mock.method(window.mygo,'call',async(method,...args)=>{
+    if (method==='Terminal.ChannelList') return [];
+    if (method==='Terminal.PollChannels') return {id:args[0],primary:{status:{state:'DISCONNECTED'}},secondary:{status:{state:'CONNECTING'}}};
+    calls.push([method,...args]);
+    if (method==='Terminal.AddChannel') return pending.promise;
+    if (method!=='Terminal.RemoveChannel') throw Error(method);
+  });
+  await $('openChannels').click();
+  $('channelAddress').value='127.0.0.1:7150';
+  $('channelKind').value='rtt';
+  $('channelEncoding').value='gbk';
+  const add=$('addChannel').click();
+  $('addChannel').click();
+  pending.resolve(8);
+  await add;
+  await $('removeChannel').click();
+  assert.deepEqual(calls,[['Terminal.AddChannel','rtt','127.0.0.1:7150','gbk'],['Terminal.RemoveChannel',8]]);
+  assert.equal($('channelTabs').childElementCount,0);
+  $('channelDialog').close();
+});
+
+test('rapid removal never targets a different channel, and list failures are visible', async t => {
+  const removed = [];
+  let failed = false;
+  t.mock.method(window.mygo, 'call', async (method, id) => {
+    if (method === 'Terminal.ChannelList') {
+      if (failed) throw Error('list failed');
+      return [41,42].map(id=>({id,kind:'tcp',address:'localhost:'+id}));
+    }
+    if (method === 'Terminal.RemoveChannel') removed.push(id);
+    if (method === 'Terminal.PollChannels') return {id, primary:{status:{}}, secondary:{status:{}}};
+  });
+  await $('openChannels').click();
+  try {
+    await $('removeChannel').click();
+    await $('removeChannel').click();
+    assert.deepEqual(removed,[41]);
+    assert.equal($('removeChannel').disabled,true);
+  } finally { $('channelDialog').close(); }
+  failed = true;
+  await $('openChannels').click();
+  assert.match($('noticeText').textContent,/list failed/);
 });

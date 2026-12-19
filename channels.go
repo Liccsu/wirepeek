@@ -1,0 +1,105 @@
+package main
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/Liccsu/wirepeek/internal/engine"
+	"github.com/Liccsu/wirepeek/internal/transport"
+)
+
+type channelInfo struct {
+	ID       uint64 `json:"id"`
+	Kind     string `json:"kind"`
+	Address  string `json:"address"`
+	Encoding string `json:"encoding"`
+}
+
+type channelMonitor struct {
+	mu    sync.Mutex
+	list  []channelInfo
+	extra engine.ExtraChannels
+}
+
+func (m *channelMonitor) Close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extra.Close()
+	m.list = nil
+}
+
+// AddChannel accepts only explicit outbound sockets. No listeners, tools,
+// probes, automatic retries, file paths or saved connection settings.
+func (t *Terminal) AddChannel(kind, address, encoding string) (uint64, error) {
+	if len(address) > 260 || len(encoding) > 16 || strings.IndexFunc(address, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+		return 0, errors.New("请检查主机、端口与接收编码")
+	}
+	cfg := transport.Config{Address: address, ReceiveEncoding: encoding, ReconnectMS: 1500}
+	switch kind {
+	case "tcp":
+		cfg.Kind = "tcp-client"
+	case "rtt":
+		cfg.Kind = "rtt"
+		cfg.RTT.Backend = transport.RTTBackendSocket
+	default:
+		return 0, errors.New("请选择 TCP 客户端或已有 RTT 服务")
+	}
+	m := &t.channels
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, err := m.extra.Open(cfg)
+	if err != nil {
+		return 0, err
+	}
+	m.list = append(m.list, channelInfo{ID: id, Kind: kind, Address: address, Encoding: encoding})
+	return id, nil
+}
+
+func (t *Terminal) ChannelList() []channelInfo {
+	m := &t.channels
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.list)
+}
+
+func (t *Terminal) RemoveChannel(id uint64) error {
+	m := &t.channels
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.extra.Remove(id); err != nil {
+		return err
+	}
+	m.list = slices.DeleteFunc(m.list, func(ch channelInfo) bool { return ch.ID == id })
+	return nil
+}
+
+type monitorPane struct {
+	Status transport.Status `json:"status"`
+	Frame  *engine.Frame    `json:"frame"`
+}
+
+type channelPair struct {
+	ID        uint64       `json:"id"`
+	Primary   monitorPane  `json:"primary"`
+	Secondary *monitorPane `json:"secondary,omitempty"`
+}
+
+// Only read published frames. Never change the primary's view, pause state,
+// connection, recorder or MCP permissions when selecting a tab.
+func (t *Terminal) PollChannels(id, mainVersion, otherVersion uint64) (channelPair, error) {
+	var pair channelPair
+	if id != 0 {
+		v, err := t.channels.extra.Poll(id, otherVersion)
+		if err != nil {
+			return channelPair{}, err
+		}
+		pair.Secondary = &monitorPane{Status: v.Status, Frame: v.Frame}
+	}
+	v := t.core.Poll(mainVersion)
+	pair.Primary = monitorPane{Status: v.Status, Frame: v.Frame}
+	pair.ID = id
+	return pair, nil
+}

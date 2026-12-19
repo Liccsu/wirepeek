@@ -1,3 +1,4 @@
+import { initChannels } from './channels.js';
 import { $, bytes, call, initUI, report, syncSettings, text } from './ui.js';
 import { applyCommand, initMCP, syncRemote } from './mcp.js';
 import { initPanels } from './panels.js';
@@ -118,6 +119,7 @@ async function start() {
   initUI(startup);
   initPanels();
   initTerminal();
+  initChannels();
   initPalette(focusSearch);
   initSend();
   initCaptures(startup.defaults);
