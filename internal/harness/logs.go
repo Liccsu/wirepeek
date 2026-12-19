@@ -121,7 +121,7 @@ type awaitCapture struct {
 }
 
 func (s *service) logs() {
-	tool(s, "get_log_stats", "Read published counters, tail line ID, pending UTF-8 preview, provisional partialRule and partialHex (including incomplete bytes).", read, func(_ context.Context, _ empty) (any, error) {
+	tool(s, "get_log_stats", "Read published counters (spanMs covers the last spanLines contiguous host-timed rows when at least two), tail line ID, pending decoded text, provisional partialRule and partialHex (including incomplete bytes).", read, func(_ context.Context, _ empty) (any, error) {
 		f := s.Engine.Snapshot()
 		var tail uint64
 		if len(f.Lines) > 0 {

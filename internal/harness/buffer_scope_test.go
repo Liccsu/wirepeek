@@ -15,6 +15,10 @@ func TestOfflineSearchScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.call("open_log", fields{"name": name})
+	stats := f.call("get_log_stats", nil)["stats"].(fields)
+	if stats["spanLines"] != float64(0) || stats["spanMs"] != float64(0) {
+		t.Fatal(stats)
+	}
 	for _, tc := range []struct {
 		text                 string
 		until, scanned, hits int

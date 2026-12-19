@@ -146,7 +146,10 @@ export function updateFrame(f, request) {
   stats = f.stats;
   text('rxSummary', `RX ${bytes(stats.rx)}`);
   text('txSummary', `TX ${bytes(stats.tx)}`);
-  text('bufferStats', `缓冲 ${number(stats.lines)} / 10,000 行 · ${bytes(stats.memory)}`);
+  const span = stats.spanLines < stats.lines ? `最近 ${number(stats.spanLines || 0)} 行跨` : '跨度';
+  const duration = stats.spanMs >= 1000 ? (stats.spanMs / 1000).toFixed(2) + ' s' : stats.spanMs + ' ms';
+  const coverage = stats.spanLines >= 2 ? ` · ${span} ${duration}` : '';
+  text('bufferStats', `缓冲 ${number(stats.lines)} / 10,000 行${coverage} · ${bytes(stats.memory)}`);
   text(
     'dropStats',
     `淘汰 ${number(stats.evicted)} · 丢弃 ${bytes(stats.droppedBytes)}` +
@@ -154,7 +157,8 @@ export function updateFrame(f, request) {
   );
   $('dropStats').classList.toggle('loss', !!(stats.droppedBytes || stats.suppressed));
   $('dropStats').title = $('dropStats').textContent;
-  $('bufferStats').title = $('bufferStats').textContent;
+  $('bufferStats').title = $('bufferStats').textContent + (coverage ? ' · 按最近连续区间首尾行的主机接收时刻计算' : '') +
+    ' · 内存为日志行估算值，不含固定时间戳数组';
   if (paused || request.args[3]) return;
   epoch = f.epoch;
   if (f.delta) {
