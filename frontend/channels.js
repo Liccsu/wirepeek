@@ -21,6 +21,10 @@ export function initChannels() {
   function target(link) {
     if (connection === link) return;
     connection = link;
+    discardDraft();
+  }
+
+  function discardDraft() {
     input.value = '';
     invalidate();
   }
@@ -28,10 +32,14 @@ export function initChannels() {
   on('extraInput', 'input', invalidate);
   on('extraMode', 'change', invalidate);
   on('extraEnding', 'change', invalidate);
-  on('extraTX', 'toggle', () => { if (!$('extraTX').open) invalidate(); });
+  // Toggle events may be delayed or coalesced. Revoke the draft before
+  // the summary's default action collapses the sender, including via keyboard.
+  const sender = $('extraTX');
+  click('extraTXSummary', () => { if (sender.open) discardDraft(); });
+  on('extraTX', 'toggle', () => { if (!sender.open) discardDraft(); });
 
   function current(draft) {
-    return dialog.open && draft && draft.id === selected && draft.link === connection &&
+    return dialog.open && sender.open && draft && draft.id === selected && draft.link === connection &&
       draft.revision === revision && draft.value === input.value &&
       draft.mode === mode.value && draft.ending === ending.value;
   }
@@ -39,7 +47,7 @@ export function initChannels() {
   click('extraPreview', () => change(async () => {
     invalidate();
     const ch = tabs.find(ch => ch.id === selected);
-    if (!dialog.open || !ch || !connection || !input.value) return;
+    if (!dialog.open || !sender.open || !ch || !connection || !input.value) return;
     const draft = { id:selected, link:connection, revision, value:input.value, mode:mode.value, ending:ending.value };
     const r = await call('PreviewSend', draft.value, draft.mode, draft.ending);
     if (!current(draft) || !r.bytes) return;
@@ -53,8 +61,9 @@ export function initChannels() {
     const draft = preview;
     if (!current(draft)) return invalidate();
     invalidate(); // Consume even on failure. Never replay an uncertain write.
+    const sending = revision;
     await call('SendChannel', draft.id, draft.link, draft.value, draft.mode, draft.ending);
-    if (dialog.open && selected === draft.id && draft.link === connection) {
+    if (dialog.open && sender.open && sending === revision && selected === draft.id && draft.link === connection) {
       input.value = '';
       text('extraBytes', '已发送 · ' + draft.label);
     }

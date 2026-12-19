@@ -1052,6 +1052,7 @@ test('extra TX requires a fresh preview for this draft, tab and live connection'
   await $('openChannels').click();
   try {
     await nextTurn();
+    $('extraTX').open = true;
     const preview = $('extraPreview'), send = $('extraSend'), input = $('extraInput');
     const draft = async () => {
       input.value = 'A';
@@ -1666,4 +1667,70 @@ test('time search holds live samples, cycles ties in row order and never substit
   } finally { $('plotDialog').close(); }
   assert.equal($('plotTime').value,'');
   assert.deepEqual(requests,[]);
+});
+
+test('closing the secondary sender clears drafts and consumes previews before a delayed toggle', async t => {
+  const slow = Promise.withResolvers(), sent = [], ack = Promise.withResolvers();
+  let delayed = false;
+  t.mock.method(window.mygo, 'call', async (method, id) => {
+    if (method === 'Terminal.ChannelList') return [{id:27,kind:'tcp',address:'localhost:27'}];
+    if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{status:{state:'CONNECTED'}, connectionId:4}};
+    if (method === 'Terminal.PreviewSend') return delayed ? slow.promise : {bytes:1,hex:'41'};
+    if (method === 'Terminal.SendChannel') { sent.push(id); return ack.promise; }
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  try {
+    await nextTurn();
+    const tx = $('extraTX'), input = $('extraInput');
+    const draft = async () => {
+      tx.open = true;
+      input.value = 'A';
+      await input.events.input();
+      return $('extraPreview').click();
+    };
+    await draft();
+    assert.equal($('extraSend').disabled, false);
+    // Ordinary close, including programmatic changes.
+    tx.open = false;
+    await tx.events.toggle();
+    assert.equal(input.value, '');
+    assert.equal($('extraBytes').textContent, '');
+    await draft();
+    // Chromium coalesces toggle events on a quick close/reopen.
+    const summary = $('extraTXSummary');
+    summary.click();
+    tx.open = false;
+    summary.click();
+    tx.open = true;
+    await tx.events.toggle();
+    await $('extraSend').click();
+    assert.deepEqual(sent, []);
+    assert.equal(input.value, '');
+    delayed = true;
+    const pending = draft();
+    await nextTurn();
+    tx.open = false;
+    await tx.events.toggle();
+    tx.open = true;
+    slow.resolve({bytes:1,hex:'41'});
+    await pending;
+    assert.equal(input.value, '');
+    assert.equal($('extraBytes').textContent, '');
+    assert.equal($('extraSend').disabled, true);
+    // Closing can't retract a write, but its acknowledgement must not
+    // restore an old command label or re-enable confirmation.
+    delayed = false;
+    await draft();
+    const write = $('extraSend').click();
+    summary.click();
+    tx.open = false;
+    await tx.events.toggle();
+    tx.open = true;
+    ack.resolve();
+    await write;
+    assert.deepEqual(sent, [27]);
+    assert.equal($('extraBytes').textContent, '');
+    assert.equal($('extraSend').disabled, true);
+  } finally { $('channelDialog').close(); }
 });
