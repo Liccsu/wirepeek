@@ -362,3 +362,15 @@ test('paused arrivals survive eviction, snapshot navigation and stale frames', a
   assert.equal($('pausedLines').textContent, '新增 0 行');
   resume();
 });
+
+test('timestamps distinguish an unknown previous read from zero milliseconds', () => {
+  resume();
+  const lines = [{}, {hasDelta: true}, {hasDelta: true, deltaMs: 25}]
+    .map((fields, i) => ({id: i + 1, time: '12:00:00.000', text: 'ok', hex: '6f6b', ...fields}));
+  updateFrame({ version: 25, epoch: 1, lastId: 3, lines, partial: '', partialHex: '',
+    stats: { rx: 6, tx: 0, memory: 0, lines: 3, evicted: 0, droppedBytes: 0 } }, pollRequest());
+  const times = $('rows').children.map(row => row.children[1]);
+  assert.ok(!times[0].title);
+  assert.match(times[1].title, /主机.*0 ms/);
+  assert.match(times[2].title, /主机.*25 ms/);
+});

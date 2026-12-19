@@ -89,7 +89,12 @@ function row(line, index) {
     }
   }
   body.append(value.slice(pos) + (line.continued ? ' ↪' : ''));
-  el.append(num, element('span', line.time, 'time'), body);
+  const stamp = element('span', line.time, 'time');
+  if (line.hasDelta) {
+    stamp.title = `距上一原始行的主机接收时间差 ${number(line.deltaMs ?? 0)} ms`;
+    stamp.setAttribute('aria-label', `${line.time}，${stamp.title}`);
+  }
+  el.append(num, stamp, body);
   return el;
 }
 function draw(incoming, delta = false) {
