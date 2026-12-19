@@ -597,3 +597,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [回环报告比较 CI](https://github.com/Liccsu/wirepeek/actions/runs/50455922336) 三端通过。新增源码命令 go run ./cmd/faultdiff，按用户明确给出的快照与固件配对，复用原有 JSON 和 ARM ELF/AXF 只读校验。输出文件指纹、设备 ID 关系、Build ID 核对结果和符号候选。仅在内置规则、函数、函数内偏移一致时提示同组候选。地址相同不代表同一故障，无明确身份时仍需人工核实。无设备接入、文件回写或自动合并。
 
 独立审阅指出限定字段名和重复构建标识会误判，已增加 PC 左右边界、唯一性和歧义标识测试并修复，Windows 新目录验证纳入 cmd，复审通过。两份实际回环快照配合合成 Thumb ELF/AXF 验证候选、不同、证据不足三类输出，四个输入文件 SHA-256 未变。定向竞态十轮、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、Python 23 项、MCP 回环、八组边界、Linux 打包通过。未验生产固件或真机。下一步让人工分组决定与原始自动建议分别保留。
+
+### 2026-12-19　人工确认或拆分故障候选
+
+[离线故障比较 CI](https://github.com/Liccsu/wirepeek/actions/runs/50456213970) 三端通过。faultdiff 支持 -decision same 或 separate，人工决定和自动建议分别显示。可选择 -save-review 独占新建小型复核文件，-review 只接受同一顺序和指纹的输入。复核文件只含版本、决定和四份文件摘要，不保存设备号、符号名、地址或日志，不覆盖证据。记录不具备身份认证，需从可信来源载入。
+
+独立审阅发现无 PC 时替换固件仍能复用决定，已复现并在保存或载入时补齐未解析固件的字节摘要，复审通过。命令定向竞态二十轮、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、Python 23 项、MCP 回环、八组边界和 Linux 打包通过。实际回环快照与合成 Thumb 固件的人工拆分不会修改自动建议或输入。未验生产固件或硬件。下一步比较两次故障触发前的错误、警告及事件顺序，保持缺口和会话边界。
