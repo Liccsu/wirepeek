@@ -353,7 +353,7 @@
       <h2 id="channelHeading">多通道分栏</h2>
       <div class="row"><button id="channelHex" aria-pressed="false">HEX</button><button data-close>收起</button></div>
     </div>
-    <p class="hint">仅接收，最多 3 个附加通道。收起后继续接收，移除会断开该通道并清除其缓冲区。显示各通道最新片段。</p>
+    <p class="hint">最多 3 个附加通道。收起后继续接收，移除会断开该通道并清除其缓冲区。显示各通道最新片段。</p>
     <div class="channel-fields">
       <label>连接类型<select id="channelKind"><option value="tcp">TCP 客户端</option><option value="rtt">已有 RTT 服务</option></select></label>
       <label>主机和端口<input id="channelAddress" maxlength="260" spellcheck="false" autocomplete="off" placeholder="127.0.0.1:7150"></label>
@@ -365,6 +365,17 @@
       <button id="removeChannel" disabled>移除所选通道</button>
     </div>
     <div id="channelActionError" role="alert"></div><div id="channelError" role="status"></div>
+    <details id="extraTX">
+      <summary>向所选附加通道发送</summary>
+      <div class="extra-fields">
+        <input id="extraInput" aria-label="附加通道发送内容" maxlength="1024" spellcheck="false" autocomplete="off" placeholder="输入内容，先核对目标和字节" disabled>
+        <select id="extraMode" aria-label="附加通道发送编码"><option value="ascii">UTF-8</option><option value="gbk">GBK</option><option value="gb18030">GB18030</option><option value="hex">HEX</option></select>
+        <select id="extraEnding" aria-label="附加通道行尾"><option value="raw">Raw</option><option value="lf">LF</option><option value="crlf">CRLF</option></select>
+        <button id="extraPreview" disabled>预览</button>
+        <button id="extraSend" class="primary" disabled>确认发送</button>
+      </div>
+      <pre id="extraBytes" role="status"></pre>
+    </details>
     <div class="channel-panes">
       <section><h3>主通道</h3><div class="hint" id="mainStatus"></div><div class="hint" id="mainCounts"></div><pre tabindex="0" aria-label="主通道日志" id="mainLog"></pre></section>
       <section><h3 id="extraName">附加通道</h3><div class="hint" id="extraStatus"></div><div class="hint" id="extraCounts"></div><pre tabindex="0" aria-label="附加通道日志" id="extraLog"></pre></section>

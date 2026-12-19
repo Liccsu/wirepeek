@@ -1034,3 +1034,99 @@ test('rapid removal never targets a different channel, and list failures are vis
   await $('openChannels').click();
   assert.match($('noticeText').textContent,/list failed/);
 });
+
+test('extra TX requires a fresh preview for this draft, tab and live connection', async t => {
+  const sent = [], pending = Promise.withResolvers();
+  let link = 10, refresh, fail = false;
+  t.mock.method(globalThis, 'setTimeout', fn => { refresh = fn; });
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ChannelList') return [11,12].map(id => ({id,kind:'tcp',address:'localhost:'+id}));
+    if (method === 'Terminal.PollChannels') {
+      if (fail) throw Error('poll');
+      return {id:args[0], primary:{status:{}}, secondary:{status:{state:'CONNECTED'},connectionId:link}};
+    }
+    if (method === 'Terminal.PreviewSend') return {bytes:2,hex:'41 0A'};
+    sent.push([method,...args]);
+    return pending.promise;
+  });
+  await $('openChannels').click();
+  try {
+    await nextTurn();
+    const preview = $('extraPreview'), send = $('extraSend'), input = $('extraInput');
+    const draft = async () => {
+      input.value = 'A';
+      await input.events.input();
+      await preview.click();
+    };
+    $('extraMode').value = 'ascii';
+    $('extraEnding').value = 'lf';
+    assert.equal(send.disabled,true);
+    await draft();
+    assert.match($('extraBytes').textContent,/#11.*localhost:11.*41 0A/s);
+    await $('extraEnding').events.change();
+    assert.equal(send.disabled,true);
+    await draft();
+    $('channelTabs').children[1].onclick();
+    await nextTurn();
+    assert.equal(send.disabled,true);
+    assert.equal(input.value,'');
+    await draft();
+    link++;
+    await refresh();
+    assert.equal(send.disabled,true);
+    await draft();
+    fail = true;
+    await refresh();
+    assert.equal(send.disabled,true);
+    fail = false;
+    await refresh();
+    await draft();
+    input.value = 'changed silently';
+    await send.click();
+    assert.equal(sent.length,0);
+    await draft();
+    const once = send.click();
+    send.click();
+    pending.resolve();
+    await once;
+    assert.deepEqual(sent,[['Terminal.SendChannel',12,11,'A','ascii','lf']]);
+    assert.equal(send.disabled,true);
+    assert.equal(input.value,'');
+  } finally { $('channelDialog').close(); }
+});
+
+test('late secondary preview and uncertain send cannot be reused', async t => {
+  const slow = Promise.withResolvers();
+  let previews = 0, sends = 0;
+  t.mock.method(window.mygo, 'call', async (method, id) => {
+    if (method === 'Terminal.ChannelList') return [{id:21,kind:'tcp',address:'localhost:21'}];
+    if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{status:{state:'CONNECTED'}, connectionId:4}};
+    if (method === 'Terminal.PreviewSend') return ++previews === 1 ? slow.promise : {bytes:1,hex:'FF'};
+    if (method === 'Terminal.SendChannel') { sends++; throw Error('uncertain'); }
+    throw Error(method);
+  });
+  const begin = async () => {
+    await $('openChannels').click();
+    await nextTurn();
+    $('extraTX').open = true;
+    $('extraInput').value = 'ff';
+    $('extraMode').value = 'hex';
+    $('extraEnding').value = 'raw';
+    await $('extraInput').events.input();
+  };
+  await begin();
+  const pending = $('extraPreview').click();
+  $('channelDialog').close();
+  slow.resolve({bytes:1,hex:'FF'});
+  await pending;
+  assert.equal($('extraBytes').textContent,'');
+  await begin();
+  try {
+    await $('extraPreview').click();
+    await $('extraSend').click();
+    assert.match($('channelActionError').textContent,/uncertain/);
+    await $('extraSend').click();
+    assert.equal(sends,1);
+    assert.equal($('extraSend').disabled,true);
+  } finally { $('channelDialog').close(); }
+});

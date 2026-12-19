@@ -5,6 +5,58 @@ export function initChannels() {
   let tabs = [], selected = 0, epoch = 0, busy = false, hex = false, timer, polling = false;
   const frames = new Map();
 
+  const input = $('extraInput'), mode = $('extraMode'), ending = $('extraEnding');
+  let connection = 0, preview, revision = 0;
+
+  function invalidate() {
+    revision++;
+    preview = null;
+    text('extraBytes', '');
+    controls();
+  }
+
+  function target(link) {
+    if (connection === link) return;
+    connection = link;
+    input.value = '';
+    invalidate();
+  }
+
+  on('extraInput', 'input', invalidate);
+  on('extraMode', 'change', invalidate);
+  on('extraEnding', 'change', invalidate);
+  on('extraTX', 'toggle', () => { if (!$('extraTX').open) invalidate(); });
+
+  function current(draft) {
+    return dialog.open && draft && draft.id === selected && draft.link === connection &&
+      draft.revision === revision && draft.value === input.value &&
+      draft.mode === mode.value && draft.ending === ending.value;
+  }
+
+  click('extraPreview', () => change(async () => {
+    invalidate();
+    const ch = tabs.find(ch => ch.id === selected);
+    if (!dialog.open || !ch || !connection || !input.value) return;
+    const draft = { id:selected, link:connection, revision, value:input.value, mode:mode.value, ending:ending.value };
+    const r = await call('PreviewSend', draft.value, draft.mode, draft.ending);
+    if (!current(draft) || !r.bytes) return;
+    draft.label = '#' + ch.id + ' · ' + ch.kind.toUpperCase() + ' · ' + ch.address + ' · ' + r.bytes + ' B';
+    text('extraBytes', draft.label + '\n' + r.hex);
+    $('extraBytes').scrollTop = 0;
+    preview = draft;
+  }));
+
+  click('extraSend', () => change(async () => {
+    const draft = preview;
+    if (!current(draft)) return invalidate();
+    invalidate(); // Consume even on failure. Never replay an uncertain write.
+    await call('SendChannel', draft.id, draft.link, draft.value, draft.mode, draft.ending);
+    if (dialog.open && selected === draft.id && draft.link === connection) {
+      input.value = '';
+      text('extraBytes', '已发送 · ' + draft.label);
+    }
+  }));
+
   function render(prefix) {
     const f = frames.get(prefix), log = $(prefix + 'Log');
     if (!f) {
@@ -40,11 +92,16 @@ export function initChannels() {
     try {
       const r = await call('PollChannels', selected, frames.get('main')?.version ?? 0, frames.get('extra')?.version ?? 0);
       if (request !== epoch || !dialog.open || r.id !== selected) return;
+      const peer = r.secondary;
+      target(selected && peer?.status.state === 'CONNECTED' ? peer.connectionId || 0 : 0);
       text('channelError', '');
       update('main', r.primary);
       if (selected && r.secondary) update('extra', r.secondary);
     } catch (e) {
-      if (request === epoch && dialog.open) text('channelError', '分栏刷新失败 · ' + e.message);
+      if (request === epoch && dialog.open) {
+        target(0);
+        text('channelError', '分栏刷新失败 · ' + e.message);
+      }
     } finally {
       polling = false;
       if (dialog.open) {
@@ -55,6 +112,9 @@ export function initChannels() {
   }
 
   function controls() {
+    input.disabled = mode.disabled = ending.disabled = busy || !connection;
+    $('extraPreview').disabled = input.disabled || !input.value;
+    $('extraSend').disabled = busy || !current(preview);
     $('openChannels').disabled = busy;
     $('addChannel').disabled = busy || tabs.length >= 3;
     $('removeChannel').disabled = busy || !selected;
@@ -63,6 +123,7 @@ export function initChannels() {
   }
 
   function select(id) {
+    target(0);
     selected = id;
     epoch++;
     clearTimeout(timer);
@@ -125,6 +186,8 @@ export function initChannels() {
   on('channelDialog', 'close', () => {
     epoch++;
     clearTimeout(timer);
+    target(0);
+    $('extraTX').open = false;
     frames.clear();
     for (const prefix of ['main', 'extra']) {
       render(prefix);

@@ -489,3 +489,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [双伪终端 CI](https://github.com/Liccsu/wirepeek/actions/runs/50446782081) 三端通过。桌面可手动连接最多三个 TCP 客户端或已有 RTT 服务，并排查看主通道与一个显式选中的附加通道。独立编码、HEX、尾行和丢弃统计，只轮询已发布帧，切换后忽略迟到结果。收起保留连接，移除释放缓存。未开放探针、附加串口、自动重连或 MCP 附加通道权限。
 
 独立审阅复现连续移除误删下一项，修复后需重新选择，并让列表读取错误可见，复审通过。TCP 和 RTT 回环定向竞态十轮、Go 和竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 80 项、MCP 回环、八组边界和 Linux 打包通过。Chromium 模拟 IPC 在 760、900、1100 像素宽下验证长地址、切换、收起重开及移除。未接硬件。下一步单独预览并确认向所选连接发送，再接入跨通道时间线。
+
+### 2026-12-19　附加通道单次发送
+
+[桌面分栏 CI](https://github.com/Liccsu/wirepeek/actions/runs/50447280381) 三端通过。附加通道使用独立草稿、编码和行尾，先核对目标、长度和完整 HEX，再确认单发。预览绑定通道编号、连接代次及输入，断开、切换或轮询失败时作废，发送前即消耗。写入时再次核对连接，不回退到主通道，不改变 MCP 权限。
+
+独立审阅通过，依建议补测预览在途关闭和发送失败后重复点击。TCP、RTT 回环验证 GBK 和 CRLF，桌面及引擎通道定向竞态十轮、Go 和竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 82 项、MCP 回环、八组边界和 Linux 打包通过。Chromium 模拟 IPC 三种宽度验证输入框 Enter 不发送、确认参数与单次发送。未接真实设备。下一步在桌面冻结各通道最近的完整行，明确时钟未知与回拨时的显示规则。
