@@ -2,6 +2,55 @@ import { $, click, on, text } from './ui.js';
 import { fields, numeric, plotSeries } from './plot-data.js';
 
 let lanes = [], series;
+let live, timer, held = false, editing = false;
+
+function stopTimer() {
+  clearTimeout(timer);
+  timer = undefined;
+}
+
+function hold(value) {
+  held = value;
+  text('plotHold', held ? '继续跟随' : '定格');
+  if (held) stopTimer();
+}
+
+function primary(rows) {
+  // Never retain the terminal's mutable delta array. Without a reliable
+  // interval the engine omits hasDelta. Do not parse the display clock.
+  const lines = rows.slice(-400).map(row => row.time && !row.hasDelta ? { ...row, clockBreak:true } : row);
+  return { name:'主通道 · 实时', lines, clocks:lines.map(l => l.time), partialStart:lines[0]?.id > 1 };
+}
+
+function refresh() {
+  stopTimer();
+  if (!live || held || editing || !$('plotDialog').open) return;
+  const rows = live();
+  if (!rows) return clear('终端正在回看，恢复实时显示后继续绘图');
+  lanes = [bounded(primary(rows))];
+  const first = candidates();
+  if (!$('plotField').value) $('plotField').value = first;
+  draw();
+}
+
+// Coalesce published frames only while a live graph is visible.
+export function requestPlot() {
+  if (live && !held && !editing && timer === undefined && $('plotDialog').open)
+    timer = setTimeout(refresh, 200);
+}
+
+export function openLivePlot(currentRows) {
+  openPlot([primary(currentRows())]);
+  live = currentRows;
+  $('plotHold').hidden = false;
+  hold(false);
+}
+
+click('plotHold', () => {
+  if (!live) return;
+  hold(!held);
+  if (!held) refresh();
+});
 const lane = () => lanes[Number($('plotLane').value)];
 const x = index => series.count === 1 ? 400 : 10 + 780 * index / (series.count - 1);
 const y = value => series.min === series.max ? 116 : 218 - 204 * ((value - series.min) / (series.max - series.min));
@@ -49,7 +98,7 @@ function draw() {
   read();
 }
 
-function choose() {
+function candidates() {
   const names = new Set();
   const rows = lane().lines;
   for (const [i,row] of rows.entries()) {
@@ -61,17 +110,33 @@ function choose() {
     if (names.size >= 64) break;
   }
   $('plotChoices').replaceChildren(...Array.from(names, n => new Option(n,n)));
-  $('plotField').value = names.values().next().value ?? '';
+  return names.values().next().value ?? '';
+}
+
+function choose() {
+  $('plotField').value = candidates();
   $('plotUnit').value = $('plotThreshold').value = '';
   draw();
 }
 
 on('plotLane', 'change', choose);
-on('plotCursor', 'input', read);
-for (const id of ['plotThreshold','plotField','plotUnit']) on(id,'input', () => clear('点击绘图应用设置'));
-click('plotApply', draw);
+on('plotCursor', 'input', () => {
+  if (live) hold(true);
+  read();
+});
+for (const id of ['plotThreshold','plotField','plotUnit']) on(id,'input', () => {
+  editing = true;
+  clear('点击绘图应用设置');
+});
+click('plotApply', () => {
+  editing = false;
+  if (live && !held) refresh();
+  else draw();
+});
 on('plotDialog','close', () => {
   if ($('plotDialog').open) return;
+  stopTimer();
+  live = null;
   lanes = [];
   clear('');
   $('plotChoices').replaceChildren();
@@ -79,15 +144,20 @@ on('plotDialog','close', () => {
   $('plotField').value = $('plotUnit').value = $('plotThreshold').value = '';
 });
 
-// The caller supplies one frozen tail per channel or a single offline page.
+function bounded(s) {
+  const lines = s.lines.slice(-400);
+  const cut = s.lines.length - lines.length;
+  const partial = cut ? s.lines[cut - 1].continued : s.partialStart;
+  if (partial && lines.length) lines[0] = { ...lines[0], text:'' };
+  return { ...s, lines, clocks:(s.clocks ?? []).slice(cut), partialStart:!!partial };
+}
+
 export function openPlot(sources) {
-  lanes = sources.map(s => {
-    const lines = s.lines.slice(-400);
-    const cut = s.lines.length - lines.length;
-    const partial = cut ? s.lines[cut - 1].continued : s.partialStart;
-    if (partial && lines.length) lines[0] = { ...lines[0], text:'' };
-    return { ...s, lines, clocks:(s.clocks ?? []).slice(cut), partialStart:!!partial };
-  });
+  stopTimer();
+  live = null;
+  editing = false;
+  $('plotHold').hidden = true;
+  lanes = sources.map(bounded);
   $('plotLane').replaceChildren(...lanes.map((s,i) => new Option(s.name,String(i))));
   $('plotLane').value = String(Math.max(0, lanes.findIndex(s => s.lines.length)));
   choose();

@@ -1,3 +1,4 @@
+import { openLivePlot, requestPlot } from './plot.js';
 import { initRawSearch } from './raw-search.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
 import {
@@ -174,6 +175,7 @@ export function updateFrame(f, request) {
   partialHex = f.partialHex;
   partialRule = f.partialRule || '';
   draw(f.lines, f.delta);
+  requestPlot();
 }
 export function updateRecorder(r) {
   if (recording !== r.active) {
@@ -226,6 +228,8 @@ function updatePausedLines() {
 function pause(label = '已暂停显示，接收和捕获继续', start = latestLine) {
   const wasLive = !paused;
   paused = true;
+  $('livePlot').disabled = true;
+  requestPlot();
   if (wasLive) {
     pauseStart = start;
     updatePausedLines();
@@ -251,6 +255,8 @@ function invalidate() {
 export function resume() {
   invalidate();
   paused = false;
+  $('livePlot').disabled = false;
+  requestPlot();
   version = 0;
   if (snapshot) $('older').disabled = $('newer').disabled = true;
   snapshot = null;
@@ -556,6 +562,9 @@ async function jumpBookmark(id) {
 
 export function initTerminal() {
   initRawSearch();
+  click('livePlot', () => {
+    if (!paused) openLivePlot(() => paused ? null : version ? lines : []);
+  });
   click('bookmarks', () => {
     bookmarkRequest++;
     $('bookmarkLine').value = $('rows').querySelector('.anchor')?.dataset.line || '';
