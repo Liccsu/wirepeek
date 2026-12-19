@@ -246,3 +246,18 @@ func TestSerialSetupCleanupFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestSerialCapacityPreservesRelease(t *testing.T) {
+	e := NewWithOpen(func(context.Context, transport.Config, func(transport.Status)) (transport.Link, error) {
+		return nil, transport.ErrSerialCapacity
+	})
+	defer e.Close()
+	e.control.Lock()
+	e.startLocked(flashConfig(), 1234)
+	e.control.Unlock()
+	waitFor(t, "capacity failure", func() bool { return e.Poll(0).Status.State == "DISCONNECTED" })
+	s := e.Poll(0).Status
+	if s.RetryAt != 0 || !s.CanResume || s.ReleasedAtMS != 1234 || !strings.Contains(s.Error, transport.ErrSerialCapacity.Error()) || strings.Contains(s.Error, "关闭失败") {
+		t.Fatal(s)
+	}
+}

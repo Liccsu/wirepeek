@@ -15,6 +15,7 @@ import (
 // a blocked transmitter must never prevent an independent read.
 type retiringPort struct {
 	port     serialPort
+	slots    serialSlots
 	mu       sync.Mutex
 	active   int
 	retired  bool
@@ -22,7 +23,27 @@ type retiringPort struct {
 	closeErr error // published by closing done
 }
 
-func protectSerial(port serialPort) serialPort {
+// A driver that never returns from I/O or Close keeps its own slot.
+// Do not create another driver or schedule retries when exhausted.
+type serialSlots chan struct{}
+
+func (s serialSlots) open(c Config, driver func(Config) (serialPort, error)) (serialPort, error) {
+	select {
+	case s <- struct{}{}:
+	default:
+		return nil, ErrSerialCapacity
+	}
+	port, err := driver(c)
+	if err != nil {
+		<-s
+		return nil, err
+	}
+	p := protectSerial(port)
+	p.slots = s
+	return p, nil
+}
+
+func protectSerial(port serialPort) *retiringPort {
 	return &retiringPort{port: port, done: make(chan struct{})}
 }
 
@@ -38,6 +59,9 @@ func (p *retiringPort) begin() bool {
 
 func (p *retiringPort) release() {
 	p.closeErr = p.port.Close()
+	if p.slots != nil {
+		<-p.slots
+	}
 	close(p.done)
 }
 

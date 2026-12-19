@@ -12,7 +12,15 @@ import (
 	"go.bug.st/serial"
 )
 
+// Reserve before opening the driver, including during setup. Budget for
+// the primary and up to three extra channels across this process.
+var unixSerialSlots = make(serialSlots, 4)
+
 func openSerial(c Config) (serialPort, error) {
+	return unixSerialSlots.open(c, openNativeSerial)
+}
+
+func openNativeSerial(c Config) (serialPort, error) {
 	signals := &serial.ModemOutputBits{DTR: c.DTR, RTS: c.RTS}
 	// Linux PTY slaves implement termios but have no modem pins.
 	if runtime.GOOS == "linux" && strings.HasPrefix(c.Port, "/dev/pts/") {
@@ -31,7 +39,7 @@ func openSerial(c Config) (serialPort, error) {
 	if err = p.SetReadTimeout(100 * time.Millisecond); err != nil {
 		return nil, serialSetupError(err, p.Close())
 	}
-	return protectSerial(p), nil
+	return p, nil
 }
 
 func platformCode(syscall.Errno) (string, string) { return "", "" }
