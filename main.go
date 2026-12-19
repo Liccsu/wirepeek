@@ -35,6 +35,7 @@ var exampleLog []byte
 var appManifest []byte
 
 type Terminal struct {
+	channels     channelMonitor
 	rawSearch    rawSearchState
 	snapshotBusy atomic.Bool
 	firmwareBusy atomic.Bool
@@ -325,13 +326,14 @@ func main() {
 	mygo.App.SetName("wirepeek")
 	mygo.SetFrontend(web)
 	t := &Terminal{core: core, settings: workspace.Default(), desktop: &desktop{root: flags.root}}
+	defer t.channels.Close()
 	defer func() {
 		if _, err := t.SetMCPMode(harness.Off); err != nil {
 			log.Printf("MCP: %v", err)
 		}
 	}()
 	mygo.Bind(t)
-	mygo.App.OnQuit(core.Close)
+	mygo.App.OnQuit(func() { t.channels.Close(); core.Close() })
 	mygo.App.WhenReady(func() {
 		dir, err := mygo.App.Path(mygo.PathUserData)
 		if err == nil {

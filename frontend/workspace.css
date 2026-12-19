@@ -160,9 +160,9 @@ button.profile:disabled, button.profile:disabled .glyph, #profileList .icon:not(
 .profile span > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .profile small { font: .75rem/1.5 var(--mono); color: var(--muted) }
 .rule-dock { padding: 8px; margin: 0 6px; border-top: 1px solid var(--border) }
-#editRules { width: 100%; height: max(36px, 2em); justify-content: start; padding-inline: 3px; gap: 8px }
-#editRules > .glyph { color: var(--accent) }
-#editRules i { margin-left: auto; color: var(--muted) }
+:is(#openChannels, #editRules) { width: 100%; height: max(36px, 2em); justify-content: start; padding-inline: 3px; gap: 8px }
+:is(#openChannels, #editRules) > .glyph { color: var(--accent) }
+:is(#openChannels, #editRules) i { margin-left: auto; color: var(--muted) }
 .count { font: 500 .75rem/1.5 var(--ui); min-width: 20px; padding: 0 6px; color: var(--secondary); background: var(--track); border-radius: 10px; text-align: center }
 
 /* The graph is sampled at 2 Hz independently of the log. */
@@ -466,3 +466,15 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #rawStatus { unicode-bidi: plaintext }
 #rawHits { font-family: var(--mono); white-space: pre-wrap; max-height: 32vh; overflow: auto; line-height: 1.8; margin-top: 10px }
 #rawHits:empty, #rawStatus:empty { display: none }
+
+#channelDialog { width: min(1120px, 96vw); max-height: 96vh }
+.channel-fields { display: grid; grid-template-columns: 10em minmax(0, 1fr) 9em auto; align-items: end; gap: 10px; margin-top: 14px }
+.channel-fields label { min-width: 0 }
+.channel-bar { margin: 12px 0 }
+#channelTabs { min-width: 0; overflow-x: auto; padding: 3px }
+#channelTabs button { max-width: 18em; white-space: nowrap; overflow: hidden; display: block; text-overflow: ellipsis; flex: none }
+#channelDialog button[aria-pressed=true] { background: var(--fill); color: var(--on-fill) }
+#channelError, #channelActionError { color: var(--error); overflow-wrap: anywhere }
+.channel-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.channel-panes section { padding: 12px; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius); min-width: 0 }
+.channel-panes pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; height: clamp(150px, 100vh - 435px, 55vh); margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; font: .8125rem/1.6 var(--mono); color: var(--line-text) }

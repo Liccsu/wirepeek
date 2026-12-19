@@ -483,3 +483,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、�
 [串口容量 CI](https://github.com/Liccsu/wirepeek/actions/runs/50443656939) 三端通过。将交接中的临时用例固化为 Linux TestDualPTYConcurrentRetire。用真实伪终端驱动读取一个尾字节，暂缓返回并核对另一端双向通信，关闭后检查尾字节及关闭错误，重开同名从端后拒绝上一代和最初句柄的迟到写入。独立审阅后增加读操作进入超时，先放行再等待并发操作退出。竞态五十轮共 300 次重开通过。
 
 Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、vet、Node 77 项、Linux 打包、MCP 回环及八组边界通过。未接真实设备。伪终端不能验证 USB 身份、DTR/RTS 或同设备重复打开的互斥，非 Windows 附加串口仍待评估。下一步用 TCP 回环接入只读通道分栏，显式区分主通道与附加通道。
+
+### 2026-12-19　桌面多通道分栏
+
+[双伪终端 CI](https://github.com/Liccsu/wirepeek/actions/runs/50446782081) 三端通过。桌面可手动连接最多三个 TCP 客户端或已有 RTT 服务，并排查看主通道与一个显式选中的附加通道。独立编码、HEX、尾行和丢弃统计，只轮询已发布帧，切换后忽略迟到结果。收起保留连接，移除释放缓存。未开放探针、附加串口、自动重连或 MCP 附加通道权限。
+
+独立审阅复现连续移除误删下一项，修复后需重新选择，并让列表读取错误可见，复审通过。TCP 和 RTT 回环定向竞态十轮、Go 和竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 80 项、MCP 回环、八组边界和 Linux 打包通过。Chromium 模拟 IPC 在 760、900、1100 像素宽下验证长地址、切换、收起重开及移除。未接硬件。下一步单独预览并确认向所选连接发送，再接入跨通道时间线。

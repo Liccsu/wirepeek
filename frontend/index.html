@@ -169,6 +169,7 @@
         </section>
       </div>
       <div class="rule-dock">
+        <button id="openChannels" class="subtle" data-icon="panel-right" aria-haspopup="dialog">多通道分栏<span class="count" id="channelCount">0</span><i data-icon="chevron-right"></i></button>
         <button id="editRules" class="subtle" data-icon="scan-line" aria-haspopup="dialog">触发规则<span class="count" id="ruleCount"></span><i data-icon="chevron-right"></i></button>
       </div>
     </aside>
@@ -346,6 +347,28 @@
     </div>
     <p class="hint">将配置粘贴到客户端，开启共享后连接。一次只允许一个客户端，退出应用后共享结束。</p>
     <div class="actions"><button id="mcpDone" data-close>完成</button><button id="mcpApply" class="primary">开启共享</button></div>
+  </dialog>
+  <dialog id="channelDialog" aria-labelledby="channelHeading">
+    <div class="between">
+      <h2 id="channelHeading">多通道分栏</h2>
+      <div class="row"><button id="channelHex" aria-pressed="false">HEX</button><button data-close>收起</button></div>
+    </div>
+    <p class="hint">仅接收，最多 3 个附加通道。收起后继续接收，移除会断开该通道并清除其缓冲区。显示各通道最新片段。</p>
+    <div class="channel-fields">
+      <label>连接类型<select id="channelKind"><option value="tcp">TCP 客户端</option><option value="rtt">已有 RTT 服务</option></select></label>
+      <label>主机和端口<input id="channelAddress" maxlength="260" spellcheck="false" autocomplete="off" placeholder="127.0.0.1:7150"></label>
+      <label>接收编码<select id="channelEncoding"><option value="utf-8">UTF-8</option><option value="gbk">GBK</option><option value="gb18030">GB18030</option></select></label>
+      <button id="addChannel" class="primary">添加并连接</button>
+    </div>
+    <div class="between channel-bar">
+      <div id="channelTabs" class="row" role="group" aria-label="选择附加通道"></div>
+      <button id="removeChannel" disabled>移除所选通道</button>
+    </div>
+    <div id="channelActionError" role="alert"></div><div id="channelError" role="status"></div>
+    <div class="channel-panes">
+      <section><h3>主通道</h3><div class="hint" id="mainStatus"></div><div class="hint" id="mainCounts"></div><pre tabindex="0" aria-label="主通道日志" id="mainLog"></pre></section>
+      <section><h3 id="extraName">附加通道</h3><div class="hint" id="extraStatus"></div><div class="hint" id="extraCounts"></div><pre tabindex="0" aria-label="附加通道日志" id="extraLog"></pre></section>
+    </div>
   </dialog>
   <dialog id="rawDialog" class="wide" aria-labelledby="rawHeading">
     <div class="between"><h2 id="rawHeading">搜索整个文件</h2><button data-close>关闭</button></div>
