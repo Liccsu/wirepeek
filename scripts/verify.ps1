@@ -6,7 +6,7 @@ $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Push-Location $projectRoot
 try {
     $targets = @('README.md', 'docs/mcp.md', 'docs/verification.md', 'examples/mcp_harness.py', 'mygo.json', 'scripts/build.ps1', 'scripts/verify.ps1')
-    $targets += Get-ChildItem -LiteralPath frontend,internal -Recurse -File |
+    $targets += Get-ChildItem -LiteralPath frontend,internal,cmd -Recurse -File |
         Where-Object { $_.Extension -in @('.js', '.css', '.html', '.go') } |
         ForEach-Object { $_.FullName.Substring($projectRoot.Length + 1) }
     $targets += Get-ChildItem -LiteralPath . -Filter '*.go' -File | ForEach-Object { $_.Name }
@@ -64,7 +64,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $projectRoot $file) -Destination $freshRoot
     }
     Get-ChildItem -LiteralPath $projectRoot -Filter '*.go' -File | Copy-Item -Destination $freshRoot
-    foreach ($dir in @('internal', 'frontend', 'scripts', 'examples', 'docs')) {
+    foreach ($dir in @('internal', 'frontend', 'cmd', 'scripts', 'examples', 'docs')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot $dir) -Destination $freshRoot -Recurse
     }
     & powershell.exe -NoProfile -File (Join-Path $freshRoot 'scripts/build.ps1') -OutputDir output

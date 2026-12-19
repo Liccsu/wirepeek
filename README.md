@@ -39,6 +39,16 @@ Windows 解压目录内运行下列命令即可验证完整回环。仅需 Pytho
 python .\examples\mcp_harness.py --wirepeek .\wirepeek.exe
 ```
 
+### 离线对照两次故障
+
+在源码目录为两份原始故障快照各指定对应的 ARM 小端 ELF32 或 AXF。无需连接设备。
+
+```sh
+go run ./cmd/faultdiff -before a.json -before-elf a.elf -after b.json -after-elf b.axf
+```
+
+输出 JSON。仅在完整触发行含可核对的内置规则和唯一 PC 时解析符号，按规则、函数名及函数内字节偏移比较，允许函数地址随构建改变。`candidate` 表示同组候选，`different` 表示比较字段有差异，`insufficient` 表示证据不足。地址不明、构建标识冲突或有歧义时不建议同组。缺少 Build ID 会标为 `unknown`，候选仍需人工核实。报告含文件指纹和可能敏感的函数名，只比较明确记录的设备 ID，不输出设备 ID 本身。它不能证明实物身份或故障根因。工具不修改原始快照，也不读取日志中提供的路径。
+
 [客户端配置与工具参数](docs/mcp.md) · [可运行的 Harness](examples/mcp_harness.py)
 
 ## 工作区
