@@ -269,6 +269,12 @@
           <div class="between muted"><span id="beforeCount"></span><span id="afterCount"></span></div>
           <div id="captureSpan" class="hint" hidden></div>
           <p id="reason" class="hint" hidden></p>
+          <details id="deviceEvidence" hidden>
+            <summary>核对日志中的设备标识</summary>
+            <p class="hint" id="deviceContext"></p>
+            <label>预期 DEVICE_ID<input id="expectedDevice" placeholder="4–64 字节十六进制" autocomplete="off" spellcheck="false" aria-describedby="deviceComparison"></label>
+            <p class="hint" id="deviceComparison" role="status"></p>
+          </details>
           <details id="registerPanel" hidden>
             <summary>寄存器线索</summary>
             <p class="hint">仅提取触发行及随后 30 段的文本，未核验固件。点击定位原行。</p>
