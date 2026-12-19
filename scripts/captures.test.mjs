@@ -606,3 +606,21 @@ test('firmware errors clear previous labels and growing captures cannot launch t
   assert.equal($('firmwareInfo').hidden,true);
   assert.equal($('registerList').childElementCount,1);
 });
+
+test('source rows remain local annotations on matched candidates', async (t) => {
+  const c = capture(167);
+  c.registerHints = [{ name: 'PC', lineId: 101, value: '0x1234' }, { name: 'LR', lineId: 102, value: '0x1239' }];
+  const original = window.mygo.call;
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method !== 'Terminal.ResolveFirmware') return original(method, ...args);
+    return { sha256: '0'.repeat(64), matches: [
+      { status: 'matched', name: 'handler', offset: 4, source: 'board.c:42' },
+      { status: 'unknown', source: 'other.c:5' }
+    ] };
+  });
+  await publish(c);
+  await $('resolveFirmware').click();
+  assert.match($('registerList').children[1].textContent, /handler.*0x4.*board\.c:42/);
+  assert.doesNotMatch($('registerList').children[3].textContent, /other/);
+  assert.match($('firmwareInfo').textContent, /未核验/);
+});

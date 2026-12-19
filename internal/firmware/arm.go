@@ -17,6 +17,7 @@ const MaxSize = 64 << 20
 var errImage = errors.New("需要带静态符号表的 ARM 小端 ELF32 可执行文件（最大 64 MiB）")
 
 type Match struct {
+	Source string `json:"source,omitempty"`
 	Name   string `json:"name,omitempty"`
 	Offset uint32 `json:"offset"`
 	Status string `json:"status"`
@@ -28,7 +29,7 @@ type Result struct {
 }
 
 // Resolve returns candidates in input order, never proof of device identity.
-// Only inspect fixed-size ELF32 records. No section decompression or DWARF.
+// Optional line numbers never replace or disambiguate function candidates.
 func Resolve(ctx context.Context, data []byte, addresses []uint32) (Result, error) {
 	return resolve(ctx, data, addresses, nil)
 }
@@ -145,10 +146,14 @@ func resolve(ctx context.Context, data []byte, addresses []uint32, cache *Cache)
 			if unusable[i] || (m.Status == "matched" && (m.Offset != offset || m.Name != string(name))) {
 				*m = Match{Status: "ambiguous"}
 			} else if m.Status == "unknown" {
-				*m = Match{string(name), offset, "matched"}
+				*m = Match{Name: string(name), Offset: offset, Status: "matched"}
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	sourceRows(ctx, data, sections, h.Shstrndx, addresses, out.Matches)
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
