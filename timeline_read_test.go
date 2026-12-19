@@ -1,0 +1,149 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Liccsu/wirepeek/internal/engine"
+	"github.com/Liccsu/wirepeek/internal/stream"
+)
+
+func exportedTimeline() desktopTimeline {
+	at := time.Date(2026, 12, 19, 8, 0, 1, 122, time.UTC)
+	l := stream.MakeLineAt(2, []byte("HardFault\n"), false, at.Format("15:04:05.000"))
+	l.Trigger = 1
+	return desktopTimeline{ID: 7, Schema: "wirepeek.timeline.v1", Tabs: []channelInfo{{ID: 5, Kind: "tcp", Address: "localhost:1234", Encoding: "utf-8"}},
+		Trigger: &engine.TimelineTrigger{Channel: 5, Rule: "HardFault", At: at.Format(time.RFC3339Nano), Line: l, InTail: true},
+		Sample: engine.Timeline{Channels: []engine.TimelineChannel{
+			{Lines: []stream.Line{stream.MakeLineAt(1, []byte("offline\n"), false, "")}, Received: []time.Time{{}}},
+			{Lines: []stream.Line{l}, Received: []time.Time{at}, Omitted: 1},
+		}, Order: []engine.TimelineRef{{Channel: 1, Row: 0}}}}
+}
+
+func TestReadTimelineIsolation(t *testing.T) {
+	var app Terminal
+	src := exportedTimeline()
+	frozen, err := app.archive.freeze(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.MarshalIndent(src, "", "  ")
+	path := filepath.Join(t.TempDir(), "trace.JSON")
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := app.openTimeline(t.Context(), func() (string, error) { return path, nil })
+	if err != nil || got == nil || got.ID != 0 || got.Sample.Channels[1].Lines[0].Hex != "486172644661756c740a" {
+		t.Fatal(got, err)
+	}
+	if _, err = app.archive.lookup(frozen.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = app.openTimeline(t.Context(), func() (string, error) { return "", nil }); err != nil || got != nil {
+		t.Fatal(got, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = app.openTimeline(ctx, func() (string, error) { t.Fatal("picker on cancel"); return path, nil }); err == nil {
+		t.Fatal("canceled")
+	}
+	if _, err = app.openTimeline(t.Context(), func() (string, error) { return path + ".txt", nil }); err == nil || strings.Contains(err.Error(), path) {
+		t.Fatal("path")
+	}
+}
+
+func TestTimelineRejectsCorruptEvidence(t *testing.T) {
+	for i, change := range []func(*desktopTimeline){
+		func(s *desktopTimeline) { s.Schema = "v2" },
+		func(s *desktopTimeline) { s.Tabs[0].ID = 0 },
+		func(s *desktopTimeline) { s.Tabs[0].Kind = "openocd" },
+		func(s *desktopTimeline) { s.Sample.Channels[0].Lines[0].Text = "forged" },
+		func(s *desktopTimeline) { s.Sample.Channels[0].Lines[0].Hex = "ff" },
+		func(s *desktopTimeline) { s.Sample.Channels[1].Received = nil },
+		func(s *desktopTimeline) { s.Sample.Channels[1].ClockRegression = true },
+		func(s *desktopTimeline) { s.Sample.Order[0].Channel = 0 },
+		func(s *desktopTimeline) { s.Sample.Order[0].Row = -1 },
+		func(s *desktopTimeline) { s.Trigger.InTail = false },
+		func(s *desktopTimeline) { s.Trigger.Channel = 1 },
+		func(s *desktopTimeline) { s.Trigger.Line.ID = 9 },
+		func(s *desktopTimeline) { s.Trigger.At = "invalid" },
+		func(s *desktopTimeline) { s.Sample.Channels[0].Lines[0].DeltaMS = 1 },
+		func(s *desktopTimeline) { s.Sample.Channels[0].Lines[0].HasDelta = true },
+		func(s *desktopTimeline) {
+			s.Sample.Channels[0].Lines[0] = stream.MakeLineAt(1, []byte("bogus"), true, "")
+		},
+		func(s *desktopTimeline) { s.Sample.Channels[1].Omitted = int(^uint(0) >> 1) },
+		func(s *desktopTimeline) { s.Tabs[0].Encoding = "mixed" },
+	} {
+		s := exportedTimeline()
+		change(&s)
+		b, _ := json.Marshal(s)
+		if _, err := decodeTimeline(t.Context(), b); err == nil {
+			t.Fatalf("accepted %d", i)
+		}
+	}
+	b, _ := json.Marshal(exportedTimeline())
+	for _, bad := range [][]byte{append([]byte(`{"id":7,`), b[1:]...), bytes.Replace(b, []byte(`"Evicted":0,`), nil, 1), append(b, '0'), []byte(`{"tabs":[` + strings.Repeat("null,", 5000) + "null]}")} {
+		if _, err := decodeTimeline(t.Context(), bad); err == nil {
+			t.Fatal("bad shape")
+		}
+	}
+}
+
+func assertTimelineRoundTrip(t *testing.T, snap desktopTimeline) {
+	t.Helper()
+	b, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeTimeline(t.Context(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != 0 {
+		t.Fatal("live archive ID")
+	}
+	got.ID = snap.ID
+	again, err := json.Marshal(got)
+	if err != nil || !bytes.Equal(b, again) {
+		t.Fatal("changed evidence", err)
+	}
+}
+
+func TestReadTimelineRegression(t *testing.T) {
+	s := exportedTimeline()
+	c := &s.Sample.Channels[1]
+	before := c.Received[0].Add(-time.Second)
+	c.Received = append(c.Received, before)
+	c.Lines = append(c.Lines, stream.MakeLineAt(3, []byte("温度 <10>\n"), false, before.Format("15:04:05.000")))
+	c.ClockRegression = true
+	s.Sample.Order = nil
+	assertTimelineRoundTrip(t, s)
+	if _, err := decodeTimeline(t.Context(), make([]byte, maxTimelineFile+1)); err == nil {
+		t.Fatal("oversized file")
+	}
+}
+
+func TestReadTimelineUnicodeLabels(t *testing.T) {
+	s := exportedTimeline()
+	s.Trigger.Rule = "👩\u200d💻异常"
+	s.Sample.Channels[0].Lines[0].Session = "tcp · \u200d设备"
+	assertTimelineRoundTrip(t, s)
+}
+
+func TestTimelineRejectsFutureTrigger(t *testing.T) {
+	s := exportedTimeline()
+	s.Trigger.Line.ID = 3
+	s.Trigger.InTail = false
+	s.Sample.Channels[1].Lines[0].Trigger = 0
+	b, _ := json.Marshal(s)
+	if _, err := decodeTimeline(t.Context(), b); err == nil {
+		t.Fatal("trigger after sample")
+	}
+}

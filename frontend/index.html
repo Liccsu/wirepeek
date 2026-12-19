@@ -352,7 +352,7 @@
   <dialog id="channelDialog" aria-labelledby="channelHeading">
     <div class="between">
       <h2 id="channelHeading">多通道分栏</h2>
-      <div class="row"><button id="freezeChannels" aria-haspopup="dialog" disabled>冻结时间线</button><button id="channelHex" aria-pressed="false">HEX</button><button data-close>收起</button></div>
+      <div class="row"><button id="openTimeline" aria-haspopup="dialog">打开联合记录</button><button id="freezeChannels" aria-haspopup="dialog" disabled>冻结时间线</button><button id="channelHex" aria-pressed="false">HEX</button><button data-close>收起</button></div>
     </div>
     <p class="hint">最多 3 个附加通道。收起后继续接收，移除会断开该通道并清除其缓冲区。显示各通道最新片段。</p>
     <div class="channel-fields">
@@ -420,7 +420,7 @@
       <h2 id="timelineHeading">多通道时间线</h2>
       <div class="row"><button id="timelinePlot" aria-haspopup="dialog">字段绘图</button><button id="timelineExport">导出联合记录</button><button id="timelineHex" aria-pressed="false">HEX</button><button data-close>返回实时分栏</button></div>
     </div>
-    <p class="hint">各路依次取样，接收仍在继续。按主机读完成时间排序，同刻不代表因果。每路最多 400 行，未完成的尾行不参与。待归属缺口与累计丢弃不能相加。</p>
+    <p class="hint"><span id="timelineSource">各路依次取样，接收仍在继续。</span>按主机读完成时间排序，同刻不代表因果。每路最多 400 行，未完成的尾行不参与。待归属缺口与累计丢弃不能相加。</p>
     <p class="hint">导出的 JSON 包含附加通道地址、日志原文和原始 HEX，分享前请检查敏感信息。</p>
     <div id="timelineMessage" role="status"></div>
     <pre id="timelineTrigger" tabindex="0"></pre>

@@ -1,3 +1,4 @@
+import { label } from './clocks.js';
 import { openPlot } from './plot.js';
 import { $, call, click, on, press, text } from './ui.js';
 
@@ -16,14 +17,14 @@ export function initTimeline() {
       if (anchor?.channel === i && lanes[i].Lines[j].id === anchor.id) selected = rows.length;
       const c = lanes[i], l = c.Lines[j], at = c.Received[j];
       return [labels[i], '行 ' + l.id, at.startsWith('0001-01-01T') ? '未知' : at,
-        l.session, l.gap && '缺失 ' + l.gap + ' B', l.trigger && '触发 #' + l.trigger,
+        label(l.session), l.gap && '缺失 ' + l.gap + ' B', l.trigger && '触发 #' + l.trigger,
         hex ? l.hex : l.text, l.continued && '↪'].filter(Boolean).join('  ');
     }
 
     const tr = snapshot.trigger;
     if (tr) {
       const source = tr.channel ? '#' + tr.channel : '主通道';
-      text('timelineTrigger', [source, tr.rule, '触发 #' + tr.line.trigger, '行 ' + tr.line.id,
+      text('timelineTrigger', [source, label(tr.rule), '触发 #' + tr.line.trigger, '行 ' + tr.line.id,
         tr.at || '主机时间未知', tr.inTail ? '窗口内' : '窗口外', tr.line.gap && '缺失 ' + tr.line.gap + ' B',
         tr.prefixMissing && '前缀缺失',
         tr.previous && ('前一分片 行 ' + tr.previous.id + ' · ' + (hex ? tr.previous.hex : tr.previous.text) + ' ↪'),
@@ -101,9 +102,12 @@ export function initTimeline() {
     if (file?.id) await call('ReleaseTimeline', file.id);
   });
 
-  return result => {
-    snapshot = result;
-    $('timelineExport').disabled = !result.id;
+  return (result, offline = false) => {
+    snapshot = offline ? { ...result, id: 0 } : result;
+    text('timelineHeading', offline ? '离线联合记录' : '多通道时间线');
+    text('timelineSource', offline ? '只读查看。地址与时间来自文件，未核验来源，不会按文件地址连接。' : '各路依次取样，接收仍在继续。');
+    $('timelineExport').hidden = offline;
+    $('timelineExport').disabled = !snapshot.id;
     text('timelineMessage', '');
     render();
     $('timelineDialog').showModal();
