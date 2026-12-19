@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Verify a WirePeek loopback v1 ZIP offline, without extracting any files."""
+
+import argparse
+import hashlib
+import io
+import json
+import stat
+import struct
+import zipfile
+from pathlib import Path
+
+from compare_runs import HASHES, MAX_REPORT, STAGES, read_regular, require, unique, validate
+
+LIMITS = {"rx.raw": 2 << 20, "rx.raw.wpidx": 1 << 20, "fault.json": 8 << 20,
+          "manifest.json": MAX_REPORT}
+MAX_ARCHIVE = sum(LIMITS.values()) + 1024
+
+
+def members(data):
+    # Limit the directory BEFORE ZipFile builds an object for every entry.
+    # The harness writes plain, seekable ZIP_STORED files without ZIP64.
+    require(22 <= len(data) <= MAX_ARCHIVE)
+    sig, disk, start, count, total, size, offset, comment = struct.unpack_from("<4s4H2IH", data, len(data)-22)
+    require(sig == b"PK\x05\x06" and disk == start == comment == 0 and 1 <= count == total <= len(LIMITS))
+    require(size <= 512 and offset + size == len(data)-22 and data[-42:-38] != b"PK\x06\x07")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        require(len(z.infolist()) == count)
+        pos = 0
+        central = offset
+        names = set()
+        for item in z.infolist():
+            name = item.orig_filename
+            require(name in LIMITS and name not in names and item.filename == name)
+            require(item.header_offset == pos and not (item.extra or item.comment or item.flag_bits))
+            require(item.compress_type == zipfile.ZIP_STORED and item.compress_size == item.file_size <= LIMITS[name])
+            require(stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG) and not item.external_attr & 0x10)
+            # Check the local record too. ZIP readers often trust just the directory.
+            flags, method, crc, packed, length, n, extra = struct.unpack_from("<HH4xIIIHH", data, pos+6)
+            require((flags, method, crc, packed, length, n, extra) ==
+                    (0, 0, item.CRC, item.file_size, item.file_size, len(name), 0))
+            # zipfile permits short reads of a final directory entry.
+            require(struct.unpack_from("<4H", data, central+28) == (n, 0, 0, 0))
+            central += 46 + n
+            names.add(name)
+            pos += 30 + n + length
+        require(pos == offset and central == len(data)-22 and "manifest.json" in names)
+        return {item.filename: z.read(item) for item in z.infolist()}
+
+
+def verify(data):
+    try:
+        files = members(data)
+    except (zipfile.BadZipFile, NotImplementedError, struct.error, OSError, EOFError) as exc:
+        raise ValueError("invalid archive") from exc
+    manifest = json.loads(files.pop("manifest.json").decode("utf-8"), object_pairs_hook=unique)
+    require(type(manifest) is dict and manifest.keys() == {"schema", "run", "files"})
+    require(manifest["schema"] == "wirepeek.loopback.v1")
+    listed = manifest["files"]
+    require(type(listed) is dict and listed.keys() == files.keys())
+    for name, raw in files.items():
+        info = listed[name]
+        require(type(info) is dict and type(info.get("size")) is int)
+        require(info == {"size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+
+    run = manifest["run"]
+    validate(run)
+    require(not run.keys() & {"artifacts", "archive", "archiveError", "reportError"})
+    if run["result"] == "PASS":
+        require(all(k in run for k in HASHES))
+    else:
+        require(not run.keys() & {"tools", "trigger", "lines"})
+        require(run["stage"] not in ("output", "archive", "report"))
+        for key, stage in (("executableSha256", "discovery"), ("fixtureSha256", "text_exchange"),
+                           ("sha256", "verify_capture"), ("snapshotSha256", "replay")):
+            if STAGES.index(run["stage"]) >= STAGES.index(stage):
+                require(key in run)
+    for name, key in (("rx.raw", "sha256"), ("fault.json", "snapshotSha256")):
+        if key in run:
+            require(name in listed and run[key] == listed[name]["sha256"])
+    if "rx" in run:
+        require(run["rx"] == listed["rx.raw"]["size"])
+    return run
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    args = parser.parse_args()
+    try:
+        run = verify(read_regular(args.archive, MAX_ARCHIVE))
+    except (OSError, ValueError, RecursionError):
+        print(json.dumps({"outcome": "invalid_evidence"}))
+        return 2
+    print(json.dumps({"outcome": "consistent", "result": run["result"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

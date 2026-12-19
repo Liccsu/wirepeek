@@ -615,3 +615,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [触发前事件 CI](https://github.com/Liccsu/wirepeek/actions/runs/50456744666) 三端通过。原工作流未运行新增 Python 失败用例，未提供 WIREPEEK_EXE 时实际指纹回环会跳过。现为各测试作业提供对应矩阵的程序路径，检查文件存在后运行 scripts 下的 Python 单元测试。保留原先正常回环、边界测试、只读权限、发布条件和上传范围。
 
 独立审阅通过，结构化比对确认仅新增测试步骤。本机 Linux 临时目录按三个矩阵路径逐一运行，各 23 项无跳过，缺少程序时均返回失败。Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界及 Linux 打包通过。未接硬件。下一步核对 Windows、Linux 和 macOS 的新步骤，再补充独立的离线证据包核验。
+
+### 2026-12-19　回环证据包离线核验
+
+[回环测试 CI](https://github.com/Liccsu/wirepeek/actions/runs/50457000782) 三端各 23 项通过。实测只修改 RAW 一字节后重新打包，普通 ZIP 校验仍通过。新增 scripts/verify_evidence.py，只读核对有界 v1 证据包、清单与回环摘要。区分证据一致和原回环通过，允许失败包只含清单。不验证来源，不输出路径或原文。
+
+独立审阅后复现并修复末项目录字段损坏仍误报一致，读取前先核对全部目录与本地头。Python 30 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界和 Linux 打包通过。未接真实硬件，Windows 原始测试仍不可访问。下一步在核验后直接比较两份归档，避免解压及手动选错报告。
