@@ -1526,9 +1526,17 @@ test('profile plots persist only by choice and reject stale profile targets',asy
   assert.equal($('plotField').value,'humidity');
   assert.equal($('plotUnit').value,'%');
   assert.equal($('plotThreshold').value,'65');
+  $('plotSuffix').checked=true;
+  await $('plotSuffix').events.input();
+  await $('savePlot').click();
+  assert.equal(ui.prefs.profiles[0].plot.suffix,true);
+  $('plotDialog').close();
+  await $('livePlot').click();
+  assert.equal($('plotSuffix').checked,true);
+  assert.equal($('plotCursor').disabled,true);
   selectSendProfile('board');
   await $('savePlot').click();
-  assert.equal(writes.length,1);
+  assert.equal(writes.length,2);
   resume();
   updateFrame({version:16,epoch:2,lines:[{id:1,text:'temp=42 humidity=12',hex:'ab'}],lastId:1,
     partial:'',partialHex:'',stats:{rx:2,tx:0,memory:2,lines:1,evicted:0,droppedBytes:0}},pollRequest());
@@ -1543,7 +1551,7 @@ test('profile plots persist only by choice and reject stale profile targets',asy
   await $('livePlot').click();
   await $('forgetPlot').click();
   assert.equal(ui.prefs.profiles[0].plot,undefined);
-  assert.equal(writes.length,2);
+  assert.equal(writes.length,3);
  }finally{$('plotDialog').close(); selectSendProfile('');ui.prefs.profiles=[];}
 });
 

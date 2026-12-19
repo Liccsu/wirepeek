@@ -69,3 +69,19 @@ test('a visible non-adjacent split does not hide a subsequent complete field',()
   const lines=[{id:1,continued:true,text:'temp=1'},{id:3,text:'temp=3'}];
   assert.deepEqual(plotSeries(lines,[],'temp',null).points.map(p=>p.id),[3]);
 });
+
+test('measurement suffixes require an explicit exact unit and never silently mix scales',async()=>{
+  const {selectedMeasurement}=await import('../frontend/plot-data.js');
+  const lines=['T=28.5°C','T=28.6°C','T=70°F','T=27','T=-1e1°C','T=20°C T=7'].map((text,i)=>({id:i+1,text}));
+  const s=plotSeries(lines,[],'T',null,false,'°C');
+  assert.deepEqual(s.points.map(p=>[p.value,p.join]),[[28.5,false],[28.6,true],[-10,false]]);
+  assert.deepEqual(plotSeries(lines,[],'T',null).points.map(p=>p.value),[27]);
+  assert.equal(fields('u=300mV','V').has('u'),false);
+  assert.equal(fields('u=300mV','mV').get('u'),300);
+  assert.equal(fields('u=23','3').has('u'),false);
+  assert.deepEqual(selectedMeasurement('T=-1e1°C','T=-1e1°C',0),{field:'T',unit:'°C'});
+  assert.deepEqual(selectedMeasurement('u=100mV','u',0),{field:'u',unit:'mV'});
+  assert.equal(selectedMeasurement('u=10mV u=3V','u',0),null);
+  assert.equal(selectedMeasurement('u=0xFF','u',0),null);
+  assert.equal(selectedMeasurement('u=1e','u',0),null);
+});

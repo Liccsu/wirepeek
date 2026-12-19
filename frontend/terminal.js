@@ -1,4 +1,4 @@
-import { isFragment, selectedField } from './plot-data.js';
+import { isFragment, selectedMeasurement } from './plot-data.js';
 import { openLivePlot, openPlot, requestPlot } from './plot.js';
 import { initRawSearch } from './raw-search.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
@@ -578,14 +578,14 @@ function selectField(s) {
   const prefix = document.createRange();
   prefix.selectNodeContents(body);
   prefix.setEnd(range.startContainer, range.startOffset);
-  const field = selectedField(lines[i].text, s.toString(), prefix.toString().length);
-  if (field) plotSelection = { id, field };
+  const measurement = selectedMeasurement(lines[i].text, s.toString(), prefix.toString().length);
+  if (measurement) plotSelection = { id, measurement };
 }
 
 function plotPage() {
   const request = generation;
   const source = lines;
-  const selected = plotSelection && source.some(l => l.id === plotSelection.id) ? plotSelection.field : '';
+  const selected = plotSelection && source.some(l => l.id === plotSelection.id) ? plotSelection.measurement : null;
   const fragments = new Set(page?.fragmentIds);
   const data = source.map(l => {
     if (fragments.has(l.id)) return { ...l, text:'' };

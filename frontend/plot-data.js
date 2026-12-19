@@ -11,10 +11,13 @@ export function numeric(raw) {
 // Leave a following assignment for the next match when a value is missing.
 const token = /(?:^|[\s,;])([A-Za-z_][A-Za-z0-9_.-]{0,47})[ \t]*[:=](?:(?=[ \t]+[A-Za-z_][A-Za-z0-9_.-]{0,47}[ \t]*[:=])|[ \t]*([^\s,;]*))/g;
 
-export function selectedField(text, selection, offset) {
+// A literal suffix is opt-in. A number without it is a different series.
+export const units = new Set('°C ℃ °F ℉ K % µV μV uV mV V kV nA µA μA uA mA A mW W kW Ω kΩ MΩ Hz kHz MHz GHz ns µs μs us ms s rpm mm cm m Pa kPa MPa bar dB dBm'.split(' '));
+
+export function selectedField(text, selection, offset, unit = '') {
   if (!selection || selection.length > 128) return '';
   const value = selection.trim();
-  const known = fields(text);
+  const known = fields(text, unit);
   for (const match of text.matchAll(token)) {
     const [part, name] = match;
     const start = match.index + part.indexOf(name);
@@ -24,15 +27,30 @@ export function selectedField(text, selection, offset) {
   return '';
 }
 
-export function fields(text) {
+export function selectedMeasurement(text, selection, offset) {
+  if (!selection || selection.length > 128) return null;
+  const name = selection.trim().match(/^[A-Za-z_][A-Za-z0-9_.-]{0,47}/)?.[0];
+  if (!name) return null;
+  for (const [, field, raw = ''] of text.matchAll(token)) {
+    if (name !== field) continue;
+    const unit = raw.match(/[a-zA-Z°℃℉%µμΩ]+$/u)?.[0] ?? '';
+    if (unit && !units.has(unit)) return null;
+    return selectedField(text, selection, offset, unit) ? { field, unit } : null;
+  }
+  return null;
+}
+
+export function fields(text, unit = '') {
   const values = new Map(), seen = new Set();
+  if (unit && !units.has(unit)) return values;
   for (const [, name, raw = ''] of text.matchAll(token)) {
     if (seen.has(name)) {
       values.delete(name);
       continue;
     }
     seen.add(name);
-    const value = numeric(raw);
+    if (unit && !raw.endsWith(unit)) continue;
+    const value = numeric(unit ? raw.slice(0,-unit.length) : raw);
     if (value !== null) values.set(name, value);
   }
   return values;
@@ -43,7 +61,7 @@ export function isFragment(lines, i) {
   return lines[i].continued || (prev?.continued && prev.id + 1 === lines[i].id);
 }
 
-export function plotSeries(lines, clocks, key, threshold, regression = false) {
+export function plotSeries(lines, clocks, key, threshold, regression = false, unit = '') {
   const points = [], faults = [];
   const start = Math.max(0, lines.length - 400);
   let min = threshold, max = threshold;
@@ -51,7 +69,7 @@ export function plotSeries(lines, clocks, key, threshold, regression = false) {
     const row = lines[i], index = i - start;
     if (row.trigger) faults.push(index);
     if (isFragment(lines, i)) continue;
-    const value = fields(row.text).get(key);
+    const value = fields(row.text, unit).get(key);
     if (value === undefined) continue;
     const previous = points.at(-1);
     const at = clocks[i] || '';
