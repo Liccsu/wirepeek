@@ -16,6 +16,9 @@ class Element {
   getAttribute(k) { return this[k]; }
   removeAttribute(k) { delete this[k]; }
   add() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; this.events.close?.(); }
+  focus() {}
   append(...nodes) {
     for (const n of nodes) this.children.push(...(n.fragment ? n.children : [n]));
   }
@@ -373,4 +376,100 @@ test('timestamps distinguish an unknown previous read from zero milliseconds', (
   assert.ok(!times[0].title);
   assert.match(times[1].title, /主机.*0 ms/);
   assert.match(times[2].title, /主机.*25 ms/);
+});
+
+test('bookmarks are bounded, jump only to the exact line and clear on reset', async (t) => {
+  const { resetView } = await import('../frontend/terminal.js');
+  const add = id => {
+    $('bookmarkLine').value = String(id);
+    return $('bookmarkForm').events.submit({ preventDefault() {} });
+  };
+  const frame = (first) => ({
+    stats: { rx: 0, tx: 0, memory: 0, lines: 70, evicted: first - 1, droppedBytes: 0 },
+    version: first, lastId: first + 69, epoch: 5, partial: '', partialHex: '',
+    lines: Array.from({ length: 70 }, (_, i) => ({ id: first + i, time: '', text: 'sensitive', hex: '41' })),
+  });
+  resetView();
+  updateFrame(frame(1), pollRequest());
+  await $('bookmarks').click();
+  await add(71);
+  assert.equal($('bookmarkList').childElementCount, 0);
+  for (let i = 1; i <= 65; i++) await add(i);
+  assert.equal($('bookmarkList').childElementCount, 64);
+  assert.match($('bookmarkMessage').textContent, /64/);
+  await add(1);
+  assert.equal($('bookmarkList').childElementCount, 64);
+  const item = $('bookmarkList').firstChild;
+  assert.equal(item.firstChild.textContent, '第 1 行');
+  updateFrame(frame(101), pollRequest());
+  const original = $('rows').firstChild;
+  const pending = Promise.withResolvers();
+  let count = 0;
+  t.mock.method(window.mygo, 'call', (method, q) => {
+    assert.equal(method, 'Terminal.Search');
+    assert.deepEqual(q, { around: 1 });
+    if (++count === 1) throw Error('第 1 行已移出缓冲区');
+    return pending.promise;
+  });
+  await item.firstChild.onclick();
+  assert.match($('bookmarkMessage').textContent, /已移出/);
+  assert.equal($('rows').firstChild, original);
+  const jump = item.firstChild.onclick();
+  resetView();
+  pending.resolve({ lines: [frame(1).lines[0]], count: 1, offset: 0, scanned: 1 });
+  await jump;
+  assert.equal($('rows').childElementCount, 0);
+  await $('bookmarks').click();
+  assert.equal($('bookmarkList').childElementCount, 0);
+  $('bookmarkDialog').close();
+});
+
+test('a bookmarked snapshot line can be revisited across pages without live search', async () => {
+  const c = { ...capture(120, 350, 400), timed: true };
+  await publish(c);
+  await $('expandCapture').click();
+  const row = $('rows').firstChild;
+  await $('bookmarks').click();
+  $('bookmarkLine').value = row.dataset.line;
+  await $('bookmarkForm').events.submit({ preventDefault() {} });
+  $('bookmarkDialog').close();
+  await $('newer').click();
+  assert.notEqual($('rows').firstChild.dataset.line, row.dataset.line);
+  await $('bookmarks').click();
+  const before = calls.length;
+  await $('bookmarkList').firstChild.firstChild.onclick();
+  assert.equal(calls.length, before);
+  assert.equal($('rows').firstChild.dataset.line, row.dataset.line);
+  assert.equal($('bookmarkDialog').open, false);
+  await $('bookmarks').click();
+  $('bookmarkList').firstChild.children[1].onclick();
+  assert.equal($('bookmarkList').childElementCount, 0);
+  $('bookmarkDialog').close();
+  resume();
+});
+
+test('only the latest bookmark jump wins and preserves the pause baseline', async t => {
+  const { resetView } = await import('../frontend/terminal.js');
+  resetView();
+  const lines = [1, 2].map(id => ({ id, time: '', text: 'same', hex: '41' }));
+  const frame = { version: 1, epoch: 1, lastId: 2, lines, partial: '', partialHex: '',
+    stats: { rx: 2, tx: 0, lines: 2, memory: 0, evicted: 0, droppedBytes: 0 } };
+  updateFrame(frame, pollRequest());
+  await $('pause').click();
+  updateFrame({ ...frame, version: 2, lastId: 32, lines: null }, pollRequest());
+  await $('bookmarks').click();
+  for (const line of lines) {
+    $('bookmarkLine').value = String(line.id);
+    await $('bookmarkForm').events.submit({ preventDefault() {} });
+  }
+  const first = Promise.withResolvers();
+  const page = line => ({ lines: [line], count: 2, scanned: 2, offset: line.id - 1 });
+  t.mock.method(window.mygo, 'call', (_, q) => q.around === 1 ? first.promise : page(lines[1]));
+  const pending = $('bookmarkList').firstChild.firstChild.onclick();
+  await $('bookmarkList').children[1].firstChild.onclick();
+  first.resolve(page(lines[0]));
+  await pending;
+  assert.equal($('rows').firstChild.dataset.line, 2);
+  assert.equal($('pausedLines').textContent, '新增 30 行');
+  resetView();
 });

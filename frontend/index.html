@@ -227,6 +227,7 @@
         <button id="newer" class="icon" data-icon="arrow-down" title="下一页" aria-label="下一页"></button>
         <span id="pageStatus"></span>
         <span class="spacer"></span>
+        <button id="bookmarks" class="subtle" data-icon="bookmark" title="本次书签" aria-haspopup="dialog">书签<span id="bookmarkCount" hidden></span></button>
         <button id="follow" class="subtle" data-icon="chevrons-down" aria-pressed="true" title="跟随最新日志">跟随滚动</button>
       </div>
       <form id="sendForm" autocomplete="off">
@@ -389,6 +390,16 @@
         <pre id="exchangeHex" tabindex="0" aria-label="近期接收字节"></pre>
       </details>
     </details>
+  </dialog>
+  <dialog id="bookmarkDialog" aria-labelledby="bookmarkHeading">
+    <div class="between"><h2 id="bookmarkHeading">本次书签</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
+    <p class="hint">按住 Alt 点击日志行，或输入当前页的行号。只保留行号，清空日志或打开文件时清除。</p>
+    <form class="row" id="bookmarkForm">
+      <input type="number" id="bookmarkLine" min="1" step="1" placeholder="当前页行号" aria-label="当前页行号" required autofocus>
+      <button class="primary">添加书签</button>
+    </form>
+    <p class="hint" id="bookmarkMessage" role="status"></p>
+    <div class="command-list"><div id="bookmarkList"></div></div>
   </dialog>
   <dialog id="historyDialog" aria-labelledby="historyHeading">
     <div class="between"><h2 id="historyHeading">收藏与发送历史</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>

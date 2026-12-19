@@ -1,4 +1,4 @@
-import { capturePage } from './capture-page.js';
+import { capturePage, capturePageIndex } from './capture-page.js';
 import {
   $,
   bytes,
@@ -57,6 +57,7 @@ function row(line, index) {
     `line ${line.level}${line.highlight ? ' match' : ''}${line.trigger ? ' trigger' : ''}`
   );
   el.dataset.line = line.id;
+  if (bookmarks.has(line.id)) el.classList.add('bookmarked');
   if (!line.time) el.classList.add('untimed');
   if (line.session || line.gap) {
     const gap = line.gap ? `接收缺口 · ${number(line.gap)} B 未进入缓冲区` : '';
@@ -258,6 +259,10 @@ export function resume() {
   $('reviewBar').hidden = true;
 }
 export function resetView() {
+  if ($('bookmarkDialog').open) $('bookmarkDialog').close();
+  bookmarks.clear();
+  bookmarkRequest++;
+  renderBookmarks();
   resume();
   lines = [];
   partial = partialHex = '';
@@ -472,7 +477,86 @@ function inspectMatch(e) {
   return true;
 }
 
+const bookmarks = new Set();
+let bookmarkRequest = 0;
+function markLine(id, remove) {
+  if (remove) bookmarks.delete(id);
+  else {
+    if (!lines.some(line => line.id === id)) return '请输入当前页中显示的行号。';
+    if (bookmarks.has(id)) return '此行已添加。';
+    if (bookmarks.size >= 64) return '最多保留 64 个书签，请先移除一个。';
+    bookmarks.add(id);
+  }
+  bookmarkRequest++;
+  $('rows').querySelector(`[data-line="${id}"]`)?.classList.toggle('bookmarked', !remove);
+  renderBookmarks();
+  return `已${remove ? '移除' : '添加'}第 ${id} 行书签`;
+}
+function renderBookmarks() {
+  $('bookmarkCount').hidden = !bookmarks.size;
+  text('bookmarkCount', bookmarks.size);
+  $('bookmarkList').replaceChildren(...Array.from(bookmarks, id => {
+    const row = element('div', undefined, 'row');
+    const jump = element('button', `第 ${id} 行`);
+    jump.onclick = () => jumpBookmark(id);
+    const remove = element('button', '移除');
+    remove.setAttribute('aria-label', `移除第 ${id} 行书签`);
+    remove.onclick = () => {
+      text('bookmarkMessage', markLine(id, true));
+      $('bookmarkLine').focus();
+    };
+    row.append(jump, remove);
+    return row;
+  }));
+}
+async function jumpBookmark(id) {
+  const dialog = $('bookmarkDialog');
+  const request = ++bookmarkRequest, serial = sequence;
+  const current = () => dialog.open && request === bookmarkRequest && serial === sequence;
+  const index = snapshot?.lines.findIndex(line => line.id === id) ?? -1;
+  if (index >= 0) {
+    snapshotPage = capturePageIndex(snapshot, index);
+    lines = capturePage(snapshot, snapshotPage).lines;
+    draw(lines);
+    locate(id);
+  } else {
+    // Do not discard the current view until the exact line is available.
+    const q = { around: id };
+    try {
+      const result = await call('Search', q);
+      if (!current()) return;
+      if (!result.lines.some(line => line.id === id)) throw Error('书签行已移出缓冲区。');
+      const start = paused ? pauseStart : latestLine;
+      resume();
+      pause('正在回看书签', start);
+      showPage(result, q, sequence, 0);
+    } catch (err) {
+      if (current()) text('bookmarkMessage', err?.message || String(err));
+      return;
+    }
+  }
+  dialog.close();
+  log.focus({ preventScroll: true });
+}
+
 export function initTerminal() {
+  click('bookmarks', () => {
+    bookmarkRequest++;
+    $('bookmarkLine').value = $('rows').querySelector('.anchor')?.dataset.line || '';
+    text('bookmarkMessage', bookmarks.size ? '点击行号定位。' : '还没有书签。');
+    $('bookmarkDialog').showModal();
+  });
+  on('bookmarkForm', 'submit', e => {
+    e.preventDefault();
+    text('bookmarkMessage', markLine(Number($('bookmarkLine').value), false));
+  });
+  $('rows').addEventListener('click', e => {
+    if (!e.altKey) return;
+    const id = Number(e.target.closest('[data-line]')?.dataset.line);
+    if (!id) return;
+    e.stopImmediatePropagation();
+    notify(markLine(id, bookmarks.has(id)));
+  }, true);
   click('pause', togglePause);
   click('follow', togglePause);
   click('resume', resume);
