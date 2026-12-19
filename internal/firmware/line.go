@@ -85,13 +85,15 @@ func sourceRows(ctx context.Context, data []byte, sections []elf.Section32, name
 			}
 		}
 		if valid {
+			copy(matches[i].sourceMD5[:], hit.checksum)
 			matches[i].Source = string(name) + ":" + strconv.FormatInt(hit.line, 10)
 		}
 	}
 }
 
+type lineFile struct{ name, checksum []byte }
 type lineHit struct {
-	name  []byte
+	lineFile
 	line  int64
 	count int
 }
@@ -102,7 +104,7 @@ type lineScan struct {
 	addresses                 []uint32
 	hits                      [16]lineHit
 	remaining                 int
-	files                     [][]byte
+	files                     []lineFile
 	dirs                      uint32
 }
 type row struct {
@@ -117,7 +119,7 @@ func (s *lineScan) file(r *cursor, name []byte) bool {
 	}
 	r.uleb() // timestamp
 	r.uleb() // file size
-	s.files = append(s.files, name)
+	s.files = append(s.files, lineFile{name: name})
 	return !r.bad
 }
 
@@ -242,7 +244,7 @@ func (s *lineScan) unit(r *cursor) bool {
 				pc := int64(address &^ 1)
 				if prev.pc <= pc && pc < current.pc {
 					s.hits[i].count++
-					s.hits[i].name = s.files[prev.file-firstFile]
+					s.hits[i].lineFile = s.files[prev.file-firstFile]
 					s.hits[i].line = prev.line
 				}
 			}

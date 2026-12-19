@@ -17,10 +17,11 @@ const MaxSize = 64 << 20
 var errImage = errors.New("需要带静态符号表的 ARM 小端 ELF32 可执行文件（最大 64 MiB）")
 
 type Match struct {
-	Source string `json:"source,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Offset uint32 `json:"offset"`
-	Status string `json:"status"`
+	sourceMD5 [16]byte
+	Source    string `json:"source,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Offset    uint32 `json:"offset"`
+	Status    string `json:"status"`
 }
 
 type Result struct {
