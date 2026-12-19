@@ -88,7 +88,7 @@ func TestConservativeGrouping(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			b, y := inputs(t, 0x3000, c.pc, c.rule, c.label)
-			r, err := compare(t.Context(), a, x, b, y)
+			r, err := compare(t.Context(), a, x, b, y, 0)
 			if err != nil || r.Suggestion != c.want || r.Before.Build != "unknown" {
 				t.Fatal(r, err)
 			}
@@ -105,7 +105,7 @@ func TestRejectMalformedSnapshot(t *testing.T) {
 	if err := os.WriteFile(a, bytes.Replace(data, []byte("PC=0x1000"), []byte("PC=0x1002"), 1), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := compare(t.Context(), a, x, a, x); err == nil {
+	if _, err := compare(t.Context(), a, x, a, x, 0); err == nil {
 		t.Fatal("changed text")
 	}
 }
@@ -114,7 +114,7 @@ func TestConflictingTriggerLabels(t *testing.T) {
 	a, x := inputs(t, 0x1000, "PC=0x1000", "HardFault", "")
 	for _, label := range []string{"GNU_BUILD_ID=6162636465666768 GNU_BUILD_ID=1234567812345678", "GNU_BUILD_ID=bad", "GNU_BUILD_ID=0000000000000000"} {
 		b, y := inputs(t, 0x2000, "PC=0x2000", "HardFault", label)
-		r, err := compare(t.Context(), a, x, b, y)
+		r, err := compare(t.Context(), a, x, b, y, 0)
 		if err != nil || r.Suggestion != "insufficient" || r.After.Function != "" {
 			t.Errorf("%q %v %v", label, r, err)
 		}
