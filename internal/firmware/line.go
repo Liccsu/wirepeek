@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-// DWARF 2–4 §6.2. Read optional 32-bit line programs directly, without
+// DWARF 2–5 §6.2. Read optional 32-bit line programs directly, without
 // decompressing sections, following paths, or expanding rows into an index.
 const (
 	maxLineBytes = 8 << 20
@@ -29,21 +29,33 @@ func sourceRows(ctx context.Context, data []byte, sections []elf.Section32, name
 		return
 	}
 	labels := data[names.Off : names.Off+names.Size]
+	scan := lineScan{ctx: ctx, addresses: addresses, remaining: maxOps, stringBudget: maxLineBytes}
 	var table []byte
 	for i := range sections {
 		s := &sections[i]
-		if !bytes.Equal(symbolName(labels, s.Name), []byte(".debug_line")) {
+		var dst *[]byte
+		switch string(symbolName(labels, s.Name)) {
+		case ".debug_line":
+			dst = &table
+		case ".debug_line_str":
+			dst = &scan.lineStrings
+		case ".debug_str":
+			dst = &scan.debugStrings
+		default:
 			continue
 		}
-		if table != nil || !validSection(data, s, elf.SHT_PROGBITS) || s.Size > maxLineBytes {
+		if *dst != nil {
 			return
 		}
-		table = data[s.Off : s.Off+s.Size]
+		// An unusable first section must still count for duplicate detection.
+		*dst = []byte{}
+		if validSection(data, s, elf.SHT_PROGBITS) {
+			*dst = data[s.Off : s.Off+s.Size]
+		}
 	}
-	if len(table) == 0 {
+	if len(table) == 0 || len(table) > maxLineBytes {
 		return
 	}
-	scan := lineScan{ctx: ctx, addresses: addresses, remaining: maxOps}
 	r := cursor{b: table}
 	for n := 0; len(r.b) > 0; n++ {
 		if n >= maxUnits || ctx.Err() != nil {
@@ -84,12 +96,14 @@ type lineHit struct {
 	count int
 }
 type lineScan struct {
-	ctx       context.Context
-	addresses []uint32
-	hits      [16]lineHit
-	remaining int
-	files     [][]byte
-	dirs      uint32
+	lineStrings, debugStrings []byte
+	stringBudget              int
+	ctx                       context.Context
+	addresses                 []uint32
+	hits                      [16]lineHit
+	remaining                 int
+	files                     [][]byte
+	dirs                      uint32
 }
 type row struct {
 	pc   int64
@@ -109,12 +123,19 @@ func (s *lineScan) file(r *cursor, name []byte) bool {
 
 func (s *lineScan) unit(r *cursor) bool {
 	version := r.u16()
-	if version < 2 || version > 4 {
+	if version < 2 || version > 5 {
 		return false
+	}
+	firstFile := uint32(1)
+	if version == 5 {
+		if r.byte() != 4 || r.byte() != 0 {
+			return false
+		}
+		firstFile = 0
 	}
 	h := cursor{b: r.take(r.u32())}
 	step := int64(h.byte())
-	if step == 0 || version == 4 && h.byte() != 1 {
+	if step == 0 || version >= 4 && h.byte() != 1 {
 		return false
 	}
 	h.byte() // default_is_stmt
@@ -127,17 +148,24 @@ func (s *lineScan) unit(r *cursor) bool {
 	if !bytes.Equal(h.take(uint32(opBase-1)), lengths[:opBase-1]) {
 		return false
 	}
-	s.dirs = 0
-	for len(h.str()) != 0 {
-		s.dirs++
-		if s.dirs > maxFiles {
+	s.files = s.files[:0]
+	if version == 5 {
+		if !s.entries(&h, false) || !s.entries(&h, true) {
 			return false
 		}
-	}
-	s.files = s.files[:0]
-	for name := h.str(); len(name) > 0; name = h.str() {
-		if !s.file(&h, name) {
-			return false
+	} else {
+		s.dirs = 0
+		for len(h.str()) != 0 {
+			s.dirs++
+			if s.dirs > maxFiles {
+				return false
+			}
+		}
+
+		for name := h.str(); len(name) > 0; name = h.str() {
+			if !s.file(&h, name) {
+				return false
+			}
 		}
 	}
 	if h.bad || len(h.b) != 0 || r.bad {
@@ -171,7 +199,7 @@ func (s *lineScan) unit(r *cursor) bool {
 			case 2:
 				current.pc = int64(ext.u32())
 			case 3:
-				if !s.file(&ext, ext.str()) {
+				if version == 5 || !s.file(&ext, ext.str()) {
 					return false
 				}
 			case 4:
@@ -214,7 +242,7 @@ func (s *lineScan) unit(r *cursor) bool {
 				pc := int64(address &^ 1)
 				if prev.pc <= pc && pc < current.pc {
 					s.hits[i].count++
-					s.hits[i].name = s.files[prev.file-1]
+					s.hits[i].name = s.files[prev.file-firstFile]
 					s.hits[i].line = prev.line
 				}
 			}
@@ -223,7 +251,7 @@ func (s *lineScan) unit(r *cursor) bool {
 			current = initial
 			started = false
 		} else {
-			if current.file == 0 || current.file > uint32(len(s.files)) {
+			if current.file < firstFile || current.file-firstFile >= uint32(len(s.files)) {
 				return false
 			}
 			prev = current
