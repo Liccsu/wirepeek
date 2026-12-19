@@ -549,3 +549,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [选区绘图 CI](https://github.com/Liccsu/wirepeek/actions/runs/50452890467) 三端通过。选中 temp=28.5°C 等完整赋值可识别单位。勾选严格匹配时只取紧接对应后缀的值，V、mV 和纯数字不会混画，不自动换算。默认继续使用纯数字并将单位作为说明。保存绘图设置时一同记录匹配模式。
 
 独立审阅核对前后端白名单，补测方案重新打开及启用后缀后排除纯数字。工作区竞态十轮、Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 105 项、MCP 回环、八组边界、Linux 打包、Chromium 模拟 IPC 三种宽度验证 rpm 选区通过。未接硬件。下一步实现联合记录只读回放，核对行证据和时间序，避免污染在线状态。
+
+### 2026-12-19　只读打开联合记录
+
+[后缀单位 CI](https://github.com/Liccsu/wirepeek/actions/runs/50453167702) 三端通过。多通道窗口无需连接即可用系统选择框打开不超过 8 MiB 的 v1 JSON，核对字段、各路行与时间、HEX 解码、时钟回拨、排序及触发行。沿用每路 400 行和文本加 HEX 256 KiB 上限。主通道未记录逐行编码，按三种受支持的解码结果核对，无法鉴定文件来源。仅展示、绘图及定位，不连接地址，不复用在线导出编号。
+
+独立审阅指出合法 Unicode 标签及超出采样末尾的触发矛盾，已补测修复并复审。含 TCP 实际冻结数据往返、定向竞态十轮、Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 106 项、MCP 回环、八组边界、Linux 打包、Chromium 模拟 IPC 三种宽度通过。普通与时长模式 TCP 回环各 60 秒接收 5,529,600 字节，零丢弃，录制 SHA-256 一致。未接硬件或实测原生选择框。下一步按显示的接收时间定位绘图样本。

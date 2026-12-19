@@ -70,6 +70,18 @@ func ReadTimeline(inputs ...*Engine) (Timeline, error) {
 		if err != nil {
 			return Timeline{}, err
 		}
+	}
+	out.OrderByReceiveTime()
+	return out, nil
+}
+
+// OrderByReceiveTime rebuilds all derived ordering metadata from the host
+// clocks alone. Offline readers must not trust indices supplied by a file.
+func (out *Timeline) OrderByReceiveTime() {
+	out.Order = nil
+	for i := range out.Channels {
+		c := &out.Channels[i]
+		c.ClockRegression = false
 		var last time.Time
 		first := len(out.Order)
 		for j, t := range c.Received {
@@ -95,5 +107,4 @@ func ReadTimeline(inputs ...*Engine) (Timeline, error) {
 	at := func(ref TimelineRef) time.Time { return out.Channels[ref.Channel].Received[ref.Row] }
 	// Stable ties show simultaneous observations in input/line order.
 	slices.SortStableFunc(out.Order, func(a, b TimelineRef) int { return at(a).Compare(at(b)) })
-	return out, nil
 }

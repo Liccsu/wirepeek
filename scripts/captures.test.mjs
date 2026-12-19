@@ -1595,3 +1595,28 @@ test('filtered plot excludes continuations even when the previous fragment is hi
     assert.match($('plotReading').textContent,/temp = 5/);
   }finally{$('plotDialog').close();resume();}
 });
+
+test('offline joint evidence has no live export, release or channel actions', async t=>{
+ const calls=[], pending=Promise.withResolvers();
+ const data={id:7,trigger:{rule:'safe\u202e\nheader',line:{trigger:1,id:1}},tabs:[{id:5,kind:'tcp',address:'localhost:1'}],sample:{Channels:[{},{}],Order:null}};
+ t.mock.method(window.mygo,'call',async(method,...args)=>{
+  calls.push([method,...args]);
+  if(method==='Terminal.ChannelList')return [];
+  if(method==='Terminal.PollChannels')return {id:0,primary:{status:{}}};
+  if(method==='Terminal.OpenTimeline')return pending.promise;
+  throw Error(method);
+ });
+ await $('openChannels').click();
+ try{
+  const first=$('openTimeline').click();
+  $('openTimeline').click();
+  pending.resolve(data);
+  await first;
+  assert.equal($('timelineDialog').open,true);
+  assert.match($('timelineHeading').textContent,/离线/);
+  assert.match($('timelineTrigger').textContent,/safe··header/);
+  assert.equal($('timelineExport').disabled,true);
+  $('timelineDialog').close();
+  assert.deepEqual(calls.filter(([m])=>m!=='Terminal.PollChannels'),[['Terminal.ChannelList'],['Terminal.OpenTimeline']]);
+ }finally{$('channelDialog').close();}
+});

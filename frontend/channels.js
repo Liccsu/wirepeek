@@ -163,6 +163,7 @@ export function initChannels() {
     $('extraPreview').disabled = input.disabled || !input.value;
     $('extraSend').disabled = locked || !current(preview);
     $('openChannels').disabled = locked;
+    $('openTimeline').disabled = locked;
     $('freezeChannels').disabled = locked || !tabs.length;
     $('addChannel').disabled = locked || tabs.length >= 3;
     $('removeChannel').disabled = locked || !selected;
@@ -224,6 +225,13 @@ export function initChannels() {
     await call('RemoveChannel', id);
     tabs = tabs.filter(t => t.id !== id);
     if (dialog.open) select(0); // A repeated click must not remove another channel.
+  }));
+  click('openTimeline', () => change(async () => {
+    if (!dialog.open || armed) return;
+    invalidate();
+    const request = epoch;
+    const file = await call('OpenTimeline');
+    if (file && dialog.open && request === epoch) showTimeline(file, true);
   }));
   click('freezeChannels', () => change(async () => {
     if (!dialog.open || !tabs.length) return;

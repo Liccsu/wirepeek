@@ -173,6 +173,7 @@ func TestDesktopTimeline(t *testing.T) {
 					t.Fatal(snap)
 				}
 			}
+			assertTimelineRoundTrip(t, snap)
 			snap.Tabs[0].ID = 0
 			if app.ChannelList()[0].ID != ids[0] {
 				t.Fatal("shared labels")
@@ -264,6 +265,7 @@ func TestJointTrigger(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		assertTimelineRoundTrip(t, snap)
 		tr := snap.Trigger
 		if tr == nil || tr.Channel != ch || tr.Line.Trigger != 1 || tr.Line.ID != 1 || tr.Rule != "HardFault" {
 			t.Fatal(tr)
