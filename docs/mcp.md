@@ -72,6 +72,8 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 实时快照的 `at`（摘要）与 `triggeredAt`（详情和导出）取自触发段最后一次主机读取，不能代表设备故障发生时刻。导入 RAW、文本和示例时这两个字段均为空字符串，用 `triggerId` 定位应用内日志行。编号跨导入递增，长行可能分段，不能直接当作文件物理行号。详情的 `metadata.imported_at` 只表示主机开始导入的时间（RFC 3339）。
 
+`get_capture` 和导出 JSON 可包含 `registerHints`。每项给出原始行号 `lineId`、寄存器名 `name` 和原样保留的十六进制字符串 `value`。按触发段和随后最多 30 段的文本顺序读取 PC、LR、CFSR、BFAR，要求冒号或等号后有 0x 前缀和 1 至 8 位十六进制数字，不跨分段拼接。最多返回 16 项，扫描范围内另有结果时标记 `moreRegisters:true`。分页不改变线索集合，原行可能在另一页。这些文本来自日志，未经固件或硬件核验，不能据此认定故障原因。
+
 `get_capture` 与快照 JSON 中可选的 `beforeMs`、`afterMs` 分别表示最早保留行至触发段、触发段至最后保留行的主机读取时间差。按整个窗口计算，分页不改变数值。同一次读取或不足 1 ms 时为 0。对应侧没有行、缺失时钟或端点时间倒退时省略。该值不含最后一次读取后的静默时间，也不表示设备端的耗时。
 
 时长模式的 `get_evidence` 会附加 `timed=true`、前文不足原因 `beforeReason` 和实际跨度 `beforeMs`、`afterMs`。文本中未知跨度记为 `unknown`，同次读取为 0。`complete=true` 仅表示后窗正常截止。证据文本最多 128 KiB，省略提示只针对本次展示。要读取全部保留行及原始 HEX，使用 `get_capture` 分页或 `export_capture`。

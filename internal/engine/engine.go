@@ -736,7 +736,7 @@ func (e *Engine) Capture(id uint64) (stream.Capture, error) {
 	if !ok {
 		return stream.Capture{}, fmt.Errorf("capture %d expired or missing", id)
 	}
-	return c, nil
+	return c.WithRegisterHints(), nil
 }
 func (e *Engine) Rules(rules []stream.Rule) error {
 	d, err := stream.NewDetector(rules)
