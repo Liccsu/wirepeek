@@ -549,3 +549,60 @@ test('Cortex-M4 interpretation keeps unknown bits separate from observed address
   assert.match(entries[2].textContent, /BFAR 0x20/);
   assert.match(entries[4].textContent, /BFARVALID.*核对/);
 });
+
+test('firmware annotations belong only to the selected finalized capture', async (t) => {
+  const c = capture(164);
+  c.registerHints = [{ name:'PC', lineId:101, value:'0x1234' }];
+  const other = capture(165);
+  const result = { sha256:'0'.repeat(64), matches:[{status:'matched',name:'handler',offset:4}] };
+  let reply = result;
+  const original = window.mygo.call;
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method !== 'Terminal.ResolveFirmware') return original(method,...args);
+    assert.deepEqual(args, [164]);
+    return reply;
+  });
+  await publish(c);
+  const button=$('resolveFirmware'), info=$('firmwareInfo');
+  assert.equal(button.hidden,false);
+  await button.click();
+  assert.match(info.textContent,/未核验.*0000/);
+  assert.match($('registerList').children[1].textContent,/handler.*0x4/);
+  reply=null;
+  await button.click();
+  assert.equal(info.hidden,true);
+  assert.equal($('registerList').childElementCount,1);
+  const slow = Promise.withResolvers();
+  reply=slow.promise;
+  const task=button.click();
+  assert.equal(button.disabled,true);
+  await publish(other);
+  slow.resolve(result);
+  await task;
+  assert.equal(button.hidden,true);
+  assert.equal(info.hidden,true);
+  assert.equal($('registerList').childElementCount,0);
+});
+
+test('firmware errors clear previous labels and growing captures cannot launch the picker', async (t) => {
+  const c = capture(166, 1);
+  c.registerHints = [{ name:'LR', lineId:101, value:'0x1235' }];
+  const original = window.mygo.call;
+  let count = 0;
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method !== 'Terminal.ResolveFirmware') return original(method,...args);
+    if (++count === 1) return { sha256:'1'.repeat(64), matches:[{status:'ambiguous'}] };
+    throw new Error('无法读取固件');
+  });
+  await publish(c);
+  assert.equal($('resolveFirmware').hidden,true);
+  await publish({...c, reason:'manual disconnect'});
+  assert.equal($('resolveFirmware').hidden,false);
+  await $('resolveFirmware').click();
+  assert.match($('registerList').children[1].textContent,/无法唯一定位/);
+  await $('resolveFirmware').click();
+  assert.equal($('noticeText').textContent,'无法读取固件');
+  assert.equal($('resolveFirmware').disabled,false);
+  assert.equal($('firmwareInfo').hidden,true);
+  assert.equal($('registerList').childElementCount,1);
+});

@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 const MaxSize = 64 << 20
@@ -29,6 +30,9 @@ type Result struct {
 // Resolve returns candidates in input order, never proof of device identity.
 // Only inspect fixed-size ELF32 records. No section decompression or DWARF.
 func Resolve(ctx context.Context, data []byte, addresses []uint32) (Result, error) {
+	return resolve(ctx, data, addresses, nil)
+}
+func resolve(ctx context.Context, data []byte, addresses []uint32, cache *Cache) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -69,7 +73,25 @@ func Resolve(ctx context.Context, data []byte, addresses []uint32) (Result, erro
 		return Result{}, errImage
 	}
 
-	out := Result{Matches: make([]Match, len(addresses))}
+	payload := data
+	hash := sha256.New()
+	for len(payload) > 0 {
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		n := min(len(payload), 1<<20)
+		hash.Write(payload[:n])
+		payload = payload[n:]
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	fingerprint := fmt.Sprintf("%x", hash.Sum(nil))
+
+	if cache != nil && fingerprint == cache.result.SHA256 && slices.Equal(addresses, cache.addresses) {
+		return Result{SHA256: fingerprint, Matches: slices.Clone(cache.result.Matches)}, nil
+	}
+	out := Result{SHA256: fingerprint, Matches: make([]Match, len(addresses))}
 	for i := range out.Matches {
 		out.Matches[i].Status = "unknown"
 	}
@@ -127,19 +149,14 @@ func Resolve(ctx context.Context, data []byte, addresses []uint32) (Result, erro
 			}
 		}
 	}
-	hash := sha256.New()
-	for len(data) > 0 {
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-		n := min(len(data), 1<<20)
-		hash.Write(data[:n])
-		data = data[n:]
-	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	out.SHA256 = fmt.Sprintf("%x", hash.Sum(nil))
+	if cache != nil {
+		cache.addresses = slices.Clone(addresses)
+		cache.result = out
+		cache.result.Matches = slices.Clone(out.Matches)
+	}
 	return out, nil
 }
 

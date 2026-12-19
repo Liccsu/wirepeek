@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Liccsu/wirepeek/internal/engine"
+	"github.com/Liccsu/wirepeek/internal/firmware"
 	"github.com/Liccsu/wirepeek/internal/harness"
 	"github.com/Liccsu/wirepeek/internal/stream"
 	"github.com/Liccsu/wirepeek/internal/transport"
@@ -34,15 +35,17 @@ var exampleLog []byte
 var appManifest []byte
 
 type Terminal struct {
-	core     *engine.Engine
-	desktop  *desktop
-	prefsMu  sync.Mutex
-	revision atomic.Uint64
-	path     string
-	settings workspace.Settings
-	loadErr  error
-	dropMu   sync.Mutex
-	dropped  string
+	firmwareBusy atomic.Bool
+	symbols      firmware.Cache
+	core         *engine.Engine
+	desktop      *desktop
+	prefsMu      sync.Mutex
+	revision     atomic.Uint64
+	path         string
+	settings     workspace.Settings
+	loadErr      error
+	dropMu       sync.Mutex
+	dropped      string
 }
 
 type Startup struct {
