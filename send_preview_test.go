@@ -21,6 +21,8 @@ func TestSendPreviewUsesWireEncoder(t *testing.T) {
 	term := new(Terminal)
 	for _, tc := range []struct{ data, mode, ending, want string }{
 		{"status", "ascii", "crlf", "73 74 61 74 75 73 0D 0A"},
+		{"中文", "gbk", "crlf", "D6 D0 CE C4 0D 0A"},
+		{"🧪", "gb18030", "raw", "95 30 E2 38"},
 		{"中", "ascii", "lf", "E4 B8 AD 0A"},
 		{"00\u0085ff 41", "hex", "raw", "00 FF 41"},
 		{"", "ascii", "crlf", "0D 0A"},
@@ -28,6 +30,10 @@ func TestSendPreviewUsesWireEncoder(t *testing.T) {
 	} {
 		p, err := term.PreviewSend(tc.data, tc.mode, tc.ending)
 		b, wireErr := stream.Encode(tc.data, tc.mode, tc.ending)
+		n, sizeErr := term.SendLength(tc.data, tc.mode, tc.ending)
+		if sizeErr != nil || n != p.Bytes {
+			t.Fatal(tc, n, sizeErr)
+		}
 		if err != nil || wireErr != nil || p.Hex != tc.want || p.Bytes != len(b) || p.Hex != fmt.Sprintf("% X", b) {
 			t.Fatal(tc, p, err, wireErr)
 		}
@@ -73,6 +79,7 @@ func TestCRCPreviewMatchesWire(t *testing.T) {
 		crc                stream.CRC16Modbus
 		want               string
 	}{
+		{"中123456789", "gbk", "raw", stream.CRC16Modbus{Order: "big", Start: 2}, "D6 D0 31 32 33 34 35 36 37 38 39 4B 37"},
 		{"01 03 00 00 00 0A", "hex", "raw", stream.CRC16Modbus{Order: "little"}, "01 03 00 00 00 0A C5 CD"},
 		{"中123456789", "ascii", "crlf", stream.CRC16Modbus{Order: "big", Start: 3, End: &end}, "E4 B8 AD 31 32 33 34 35 36 37 38 39 0D 0A 4B 37"},
 	} {
@@ -89,6 +96,9 @@ func TestCRCPreviewMatchesWire(t *testing.T) {
 		if err := <-done; err != nil || fmt.Sprintf("% X", wire) != p.Hex {
 			t.Fatal(wire, p, err)
 		}
+	}
+	if err := term.Send("🧪", "gbk", "lf"); err == nil {
+		t.Fatal("unsupported character sent")
 	}
 	for _, bad := range []stream.CRC16Modbus{{}, {Order: "little", Start: 1}, {Order: "big", End: &end}} {
 		if _, err := term.PreviewSendCRC("x", "ascii", "raw", bad); err == nil {

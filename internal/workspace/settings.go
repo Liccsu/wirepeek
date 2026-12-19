@@ -113,7 +113,7 @@ func (s Settings) Validate() error {
 		if err := p.Config.Validate(); err != nil {
 			return fmt.Errorf("%s: %w", p.Name, err)
 		}
-		if (p.Mode != "ascii" && p.Mode != "hex") || (p.Ending != "raw" && p.Ending != "lf" && p.Ending != "crlf") {
+		if !stream.ValidSendMode(p.Mode) || (p.Ending != "raw" && p.Ending != "lf" && p.Ending != "crlf") {
 			return fmt.Errorf("%s 发送格式无效", p.Name)
 		}
 	}

@@ -192,6 +192,11 @@ func (c TextCodec) MakeLineAt(id uint64, b []byte, continued bool, stamp string)
 	return Line{ID: id, Codec: c, Time: stamp, Text: text, Hex: hex.EncodeToString(b), Level: level, Continued: continued}
 }
 
+// ValidSendMode includes the original "ascii" API spelling for UTF-8.
+func ValidSendMode(mode string) bool {
+	return mode == "ascii" || mode == "hex" || mode == "gbk" || mode == "gb18030"
+}
+
 func Encode(text, mode, ending string) ([]byte, error) {
 	return TextCodec{}.encode(text, mode, ending)
 }
@@ -202,6 +207,9 @@ func (c TextCodec) encode(text, mode, ending string) ([]byte, error) {
 	}
 	var b []byte
 	switch mode {
+	case "gbk", "gb18030":
+		c, _ = NewTextCodec(mode)
+		fallthrough
 	case "ascii":
 		if c.kind == 0 {
 			b = []byte(text)

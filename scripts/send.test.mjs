@@ -442,3 +442,56 @@ test('queue limits apply to both step count and encoded bytes', async () => {
   await get('clearSteps').events.click();
   get('previewDialog').close();
 });
+
+test('GBK length and preview use wire bytes and discard stale measurements', async () => {
+  const { resetSendOptions } = await import('../frontend/send.js');
+  resetSendOptions();
+  const stale = Promise.withResolvers();
+  result = stale.promise;
+  get('sendMode').value = 'gbk';
+  get('ending').value = 'raw';
+  input.value = '中文';
+  await input.events.input();
+  assert.deepEqual(calls.at(-1), ['Terminal.SendLength', '中文', 'gbk', 'raw']);
+  input.value = '中';
+  await input.events.input();
+  result = 2;
+  stale.resolve(4);
+  await new Promise(setImmediate);
+  assert.equal(size.textContent, '2 B');
+  result = { bytes: 2, hex: 'D6 D0' };
+  await size.events.click();
+  assert.match(get('previewSummary').textContent, /^GBK · RAW · 2 B/);
+  assert.deepEqual(calls.at(-1), ['Terminal.PreviewSend', '中', 'gbk', 'raw']);
+  get('previewDialog').close();
+  result = Promise.reject(Error('unsupported'));
+  input.value = '🧪';
+  await input.events.input();
+  await new Promise(setImmediate);
+  assert.ok(input.error && size.disabled);
+  get('sendMode').value = 'gb18030';
+  result = 4;
+  await get('sendMode').events.change();
+  await new Promise(setImmediate);
+  assert.equal(get('ending').value, 'raw');
+  assert.equal(size.textContent, '4 B');
+  assert.equal(input.error, '');
+});
+
+test('only crossing the HEX boundary selects a default ending', async () => {
+  input.value = '41';
+  for (const end of ['crlf', 'raw']) {
+    get('ending').value = end;
+    for (const mode of ['ascii', 'gbk', 'gb18030']) {
+      get('sendMode').value = mode;
+      await get('sendMode').events.change();
+      assert.equal(get('ending').value, end);
+    }
+  }
+  get('sendMode').value = 'hex';
+  await get('sendMode').events.change();
+  assert.equal(get('ending').value, 'raw');
+  get('sendMode').value = 'gbk';
+  await get('sendMode').events.change();
+  assert.equal(get('ending').value, 'lf');
+});

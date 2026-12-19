@@ -60,7 +60,7 @@ func (in settingsPatch) apply(p *workspace.Settings) error {
 type saveProfileInput struct {
 	Name    string      `json:"name"`
 	Config  LinkOptions `json:"config"`
-	Mode    string      `json:"mode" jsonschema:"ascii or hex"`
+	Mode    string      `json:"mode" jsonschema:"ascii (UTF-8), gbk, gb18030 or hex"`
 	Ending  string      `json:"ending" jsonschema:"lf, crlf or raw"`
 	Replace bool        `json:"replace,omitempty"`
 }
@@ -75,7 +75,7 @@ type ViewRequest struct {
 	CaptureID   uint64   `json:"captureId,omitempty" jsonschema:"Open this capture in the terminal"`
 	LineID      uint64   `json:"lineId,omitempty" jsonschema:"Pause and center the terminal on this retained line ID"`
 	Search      *Pattern `json:"search,omitempty" jsonschema:"Show matching logs. Sets the view format and pauses live display. Use follow=true to clear."`
-	SendMode    string   `json:"sendMode,omitempty" jsonschema:"Desktop send bar only. ascii or hex. Does not transmit."`
+	SendMode    string   `json:"sendMode,omitempty" jsonschema:"Desktop send bar only. ascii (UTF-8), gbk, gb18030 or hex. Does not transmit."`
 	Ending      string   `json:"ending,omitempty" jsonschema:"Desktop send bar only. raw, lf or crlf."`
 }
 type ViewState struct {
@@ -97,8 +97,8 @@ func (in *ViewRequest) validate() error {
 	if in.Format != "" && in.Format != "ascii" && in.Format != "hex" {
 		return fmt.Errorf("format must be ascii or hex")
 	}
-	if in.SendMode != "" && in.SendMode != "ascii" && in.SendMode != "hex" {
-		return fmt.Errorf("sendMode must be ascii or hex")
+	if in.SendMode != "" && !stream.ValidSendMode(in.SendMode) {
+		return fmt.Errorf("sendMode must be ascii, gbk, gb18030 or hex")
 	}
 	if in.Ending != "" && in.Ending != "raw" && in.Ending != "lf" && in.Ending != "crlf" {
 		return fmt.Errorf("ending must be raw, lf or crlf")

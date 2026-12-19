@@ -215,6 +215,9 @@ func TestViewArgumentsAndSettings(t *testing.T) {
 	f.fail("set_view", fields{"follow": true, "lineId": 1}, "pauses")
 	f.fail("set_view", fields{"search": fields{"text": "0d", "hex": true}, "format": "ascii"}, "conflicts")
 	f.fail("set_view", fields{"search": fields{"text": "0g", "hex": true}}, "HEX")
+	f.call("set_view", fields{"sendMode": "gbk"})
+	f.fail("set_view", fields{"format": "gbk"}, "format")
+	f.fail("set_view", fields{"sendMode": "bogus"}, "sendMode")
 	f.fail("set_view", fields{"ending": "plain"}, "ending")
 	view := f.call("set_view", fields{"search": fields{"text": "0a", "hex": true}})
 	if view["format"] != "hex" {
