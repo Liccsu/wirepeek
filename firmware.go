@@ -18,6 +18,7 @@ func (t *Terminal) ResolveFirmware(ctx context.Context, id uint64) (*firmware.Re
 	}
 	defer t.firmwareBusy.Store(false)
 	t.annotations = nil
+	t.sources = nil
 	c, err := t.core.Capture(id)
 	if err != nil {
 		return nil, err
@@ -34,6 +35,9 @@ func (t *Terminal) ResolveFirmware(ctx context.Context, id uint64) (*firmware.Re
 	})
 	if err == nil && result != nil {
 		t.annotations = redact(c, *result)
+		if t.annotations != nil {
+			t.sources = result.Matches
+		}
 	}
 	return result, err
 }
@@ -71,4 +75,39 @@ func (t *Terminal) chooseFirmware(ctx context.Context, c stream.Capture, choose 
 	}
 	r = r.WithTriggerID(c.TriggerBuildID())
 	return &r, nil
+}
+
+// CheckSource takes only a candidate index and the selection key from the UI.
+func (t *Terminal) CheckSource(ctx context.Context, id uint64, digest string, index int) (string, error) {
+	return t.selectSource(ctx, id, digest, index, func() (string, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: mygo.CallerWindow(ctx), Title: "选择同名源码文件核对版本（最大 4 MiB）"})
+		if err != nil {
+			return "", errors.New("无法选择源码文件")
+		}
+		if len(paths) == 0 {
+			return "", nil
+		}
+		return paths[0], nil
+	})
+}
+
+func (t *Terminal) selectSource(ctx context.Context, id uint64, digest string, index int, choose func() (string, error)) (string, error) {
+	if !t.firmwareBusy.CompareAndSwap(false, true) {
+		return "", errors.New("固件操作尚未结束")
+	}
+	defer t.firmwareBusy.Store(false)
+	a := t.annotations
+	if a == nil || a.CaptureID != id || a.digest != digest || index < 0 || index >= len(t.sources) || index >= len(a.Rows) || a.Rows[index].SourceLine == 0 {
+		return "", errors.New("定位结果已变更，请重新选择固件")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	path, err := choose()
+	if err != nil || path == "" {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return t.sources[index].CheckSource(ctx, path)
 }

@@ -100,3 +100,46 @@ func TestSummaryPickerCancellationAndExclusion(t *testing.T) {
 		t.Fatal(e, string(b))
 	}
 }
+
+func TestSelectSource(t *testing.T) {
+	ctx := context.Background()
+	var app Terminal
+	r := firmware.Result{SHA256: "sha", Matches: []firmware.Match{{Status: "unknown"}, {Status: "matched", Source: "board.c:1"}}}
+	c := stream.Capture{ID: 7, RegisterHints: []stream.RegisterHint{{Name: "PC"}, {Name: "LR"}}}
+	app.annotations = redact(c, r)
+	app.sources = r.Matches
+	path := filepath.Join(t.TempDir(), "board.c")
+	if err := os.WriteFile(path, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	choose := func() (string, error) { calls++; return path, nil }
+	for _, tc := range []struct {
+		id  uint64
+		sha string
+		i   int
+	}{{7, "sha", -1}, {7, "sha", 2}, {7, "sha", 0}, {8, "sha", 1}, {7, "other", 1}} {
+		if _, err := app.selectSource(ctx, tc.id, tc.sha, tc.i, choose); err == nil || calls != 0 {
+			t.Fatal(tc, err)
+		}
+	}
+	app.firmwareBusy.Store(true)
+	if _, err := app.selectSource(ctx, 7, "sha", 1, choose); err == nil || calls != 0 {
+		t.Fatal(err)
+	}
+	app.firmwareBusy.Store(false)
+	if got, err := app.selectSource(ctx, 7, "sha", 1, func() (string, error) { return "", nil }); err != nil || got != "" {
+		t.Fatal(err, got)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	if _, err := app.selectSource(canceled, 7, "sha", 1, func() (string, error) { cancel(); return path, nil }); err != context.Canceled {
+		t.Fatal(err)
+	}
+	if got, err := app.selectSource(ctx, 7, "sha", 1, choose); err != nil || got != "unknown" || calls != 1 {
+		t.Fatal(got, err)
+	}
+	app.annotations = nil
+	if _, err := app.selectSource(ctx, 7, "sha", 1, choose); err == nil || calls != 1 {
+		t.Fatal(err)
+	}
+}
