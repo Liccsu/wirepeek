@@ -175,3 +175,70 @@ func TestSerialStuckDriverClose(t *testing.T) {
 		})
 	}
 }
+
+func TestSerialPortBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slots := make(serialSlots, 2)
+		opens := 0
+		stop := make(chan struct{})
+		driver := func(Config) (serialPort, error) {
+			opens++
+			return &stuckClose{&delayedPort{}, stop}, nil
+		}
+		for range 2 {
+			p, err := slots.open(Config{}, driver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Close() == nil {
+				t.Fatal("unconfirmed release")
+			}
+		}
+		for range 16 {
+			p, err := slots.open(Config{}, driver)
+			if !errors.Is(err, ErrSerialCapacity) || p != nil || opens != 2 {
+				t.Fatal("budget bypass", p, err, opens)
+			}
+		}
+		close(stop)
+		synctest.Wait()
+		if len(slots) != 0 {
+			t.Fatal("leaked capacity")
+		}
+		for range 3 {
+			if _, err := slots.open(Config{}, func(Config) (serialPort, error) { return nil, errors.New("failed setup") }); err == nil || len(slots) != 0 {
+				t.Fatal("setup failure retained capacity")
+			}
+		}
+		p, err := slots.open(Config{}, driver)
+		if err != nil || p.Close() != nil || p.Close() != nil || len(slots) != 0 {
+			t.Fatal("failed to reuse capacity", err)
+		}
+	})
+}
+
+func TestSerialSetupReservesSlot(t *testing.T) {
+	if cap(unixSerialSlots) != 4 {
+		t.Fatal("process limit")
+	}
+	slots := make(serialSlots, 1)
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := slots.open(Config{}, func(Config) (serialPort, error) {
+			close(started)
+			<-release
+			return nil, errors.New("setup failed")
+		})
+		done <- err
+	}()
+	<-started
+	_, err := slots.open(Config{}, func(Config) (serialPort, error) {
+		t.Error("driver opened twice")
+		return nil, errors.New("unexpected open")
+	})
+	close(release)
+	if <-done == nil || !errors.Is(err, ErrSerialCapacity) || len(slots) != 0 {
+		t.Fatal(err)
+	}
+}

@@ -148,6 +148,9 @@ func Ports() ([]string, error) {
 // ErrSerialCleanup signals that a failed setup could not release its resources.
 var ErrSerialCleanup = errors.New("串口初始化后清理失败")
 
+// ErrSerialCapacity is reported before trying to acquire the device.
+var ErrSerialCapacity = errors.New("串口资源已占满，请等待端口释放")
+
 func serialSetupError(cause error, cleanup ...error) error {
 	if err := errors.Join(cleanup...); err != nil {
 		return errors.Join(cause, ErrSerialCleanup, err)
