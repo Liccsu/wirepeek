@@ -82,3 +82,17 @@ export function plotSeries(lines, clocks, key, threshold, regression = false, un
   }
   return { points, count:lines.length - start, faults, min, max };
 }
+
+// Use the clock shown on the row, keeping the file's timezone and precision.
+// A millisecond query selects a bucket, never a rounded or nearest instant.
+export function timeMatches(clocks, query) {
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3})?$/.test(query)) return null;
+  const hits = [];
+  clocks.forEach((value, i) => {
+    if (!value || value.startsWith('0001-01-01T')) return;
+    const m = /^(?:\d{4}-\d\d-\d\dT)?(\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)?$/.exec(value);
+    if (!m || m[1] !== query.slice(0,8)) return;
+    if (query.length === 8 || (m[2] ?? '').padEnd(3,'0').slice(0,3) === query.slice(9)) hits.push(i);
+  });
+  return hits;
+}

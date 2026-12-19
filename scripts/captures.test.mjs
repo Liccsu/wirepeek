@@ -1350,6 +1350,9 @@ test('offline plots attribute a host clock only to a live trigger and never to i
       $('plotCursor').value='0';
       await $('plotCursor').events.input();
       assert.equal($('plotReading').textContent.includes(file.triggeredAt),!imported);
+      $('plotTime').value='10:11:12.123';
+      await $('plotFind').click();
+      assert.match($('plotMatches').textContent,imported ? /未找到/ : /1 \/ 1/);
     } finally { $('plotDialog').close(); $('offlineDialog').close(); }
   }
 });
@@ -1423,7 +1426,7 @@ test('locate live sample requires the exact bytes, no stale dialog or view repla
   const original={id:2,text:'rpm=15',hex:'72706d3d31350a'};
   const frame={version:77,lastId:2,epoch:1,lines:[{id:1,text:'rpm=3',hex:'33'},original],
     stats:{rx:12,tx:0,memory:12,lines:2,evicted:0,droppedBytes:0},partial:'',partialHex:''};
-  const late=Promise.withResolvers();
+  const late=Promise.withResolvers(), reopened=Promise.withResolvers();
   let count=0;
   const page={lines:[original],offset:0,count:1,scanned:2};
   t.mock.method(window.mygo,'call',async(method, query)=>{
@@ -1432,6 +1435,7 @@ test('locate live sample requires the exact bytes, no stale dialog or view repla
     count++;
     if (count===1) return {...page,lines:[{...original,hex:'00'}]};
     if (count===2) return late.promise;
+    if (count===3) return reopened.promise;
     return page;
   });
   updateFrame(frame,pollRequest());
@@ -1442,14 +1446,23 @@ test('locate live sample requires the exact bytes, no stale dialog or view repla
     assert.equal(pollRequest().args[3],false);
     assert.match($('plotStatus').textContent,/移出|变化/);
     const waiting=$('plotJump').click();
-    $('plotDialog').close();
-    await $('livePlot').click();
+    $('plotTime').value='12:13:14';
+    await $('plotTime').events.input();
     late.resolve(page);
     await waiting;
+    assert.equal($('plotDialog').open,true);
+    assert.equal(pollRequest().args[3],false);
+    assert.equal($('plotJump').disabled,true);
+    await $('plotCursor').events.input();
+    const stale=$('plotJump').click();
+    $('plotDialog').close();
+    await $('livePlot').click();
+    reopened.resolve(page);
+    await stale;
     assert.equal(pollRequest().args[3],false);
     assert.equal($('plotDialog').open,true);
     await $('plotJump').click();
-    assert.equal(count,3);
+    assert.equal(count,4);
     assert.equal($('plotDialog').open,false);
     assert.equal(pollRequest().args[3],true);
     assert.equal($('rows').firstChild.dataset.line,2);
@@ -1619,4 +1632,38 @@ test('offline joint evidence has no live export, release or channel actions', as
   $('timelineDialog').close();
   assert.deepEqual(calls.filter(([m])=>m!=='Terminal.PollChannels'),[['Terminal.ChannelList'],['Terminal.OpenTimeline']]);
  }finally{$('channelDialog').close();}
+});
+
+test('time search holds live samples, cycles ties in row order and never substitutes an untimed sample', async t => {
+  resume();
+  t.mock.timers.enable({apis:['setTimeout']});
+  const requests = [];
+  t.mock.method(window.mygo,'call', m => requests.push(m));
+  const lines=['13:05:01.100','','13:05:01.100','13:05:01.101'].map((time,i)=>({id:i+1,time,text:'v='+i,hex:'ff'}));
+  updateFrame({version:941,lastId:4,firstId:1,epoch:941,partial:'',partialHex:'',lines,
+    stats:{rx:4,tx:0,memory:80,lines:4,evicted:0,droppedBytes:0}},pollRequest());
+  await $('livePlot').click();
+  try {
+    $('plotTime').value='13:05:01.100';
+    for (const [i,row] of [[1,1],[2,3],[1,1]]) {
+      await $('plotFind').click();
+      assert.match($('plotReading').textContent,new RegExp('行 '+row+' '));
+      assert.ok($('plotMatches').textContent.includes(i+' / 2'));
+      assert.equal($('plotHold').textContent,'继续跟随');
+    }
+    for (const [q,err] of [['13:05:01.1',/格式/],['12:34:56',/未找到/]]) {
+      $('plotTime').value=q;
+      await $('plotFind').click();
+      assert.match($('plotMatches').textContent,err);
+      assert.equal($('plotJump').disabled,true);
+    }
+    $('plotTime').value='13:05:01';
+    await $('plotTime').events.keydown({key:'Enter',preventDefault(){}});
+    assert.match($('plotMatches').textContent,/1 \/ 3/);
+    assert.equal($('plotJump').disabled,false);
+    await $('plotHold').click();
+    assert.equal($('plotMatches').textContent,'');
+  } finally { $('plotDialog').close(); }
+  assert.equal($('plotTime').value,'');
+  assert.deepEqual(requests,[]);
 });

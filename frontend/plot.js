@@ -1,6 +1,6 @@
 import { activeProfile } from './send.js';
 import { $, click, on, prefs, save, text } from './ui.js';
-import { fields, isFragment, numeric, plotSeries, units } from './plot-data.js';
+import { fields, isFragment, numeric, plotSeries, timeMatches, units } from './plot-data.js';
 
 $('plotUnits').replaceChildren(...Array.from(units, unit => new Option(unit, unit)));
 const suffix = () => $('plotSuffix').checked ? $('plotUnit').value.trim() : '';
@@ -122,7 +122,54 @@ const x = index => series.count === 1 ? 400 : 10 + 780 * index / (series.count -
 const y = value => series.min === series.max ? 116 : 218 - 204 * ((value - series.min) / (series.max - series.min));
 const path = (name, d) => $(name).setAttribute('d', d);
 
+let lastQuery = '';
+function resetMatches() {
+  lastQuery = '';
+  text('plotMatches', '');
+}
+
+function sampleClock(p) {
+  return p.time || (p.id === lane().triggerId ? lane().triggerClock : '');
+}
+
+function findTime() {
+  if (!series || !$('plotDialog').open) return;
+  if (live) hold(true);
+  const query = $('plotTime').value;
+  const hits = timeMatches(series.points.map(sampleClock), query);
+  if (!hits?.length) {
+    selection++; // Cancel any pending reveal, including a search of the live buffer.
+    $('plotJump').disabled = true;
+    resetMatches();
+    text('plotMatches', hits ? '未找到对应样本，游标未移动' : '时间格式应为 HH:mm:ss 或 HH:mm:ss.SSS');
+    return;
+  }
+  const cursor = $('plotCursor');
+  const next = lastQuery === query ? (hits.indexOf(Number(cursor.value)) + 1) % hits.length : 0;
+  cursor.value = String(hits[next]);
+  read();
+  lastQuery = query;
+  text('plotMatches', (next + 1) + ' / ' + hits.length + (hits.length > 1 ? ' · 再次查找下一条' : ''));
+}
+
+click('plotFind', findTime);
+on('plotTime', 'input', () => {
+  resetMatches();
+  if (!series) return;
+  if (live) hold(true);
+  selection++;
+  $('plotJump').disabled = true;
+  if (!$('plotTime').value) read();
+});
+on('plotTime', 'keydown', e => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  findTime();
+});
+
 function clear(message) {
+  resetMatches();
+  $('plotFind').disabled = true;
   selection++;
   $('plotJump').disabled = true;
   series = null;
@@ -133,12 +180,13 @@ function clear(message) {
 }
 
 function read() {
+  resetMatches();
   const p = series?.points[Number($('plotCursor').value)];
   if (!p) return;
   selection++;
   $('plotJump').disabled = !jump;
   const unit = $('plotUnit').value.trim();
-  const clock = p.time || (p.id === lane().triggerId && lane().triggerClock);
+  const clock = sampleClock(p);
   const at = clock ? '主机接收 ' + clock : '主机时间未知';
   const row = lane().lines[p.index];
   text('plotReading', ['行 ' + p.id, $('plotField').value.trim() + ' = ' + p.value + (unit ? ' ' + unit : ''),
@@ -163,6 +211,7 @@ function draw() {
   text('plotStatus', ['行 ' + source.lines[0].id + ' – ' + source.lines.at(-1).id, points.length + ' 个样本 / ' + count + ' 行',
     '纵轴 ' + min + ' 至 ' + max, '故障 ' + faults.length, source.partialStart && '首行前缀不明，已跳过', source.regression && '时钟回拨，仅显示散点'].filter(Boolean).join(' · '));
   const cursor = $('plotCursor');
+  $('plotFind').disabled = false;
   cursor.disabled = false;
   cursor.max = String(points.length - 1);
   cursor.value = cursor.max;
@@ -254,6 +303,7 @@ on('plotDialog','close', () => {
   clear('');
   $('plotChoices').replaceChildren();
   $('plotLane').replaceChildren();
+  $('plotTime').value = '';
   $('plotField').value = $('plotUnit').value = $('plotThreshold').value = '';
 });
 
@@ -266,6 +316,7 @@ function bounded(s) {
 }
 
 export function openPlot(sources, locate, selected) {
+  $('plotTime').value = '';
   profile = null;
   $('plotProfile').hidden = true;
   text('plotProfileName','');
