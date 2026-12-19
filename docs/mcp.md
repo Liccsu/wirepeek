@@ -68,6 +68,12 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 失败包可能只有清单或部分记录。已有校验值的接收流和快照必须存在并通过复核。归档失败会保留先前的异常，另记 `archiveError`，退出码为非零。仅在本地报告返回 `archive` 时使用对应的包，勿使用残留或同名文件。
 
+### 离线核验证据包
+
+在源码目录执行 `python -B scripts/verify_evidence.py runs/old/evidence.zip`。只读取指定的普通文件，不解压到磁盘，不连接设备。仅接受回环脚本生成的 v1 无压缩格式，清单上限 64 KiB。逐项核对固定文件名、字节数、SHA-256 和回环已记录的摘要。不要重新压缩或添加文件。
+
+退出码 0 和 `consistent` 表示包内记录一致。请另看 `result`，原回环失败时仍可能有一致的部分记录。输入无效返回 2 和 `invalid_evidence`。清单与数据同时被改写时，单靠包内校验无法确认原件或来源。
+
 ### 离线比较两次回环
 
 在源码目录执行以下命令，左侧为基线，右侧为待核对结果。

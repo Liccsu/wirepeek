@@ -63,19 +63,24 @@ def validate(report):
                 require(type(report[key]) is str and re.fullmatch("[A-Za-z_][A-Za-z_0-9]{0,63}", report[key]))
 
 
-def load_report(path):
+def read_regular(path, limit):
     # Never open an embedded artifacts directory or run a reported executable.
     before = path.lstat()
-    require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= MAX_REPORT)
+    require(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= limit)
     require(not getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
     flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with open(path, "rb", opener=lambda p, mode: os.open(p, mode | flags)) as file:
         opened = os.fstat(file.fileno())
         require(stat.S_ISREG(opened.st_mode) and os.path.samestat(before, opened))
-        data = file.read(MAX_REPORT + 1)
+        data = file.read(limit + 1)
         after = os.fstat(file.fileno())
     require(len(data) == before.st_size == after.st_size)
     require(before.st_mtime_ns == after.st_mtime_ns and os.path.samestat(path.lstat(), before))
+    return data
+
+
+def load_report(path):
+    data = read_regular(path, MAX_REPORT)
     return json.loads(data.decode("utf-8"), object_pairs_hook=unique)
 
 
