@@ -15,7 +15,7 @@ func TestOpenSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "fault.JSON")
 	d, _ := stream.NewDetector(stream.DefaultRules)
-	d.Add(stream.MakeLine(1, []byte("HardFault PC=0x08001234\n"), false), nil)
+	d.Add(stream.MakeLine(1, []byte("HardFault PC=0x08001234 DEVICE_TIME=2026-12-01T01:02:03Z\n"), false), nil)
 	d.Boundary("disconnect")
 	c, _ := d.Capture(1)
 	b, _ := json.MarshalIndent(c.WithRegisterHints(), "", "  ")
@@ -42,7 +42,7 @@ func TestOpenSnapshot(t *testing.T) {
 		t.Fatal(e)
 	}
 	out, e := app.openSnapshot(ctx, choose)
-	if e != nil || out == nil || out.ID != 1 || len(out.RegisterHints) != 1 {
+	if e != nil || out == nil || out.ID != 1 || out.DeviceTime != "2026-12-01T01:02:03Z" || out.TriggeredAt != "" || len(out.RegisterHints) != 1 {
 		t.Fatal(out, e)
 	}
 	reject := func(path string) {

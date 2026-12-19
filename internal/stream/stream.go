@@ -451,6 +451,14 @@ func (d *Detector) save(c Capture) {
 	}
 	d.completed = append(d.completed, c)
 }
+
+// ClearHistory drops display history, not the fact that the next physical
+// line may already have started. Never carry matching text across a clear.
+func (d *Detector) ClearHistory(discardedPrefix bool) {
+	d.continued = d.continued || discardedPrefix
+	d.endWindows("日志已清空")
+}
+
 func (d *Detector) Boundary(reason string) {
 	d.continued = false
 	d.endWindows(reason)

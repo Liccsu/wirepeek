@@ -135,7 +135,8 @@ func (e *Engine) importFile(ctx context.Context, f logSource, state transport.St
 		state.IndexState = "verified"
 	}
 	e.input <- packet{command: func(w *worker) {
-		w.clear("打开日志")
+		w.detector.Boundary("打开日志")
+		w.clearBuffer()
 		w.framer.Codec = f.codec
 		// Raw logs and examples have no receive clock.
 		w.detector.SetTimed(false)
