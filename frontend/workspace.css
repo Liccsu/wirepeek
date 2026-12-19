@@ -487,3 +487,4 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #timelineStats { max-height: 15vh; font-size: .8125rem; line-height: 1.6 }
 #timelineRows { height: 50vh; background: var(--canvas); border-radius: var(--radius); padding: 12px; font: .8125rem/1.65 var(--mono) }
 #timelineHex[aria-pressed=true] { background: var(--fill); color: var(--on-fill) }
+#timelineMessage { overflow-wrap: anywhere; font-size: .8125rem }

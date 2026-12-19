@@ -116,6 +116,8 @@ func (t *Terminal) SendChannel(ctx context.Context, id, connection uint64, text,
 }
 
 type desktopTimeline struct {
+	Schema string          `json:"schema"`
+	ID     uint64          `json:"id"`
 	Tabs   []channelInfo   `json:"tabs"`
 	Sample engine.Timeline `json:"sample"`
 }
@@ -135,5 +137,5 @@ func (t *Terminal) ChannelTimeline() (desktopTimeline, error) {
 	if err != nil {
 		return desktopTimeline{}, err
 	}
-	return desktopTimeline{Tabs: tabs, Sample: sample}, nil
+	return t.archive.freeze(desktopTimeline{Tabs: tabs, Sample: sample})
 }

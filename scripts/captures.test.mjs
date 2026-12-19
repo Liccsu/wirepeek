@@ -1171,3 +1171,33 @@ test('frozen timeline keeps server ordering, loss and excluded rows without mixi
     assert.deepEqual(calls,['Terminal.ChannelTimeline','Terminal.ChannelTimeline']);
   } finally { $('channelDialog').close(); }
 });
+
+test('timeline export transmits only the frozen ID, serializes dialogs and releases closed data', async t => {
+  const pending = Promise.withResolvers(), calls = [];
+  let seq = 80;
+  t.mock.method(window.mygo,'call',async(method,...args)=>{
+    if (method==='Terminal.ChannelList') return [{id:13,kind:'tcp',address:'localhost:1'}];
+    if (method==='Terminal.PollChannels') return {id:args[0],primary:{status:{}},secondary:{status:{}}};
+    if (method==='Terminal.ChannelTimeline') return {id:++seq,tabs:[],sample:{Channels:[{Lines:null}],Order:null}};
+    calls.push([method,...args]);
+    if (method==='Terminal.ExportTimeline') return pending.promise;
+    if (method!=='Terminal.ReleaseTimeline') throw Error(method);
+  });
+  await $('openChannels').click();
+  try {
+    await $('freezeChannels').click();
+    const saving = $('timelineExport').click();
+    $('timelineExport').click();
+    $('timelineDialog').close();
+    await $('freezeChannels').click();
+    await $('timelineDialog').events.close(); // prior close dispatched after reopening
+    assert.deepEqual(calls.at(-1),['Terminal.ReleaseTimeline',81]);
+    assert.equal($('timelineExport').disabled,false);
+    assert.match($('timelineRows').textContent,/暂无/);
+    pending.resolve('/private/path');
+    await saving;
+    assert.equal($('timelineMessage').textContent,'');
+    assert.deepEqual(calls,[['Terminal.ExportTimeline',81],['Terminal.ReleaseTimeline',81]]);
+  } finally { $('timelineDialog').close(); $('channelDialog').close(); }
+  assert.deepEqual(calls.at(-1),['Terminal.ReleaseTimeline',82]);
+});
