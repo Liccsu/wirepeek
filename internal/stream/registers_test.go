@@ -129,3 +129,30 @@ func TestBuildIDFragmentLifetime(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceIDOnTriggerOnly(t *testing.T) {
+	const id = "0123456789abcdefABCDEF00"
+	const field = "DEVICE_ID=" + id
+	c := Capture{Before: 1, TriggerID: 2, Lines: []Line{MakeLine(1, []byte(field+"\n"), false), {}, MakeLine(3, []byte(field+"\n"), false)}}
+	for _, text := range []string{"HardFault", "GNU_BUILD_ID=" + id, "X" + field, field + " " + field, field + " DEVICE_ID=", field + "1", field + "!", "DEVICE_ID=00000000", "DEVICE_ID=012345", "DEVICE_ID=" + strings.Repeat("f", 130)} {
+		c.Lines[1] = MakeLine(2, []byte(text+"\n"), false)
+		if got := c.TriggerDeviceID(); got != "" {
+			t.Errorf("%q = %q", text, got)
+		}
+	}
+	c.Lines[1] = MakeLine(2, []byte("HardFault "+field+" GNU_BUILD_ID=ff00112233445566\r\n"), false)
+	if c.TriggerDeviceID() != strings.ToLower(id) || c.TriggerBuildID() != "ff00112233445566" {
+		t.Fatal(c)
+	}
+	for _, change := range []func(*Capture){
+		func(x *Capture) { x.triggerContinued = true }, func(x *Capture) { x.Before = -1 }, func(x *Capture) { x.TriggerID = 1 },
+		func(x *Capture) { x.Lines[1].Gap = 1 }, func(x *Capture) { x.Lines[0].Continued = true }, func(x *Capture) { x.Lines[1].Continued = true }, func(x *Capture) { x.Lines[1].Hex = "0d" },
+	} {
+		x := c
+		x.Lines = append([]Line(nil), c.Lines...)
+		change(&x)
+		if x.TriggerDeviceID() != "" {
+			t.Fatal("ambiguous device line")
+		}
+	}
+}

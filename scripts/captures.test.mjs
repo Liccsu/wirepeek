@@ -742,3 +742,56 @@ test('editor action passes only capture, digest and candidate, and serializes di
   await editor.click();
   assert.equal(opened.length, 1);
 });
+
+test('device evidence stays local, rejects partial IDs and clears on pending selection', async () => {
+  const a = capture(174), b = capture(175);
+  a.triggerDeviceId = '0123456789abcdef';
+  a.metadata = {transport:'file'};
+  b.metadata = {transport:'serial', endpoint:'COM3', probe_serial:'0123456789abcdef'};
+  await publish(a,b);
+  await select(174);
+  const input = $('expectedDevice'), result = $('deviceComparison');
+  assert.equal($('deviceEvidence').hidden, false);
+  assert.match($('deviceContext').textContent, /文件.*101/);
+  calls.length = 0;
+  for (const [value, want] of [['0123456',/完整/],['0123456789ABCDEF',/一致.*未核验/],['0123456789abcdef00',/不一致/],['0123456789abcdee',/不一致/],['',/^$/]]) {
+    input.value = value;
+    input.events.input();
+    assert.match(result.textContent, want);
+  }
+  assert.deepEqual(calls, []);
+  input.value = a.triggerDeviceId;
+  input.events.input();
+  const slow = Promise.withResolvers();
+  captures.set(175, slow.promise);
+  const pending = select(175);
+  assert.equal(input.value, '');
+  assert.equal(result.textContent, '');
+  slow.resolve(b);
+  await pending;
+  assert.equal($('deviceEvidence').hidden, true);
+  await select(174);
+  input.value = a.triggerDeviceId;
+  input.events.input();
+  await publish();
+  assert.equal(input.value, '');
+});
+
+test('clearing the capture list invalidates a delayed device comparison', async () => {
+  const a = capture(176), b = capture(177);
+  a.triggerDeviceId = b.triggerDeviceId = 'abcdef12';
+  await publish(a, b);
+  await select(176);
+  const slow = Promise.withResolvers();
+  captures.set(177, slow.promise);
+  const pending = select(177);
+  await publish();
+  slow.resolve(b);
+  await pending;
+  assert.equal($('captureDetail').hidden, true);
+  assert.equal($('deviceEvidence').hidden, true);
+  assert.equal($('captureBlank').hidden, false);
+  await publish(a);
+  assert.equal($('captureDetail').hidden, false);
+  assert.equal($('expectedDevice').value, '');
+});

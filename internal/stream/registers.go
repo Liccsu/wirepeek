@@ -52,6 +52,16 @@ func (c Capture) WithRegisterHints() Capture {
 // TriggerBuildID accepts only an explicit token on the complete trigger line.
 // Do not borrow IDs from boot messages, adjacent faults or previous sessions.
 func (c Capture) TriggerBuildID() string {
+	return c.triggerHexID("GNU_BUILD_ID=", 16)
+}
+
+// TriggerDeviceID reports log evidence only. A probe, USB adapter or network
+// endpoint cannot establish the identity of the board that generated a line.
+func (c Capture) TriggerDeviceID() string {
+	return c.triggerHexID("DEVICE_ID=", 8)
+}
+
+func (c Capture) triggerHexID(prefix string, minimum int) string {
 	if c.Before < 0 || c.Before >= len(c.Lines) || c.triggerContinued {
 		return ""
 	}
@@ -62,11 +72,11 @@ func (c Capture) TriggerBuildID() string {
 	}
 	var id string
 	for field := range strings.FieldsSeq(l.Text) {
-		raw, ok := strings.CutPrefix(field, "GNU_BUILD_ID=")
+		raw, ok := strings.CutPrefix(field, prefix)
 		if !ok {
 			continue
 		}
-		if id != "" || len(raw) < 16 || len(raw) > 128 || len(raw)%2 != 0 || strings.Trim(raw, "0") == "" {
+		if id != "" || len(raw) < minimum || len(raw) > 128 || len(raw)%2 != 0 || strings.Trim(raw, "0") == "" {
 			return ""
 		}
 		for _, ch := range raw {

@@ -207,6 +207,24 @@ function showRegisters(c, isNew, firmware) {
   updateAnnotationActions();
 }
 
+function clearDeviceCheck() {
+  $('expectedDevice').value = '';
+  text('deviceComparison', '');
+  $('deviceEvidence').open = false;
+}
+
+function compareDevice() {
+  const expected = $('expectedDevice').value.trim();
+  const observed = detail?.triggerDeviceId;
+  if (!observed || detail.id !== selected || !expected) return text('deviceComparison', '');
+  if (!/^(?:[0-9a-fA-F]{2}){4,64}$/.test(expected) || /^0+$/.test(expected)) {
+    return text('deviceComparison', '请输入完整的非全零十六进制标识，不加 0x');
+  }
+  text('deviceComparison', expected.toLowerCase() === observed
+    ? '与触发行一致，设备身份仍未核验'
+    : '与触发行不一致，请核对日志来源和目标板');
+}
+
 function show(c) {
   const isNew = detail?.id !== c.id;
   detail = c;
@@ -217,6 +235,10 @@ function show(c) {
     { serial: '串口', 'tcp-client': 'TCP', 'tcp-server': 'TCP 监听', file: '文件', rtt: 'RTT' }[
       meta.transport
     ] || '';
+  $('deviceEvidence').hidden = !c.triggerDeviceId;
+  text('deviceContext', c.triggerDeviceId
+    ? `${source || '日志'} · 第 ${c.triggerId} 行自报标识，仅在本页比对，不探测设备。` : '');
+  compareDevice();
   const imported = meta.imported_at ? ` · 导入时间 ${time(meta.imported_at)}` : '';
   text('captureMeta', `${source} · ${meta.endpoint || ''}${imported}`);
   $('captureMeta').title = Object.entries(meta)
@@ -272,6 +294,7 @@ function movePage(step) {
   reading.remember();
 }
 function select(id) {
+  if (detail?.id !== id) clearDeviceCheck();
   selected = id;
   updateAnnotationActions();
   $('captureList').value = String(id);
@@ -313,7 +336,21 @@ export function updateCaptures(captures) {
   current = captures;
   text('captureCount', captures.length);
   $('captures').classList.toggle('has-alert', !!captures.length);
-  if (!captures.length) return;
+  if (!captures.length) {
+    ++request;
+    detail = undefined;
+    selectedKey = resolvedHash = '';
+    lastSeen = 0;
+    sourceButtons = [];
+    select(0);
+    $('captureList').replaceChildren();
+    $('registerList').replaceChildren();
+    $('snapshot').replaceChildren();
+    $('deviceEvidence').hidden = true;
+    $('captureDetail').hidden = true;
+    $('captureBlank').hidden = false;
+    return;
+  }
   const latest = captures.at(-1).id;
   if (!lastSeen) panel('right', true);
   const following = selected === lastSeen && pressed('follow') && !document.querySelector('dialog[open]');
@@ -328,6 +365,7 @@ export function updateCaptures(captures) {
 
 export function initCaptures(defaults) {
   displayRules();
+  on('expectedDevice', 'input', compareDevice);
   click('resolveFirmware', resolveFirmware);
   click('exportAnnotations', exportAnnotations);
   document.addEventListener('settingschange', displayRules);

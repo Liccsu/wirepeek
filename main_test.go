@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -88,4 +90,38 @@ func TestCorruptWorkspaceStaysUntouched(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || string(data) != "{" {
 		t.Fatal("configuration overwritten", err)
 	}
+}
+
+func TestDeviceEvidenceOnlyOnDesktop(t *testing.T) {
+	app := Terminal{core: engine.New()}
+	defer app.core.Close()
+	const line = "HardFault DEVICE_ID=1234ABCD PC=0x08001234"
+	if err := app.core.ImportExample([]byte(line + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if app.Poll(0, 0, 0, false).Status.State != "DISCONNECTED" {
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		c, err := app.Capture(1)
+		if err != nil || c.DeviceID != "1234abcd" || c.Lines[c.Before].Text != line || c.Metadata["transport"] != "file" {
+			t.Fatal(c, err)
+		}
+		detail, err := json.Marshal(c)
+		if err != nil || !bytes.Contains(detail, []byte(`"triggerDeviceId":"1234abcd"`)) || !bytes.Contains(detail, []byte(`"triggerId":1`)) {
+			t.Fatal(string(detail), err)
+		}
+		original, err := app.core.Capture(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evidence, err := json.Marshal(original)
+		if err != nil || bytes.Contains(evidence, []byte("triggerDeviceId")) || !bytes.Contains(evidence, []byte(line)) {
+			t.Fatal(string(evidence), err)
+		}
+		return
+	}
+	t.Fatal("offline import timed out")
 }
