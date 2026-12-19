@@ -202,3 +202,22 @@ func TestNoExternallySuppliedDebugger(t *testing.T) {
 	f.fail("connect", fields{"kind": "tcp-client"}, "host:port")
 	f.fail("connect", fields{"kind": "serial", "port": "", "baud": 9600}, "serial port")
 }
+
+func TestIndependentSendEncoding(t *testing.T) {
+	l := listen(t)
+	f := start(t, options(t))
+	link := fields{"kind": "tcp-client", "address": l.Addr().String(), "receiveEncoding": "gbk"}
+	f.call("save_profile", fields{"name": "tx", "config": link, "mode": "gb18030", "ending": "raw"})
+	f.call("connect", fields{"profile": "tx"})
+	conn := accept(t, l)
+	f.fail("send", fields{"mode": "gbk", "data": "🧪", "ending": "lf"}, "sent 0 bytes")
+	for _, v := range []struct{ mode, data, want string }{
+		{"ascii", "中", "中"}, {"gbk", "中", "\xd6\xd0"}, {"gb18030", "🧪", "\x95\x30\xe2\x38"}, {"hex", "FF 00", "\xff\x00"},
+	} {
+		f.call("send", fields{"mode": v.mode, "data": v.data, "ending": "raw"})
+		b := make([]byte, len(v.want))
+		if _, err := io.ReadFull(conn, b); err != nil || string(b) != v.want {
+			t.Fatalf("%s got %x: %v", v.mode, b, err)
+		}
+	}
+}

@@ -9,7 +9,7 @@ import (
 
 type SendInput struct {
 	Data   string `json:"data" jsonschema:"UTF-8 text or hexadecimal byte pairs. At most 65536 input bytes."`
-	Mode   string `json:"mode" jsonschema:"ascii or hex"`
+	Mode   string `json:"mode" jsonschema:"ascii (UTF-8), gbk, gb18030 or hex"`
 	Ending string `json:"ending" jsonschema:"raw, lf or crlf"`
 }
 type Pattern struct {

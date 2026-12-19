@@ -192,6 +192,12 @@ type SendPreview struct {
 	Hex   string `json:"hex"`
 }
 
+// SendLength returns the encoded size before CRC without formatting a large HEX preview.
+func (t *Terminal) SendLength(text, mode, ending string) (int, error) {
+	b, err := stream.Encode(text, mode, ending)
+	return len(b), err
+}
+
 // PreviewSend uses the wire encoder without acquiring a link or writing.
 func (t *Terminal) PreviewSend(text, mode, ending string) (SendPreview, error) {
 	return previewBytes(text, mode, ending, nil)

@@ -363,6 +363,7 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
 #previewHex { max-height: 50vh; overflow: auto; margin-top: 12px; background: var(--surface); padding: 12px; border-radius: 8px }
 #sendText:invalid + #sendSize { color: var(--error) }
 #sendMode, #ending { width: calc(2.25rem + 35px); padding-inline: 9px 20px; box-shadow: none; border-color: transparent; background-color: transparent; background-position: right 7px center }
+#sendMode { width: calc(4.25rem + 35px); font: .8125rem var(--mono) }
 #sendMode:hover, #ending:hover { background-color: var(--hover) }
 #ending { font: .8125rem var(--mono) }
 #sendButton { padding-inline: 12px; border-radius: 11px }

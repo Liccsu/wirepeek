@@ -35,6 +35,22 @@ function fill(c) {
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
 }
+const modeLabel = (mode) => mode === 'ascii' ? 'UTF-8' : mode.toUpperCase();
+// At most one measurement in flight. On completion, measure only the
+// current draft. A delayed answer must never initiate a write.
+let measuring = false, measured = null, wasHex = false;
+async function measure(c) {
+  measuring = true;
+  try {
+    const length = await call('SendLength', c.data, c.mode, c.ending);
+    if (same(c, command())) measured = { command: c, length };
+  } catch (err) {
+    if (same(c, command())) measured = { command: c, error: String(err?.message || err) };
+  } finally {
+    measuring = false;
+    updateSize();
+  }
+}
 function updateSize() {
   const c = command();
   if (previewDraft && !same(c, previewDraft)) {
@@ -45,22 +61,29 @@ function updateSize() {
     text('previewSummary', '内容或格式已变化，请重新预览。');
   }
   const binary = c.mode === 'hex';
+  wasHex = binary;
   const bytes = new TextEncoder().encode(c.data).length;
   // Go unicode.IsSpace includes NEL and excludes the byte order mark.
   const raw = binary ? c.data.replace(/\p{White_Space}/gu, '') : '';
-  const length = (binary ? raw.length / 2 : bytes) + { raw: 0, lf: 1, crlf: 2 }[c.ending];
+  const legacy = c.mode === 'gbk' || c.mode === 'gb18030';
+  if (!same(measured?.command, c)) measured = null;
+  const transcode = legacy && bytes <= 65536 && /[^\x00-\x7f]/.test(c.data);
+  const pending = transcode && !measured;
+  const length = transcode ? measured?.length : (binary ? raw.length / 2 : bytes) + { raw: 0, lf: 1, crlf: 2 }[c.ending];
   const end = crc?.end ?? length;
   const error = bytes > 65536 ? '超过 64 KiB'
+    : measured?.error ? '编码失败'
     : binary && !/^(?:[a-f0-9]{2})*$/i.test(raw) ? 'HEX 格式错误'
-      : !length ? '内容为空'
-        : crc && (crc.start >= end || end > length) ? 'CRC 范围越界' : '';
+      : length === 0 ? '内容为空'
+        : !pending && crc && (crc.start >= end || end > length) ? 'CRC 范围越界' : '';
   input.placeholder = binary ? '00 FF 41' : '发送内容';
-  text('sendSize', error || `${length + (crc ? 2 : 0)} B`);
+  text('sendSize', pending ? '计算中' : error || `${length + (crc ? 2 : 0)} B`);
   $('crcButton').setAttribute('aria-pressed', String(!!crc));
   $('crcButton').title = crcLabel(crc) || '设置 CRC16-Modbus';
-  text('crcHint', Number.isInteger(length) ? `当前帧校验前共 ${length} B。点击发送栏的字节数可预览结果。` : '请先核对 HEX 输入。');
+  text('crcHint', pending ? '正在计算编码后的字节数…' : measured?.error || (Number.isInteger(length) ? `当前帧校验前共 ${length} B。点击发送栏的字节数可预览结果。` : '请先核对 HEX 输入。'));
   $('sendSize').disabled = previewing || !!error;
-  input.setCustomValidity(error);
+  input.setCustomValidity(measured?.error || error);
+  if (pending && !measuring) void measure(c);
   return !error;
 }
 async function preview() {
@@ -86,7 +109,7 @@ async function preview() {
     const result = await invoke('PreviewSend', c);
     if (!dialog.open || previewDraft !== c) return;
     previewBytes = result.bytes;
-    const mode = c.mode === 'hex' ? 'HEX' : 'UTF-8';
+    const mode = modeLabel(c.mode);
     const check = c.crc ? ` · ${crcLabel(c.crc)} · 校验值 ${result.hex.slice(-5)}` : '';
     text('previewSummary', `${mode} · ${c.ending.toUpperCase()} · ${result.bytes} B${check} · 仅预览，未发送`);
     text('previewHex', result.hex);
@@ -144,7 +167,7 @@ function showCommands() {
     const entry = element('button');
     entry.append(
       element('code', item.data || '空行'),
-      element('span', `${item.mode === 'hex' ? 'HEX' : '文本'} · ${item.ending.toUpperCase()}${item.crc ? ' · ' + crcLabel(item.crc) : ''}`, 'muted')
+      element('span', `${modeLabel(item.mode)} · ${item.ending.toUpperCase()}${item.crc ? ' · ' + crcLabel(item.crc) : ''}`, 'muted')
     );
     entry.onclick = () => {
       if (index === history.length) draft = command();
@@ -400,7 +423,8 @@ export function initSend() {
     text('previewHex', '');
   });
   on('sendMode', 'change', () => {
-    $('ending').value = $('sendMode').value === 'hex' ? 'raw' : 'lf';
+    const hex = $('sendMode').value === 'hex';
+    if (hex !== wasHex) $('ending').value = hex ? 'raw' : 'lf';
     updateSize();
   });
   on('ending', 'change', updateSize);

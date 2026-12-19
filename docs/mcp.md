@@ -110,7 +110,7 @@ Linux 上，桌面刷新串口和 MCP `list_ports` 只读取 `/dev` 的目录信
 - `connect` 的内联参数或 `save_profile.config` 可传 `receiveEncoding`，值为 `utf-8`（默认）、`gbk` 或 `gb18030`。按名称连接时沿用方案值。文本搜索、等待和故障规则使用接收编码，跨游标字符不计入新回复。HEX、录制和游标均按原始字节。接收编码不会改变发送内容。
 - `connect` 的内联参数或 `save_profile.config` 可传 `"timedCapture":true`，实时捕获改用主机接收时刻前 2 秒、后 1 秒。省略或为 false 时按 100 + 1 + 30 行。按名称连接时沿用方案值，重连保持原模式。导入文件和示例总是用行数。历史快照保留生成时的模式和编号。
 - `connect` 等到 `CONNECTED` 或 `LISTENING`，默认 12 秒。服务端要继续调用 `wait_for_state` 等待 `CONNECTED`。连接失败可检查 `status.error` 和 `status.retryAt`，后者为 Unix 毫秒。已有活动链路返回 `LINK_BUSY`。
-- `send` 与 `send_and_wait` 均显式指定 `mode` 和 `ending`。`ascii` 发送 UTF-8，`hex` 使用完整字节对，`raw` 不追加字节。`send` 返回写入字节数和发送前的 RX 游标。`send_and_wait` 只写一次，等待期间拒绝其他发送。
+- `send` 与 `send_and_wait` 均显式指定 `mode` 和 `ending`。`ascii` 发送 UTF-8，`gbk` 和 `gb18030` 按指定编码发送文本，无法表示的字符在写入前报错。文本输入和转码后各限 65536 字节，另加行尾。`hex` 使用完整字节对，`raw` 不追加字节。`send` 返回写入字节数和发送前的 RX 游标。`send_and_wait` 只写一次，等待期间拒绝其他发送。
 - `wait_for_log` 不传游标时包含历史日志。等待新响应请传 `send.cursor` 或 `mark_log.cursor`，包含未换行行内的字节位置。文本和正则逐行匹配，默认忽略大小写。`completeOnly:true` 排除未结束的尾行。Hex 可跨换行和分包匹配，如 `{"text":"FE 0A 00 FF","hex":true}`。Hex 结果游标停在最后一个匹配字节之后，可继续读取同一批次中的下一帧。游标只在当前实例和连续数据范围内有效。
 - 等待默认 5 秒，可设 `timeoutMs` 为 1–120000。`WAIT_TIMEOUT` 只说明未拿到预期结果。取消等待不会撤回已发字节或自动停机。先查状态与日志，避免重发有副作用的指令。`CURSOR_EXPIRED` 表示清空、淘汰、重连、目标复位或数据缺口使连续性无法保证。
 - `wait_for_capture` 默认等到窗口结束。`onTrigger:true` 立即返回触发信息。`requireComplete:true` 严格检查 100 + 1 + 30 行，截断时报告 `CAPTURE_TRUNCATED`。两者互斥。时长快照即使碰巧达到这些行数，也不满足严格行数检查。按时长验收时保留默认等待方式，核对 `timed`、`complete`、`beforeReason` 及 `reason`。设备宕机后没有新输出时，可先获取触发证据，断开链路后再读截断原因。
@@ -141,7 +141,7 @@ Linux 上，桌面刷新串口和 MCP `list_ports` 只读取 `/dev` 的目录信
 
 `update_settings` 只修改传入字段。`{"rules":[{"name":"ADC","pattern":"ADC timeout"}],"highlights":["WARN","/ADC[0-9]+/"]}` 替换规则与高亮。`{"restoreRules":true}` 恢复默认触发器。改变规则会截断正在采集的窗口。
 
-`set_view` 支持 `{"search":{"text":"^HardFault","regex":true}}`、`{"lineId":121}`、`{"captureId":1,"format":"hex"}` 和 `{"follow":true}`。还可修改 `connections`、`inspector`、`sendMode`、`ending`。响应返回实际面板、匹配数和定位行。发送栏格式不会自动向设备写入数据。
+`set_view` 支持 `{"search":{"text":"^HardFault","regex":true}}`、`{"lineId":121}`、`{"captureId":1,"format":"hex"}` 和 `{"follow":true}`。还可修改 `connections`、`inspector`、`sendMode`、`ending`。响应返回实际面板、匹配数和定位行。`sendMode` 与发送的 `mode` 取值相同，接收视图 `format` 仍限 `ascii` 或 `hex`。发送栏格式不会自动向设备写入数据。
 
 ## 权限范围
 
