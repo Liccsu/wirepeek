@@ -56,6 +56,10 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 [示例](../examples/mcp_harness.py) 仅依赖 Python 3.9+ 标准库。每次运行创建新目录，启动本机 TCP 回环，先注入旧回复，再检查 CRLF、分包 UTF-8 和跨 LF 的二进制匹配。脚本验证前 100 行、触发行和后 30 行，核对 `rx.raw`、`fault.json` 与回放结果。任一断言失败返回非零退出码。演练比内置示例多 4 行，触发行从 121 移到 125。
 
+每轮在独立目录新建 `result.json`，与标准输出的 JSON 一致。成功时记录接收字节、SHA-256、触发行及行数。失败时返回非零退出码，按 `stage`、`error` 查找失败阶段和异常类别。若清理进程时又出错，`cleanupError` 单列后续错误。脚本不主动重试，不把异常原文或完整回复写到报告。
+
+如果无法建立目录，标准输出中的 `artifacts` 为 `null`。若结果文件已存在或写入失败，以标准输出的 `reportError` 为准，不覆盖原文件。失败目录中的 RAW、索引与快照可能不完整。报告含本机路径，分享前请检查。源码目录可运行 `python -B -m unittest discover -s scripts` 验证失败分支。
+
 ## 编排一次设备测试
 
 客户端用 `tools/list` 读取本次权限下的工具及参数。下列各行是独立的 `tools/call` 参数，设备地址和命令仅为格式示例。先确认台架允许发送。录制文件和快照名需在每次运行时唯一。

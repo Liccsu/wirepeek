@@ -72,19 +72,31 @@ class Client:
 
 
 @contextmanager
-def session(command):
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        try:
-            yield Client(proc)
-        finally:
-            proc.stdin.close()
+def session(command, progress):
+    primary = None
+    try:
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+                yield Client(proc)
+            except Exception as exc:
+                primary = exc
                 raise
-        check(proc.returncode == 0, f"wirepeek exit {proc.returncode}")
+            finally:
+                try:
+                    proc.stdin.close()
+                finally:
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                        raise
+            check(proc.returncode == 0, f"wirepeek exit {proc.returncode}")
+    except Exception as exc:
+        if primary is not None and primary is not exc:
+            progress["cleanupError"] = type(exc).__name__
+            raise primary from None
+        raise
 
 
 def receive(peer, expected):
@@ -108,50 +120,64 @@ def respond(peer, trace):
     return reply + binary + trace
 
 
-def exercise(client, listener, root):
+def exercise(client, listener, root, progress):
     call = client.call
+    progress["stage"] = "discovery"
     names = {t["name"] for t in client.request("tools/list", {})["tools"]}
     check({"connect", "send_and_wait", "wait_for_capture", "export_capture"} <= names, names)
     status = call("get_connection_status")
     check(status["status"]["state"] == "DISCONNECTED" and not status["desktop"], status)
     address = "127.0.0.1:" + str(listener.getsockname()[1])
+    progress["stage"] = "settings"
     call("update_settings", highlights=["READY", "/HardFault/"])
+    progress["stage"] = "record"
     call("start_recording", name="rx.raw")
+    progress["stage"] = "connect"
     call("connect", kind="tcp-client", address=address)
     baseline = call("list_captures")["lastId"]
     peer, _ = listener.accept()
     with peer, ThreadPoolExecutor(max_workers=1) as pool:
         peer.settimeout(8)
+        progress["stage"] = "baseline"
         old = b"READY stale\n"
         peer.sendall(old)
         call("wait_for_log", text="READY stale", completeOnly=True)
+        progress["stage"] = "fixture"
         trace = Path(__file__).with_name("uart-fault.txt").read_bytes()
         received = pool.submit(respond, peer, trace)
+        progress["stage"] = "text_exchange"
         exchange = call("send_and_wait", data="status", mode="ascii", ending="crlf",
                         expect={"text": "READY", "completeOnly": True, "timeoutMs": 3000})
         check(exchange["match"]["line"]["text"] == "READY 测试", exchange)
+        progress["stage"] = "binary_exchange"
         sent = call("send", data="00 ff 01", mode="hex", ending="raw")
         match = call("wait_for_log", text="FE 0A 00 FF", hex=True, cursor=sent["cursor"])
         check(match["matchedHex"] == "fe0a00ff", match)
         trailer = call("wait_for_log", text="0D 0A", hex=True, cursor=match["cursor"])
         check(trailer["line"]["id"] == match["line"]["id"], trailer)
+        progress["stage"] = "capture"
         fault = call("wait_for_capture", afterId=baseline, rule="HardFault", requireComplete=True)
         check((fault["before"], fault["after"]) == (100, 30), fault)
         expected = old + received.result(timeout=5)
+    progress["stage"] = "disconnect"
     closed = call("wait_for_state", state="DISCONNECTED")
     check(closed["status"]["error"], "missing TCP EOF")
+    progress["stage"] = "verify_rx"
     recording = call("stop_recording")
     check(recording["bytes"] == len(expected) and not recording["dropped"], recording)
     check((root / "rx.raw").read_bytes() == expected, "RX file differs from wire data")
+    progress["stage"] = "verify_capture"
     detail = call("get_capture", id=fault["id"], includeHex=True)
     capture = detail["capture"]
     check(detail["total"] == 131 and capture["lines"][100]["id"] == fault["triggerId"], fault)
     check(capture["metadata"]["transport"] == "tcp-client", capture["metadata"])
     evidence = call("get_evidence", id=fault["id"])["evidence"]
     check("0x08001234" in evidence, "missing PC")
+    progress["stage"] = "export"
     call("export_capture", id=fault["id"], name="fault.json")
     exported = json.loads((root / "fault.json").read_bytes())
     check(exported == capture, "exported snapshot mismatch")
+    progress["stage"] = "replay"
     call("clear_logs")
     call("open_log", name="rx.raw")
     replay = call("wait_for_capture", afterId=fault["id"], requireComplete=True)
@@ -167,17 +193,39 @@ def main():
     parser.add_argument("--wirepeek", default="wirepeek", help="wirepeek executable")
     parser.add_argument("--output", type=Path, help="parent directory for a new run directory")
     args = parser.parse_args()
-    if args.output:
-        args.output.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="wirepeek-", dir=args.output)).resolve()
-    with socket.socket() as listener:
-        listener.settimeout(8)
-        listener.bind(("127.0.0.1", 0))
-        listener.listen(1)
-        with session([args.wirepeek, "mcp", "--root", str(root)]) as client:
-            result = exercise(client, listener, root)
+    root = None
+    progress = {"stage": "output"}
+    try:
+        if args.output:
+            args.output.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(prefix="wirepeek-", dir=args.output)).resolve()
+        progress["stage"] = "listener"
+        with socket.socket() as listener:
+            listener.settimeout(8)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            progress["stage"] = "startup"
+            with session([args.wirepeek, "mcp", "--root", str(root)], progress) as client:
+                result = exercise(client, listener, root, progress)
+                progress["stage"] = "shutdown"
+    except Exception as exc:
+        # Replies and assertion messages can contain complete captures. Only
+        # report our own phase and exception type, never the exception text.
+        result = {"result": "FAIL", **progress, "error": type(exc).__name__,
+                  "artifacts": str(root) if root is not None else None}
+
+    if root is not None:
+        try:
+            with (root / "result.json").open("x", encoding="utf-8") as report:
+                print(json.dumps(result), file=report)
+        except OSError as exc:
+            # Never replace existing evidence or mask an earlier failure.
+            if result["result"] == "PASS":
+                result = {"result": "FAIL", "stage": "report", "artifacts": str(root)}
+            result["reportError"] = type(exc).__name__
     print(json.dumps(result))
+    return 0 if result["result"] == "PASS" else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
