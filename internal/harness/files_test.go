@@ -156,13 +156,16 @@ func TestRegisterHintsInCaptureAndExport(t *testing.T) {
 	if !ok || len(hints) != 4 || hints[0].(fields)["lineId"] != float64(121) || hints[0].(fields)["value"] != "0x08001234" {
 		t.Fatal(hints)
 	}
+	if hints[1].(fields)["cortexM4"].(fields)["bfarValidBit"] != true || hints[2].(fields)["cortexM4"] != nil {
+		t.Fatal(hints)
+	}
 	f.call("export_capture", fields{"id": 1, "name": "hints.json"})
 	b, err := os.ReadFile(filepath.Join(o.Root, "hints.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var c stream.Capture
-	if err := json.Unmarshal(b, &c); err != nil || len(c.RegisterHints) != 4 || len(c.Lines) != 131 || c.Lines[100].Hex == "" || c.RegisterHints[3].Name != "LR" {
+	if err := json.Unmarshal(b, &c); err != nil || len(c.RegisterHints) != 4 || len(c.Lines) != 131 || c.Lines[100].Hex == "" || c.RegisterHints[3].Name != "LR" || c.RegisterHints[1].CortexM4 == nil || !c.RegisterHints[1].CortexM4.BFARValidBit {
 		t.Fatal(err, c.RegisterHints)
 	}
 }
