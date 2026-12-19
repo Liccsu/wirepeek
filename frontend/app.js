@@ -5,6 +5,7 @@ import { connectionStatus, initConnections, toggleConnection } from './connectio
 import { initTerminal, pollRequest, resume, updateEmpty, updateFrame, updateRecorder } from './terminal.js';
 import { initCaptures, updateCaptures } from './captures.js';
 import { initSend, sendStatus, stopQueries } from './send.js';
+import { initPalette } from './palette.js';
 
 const samples = [];
 let active = false;
@@ -79,6 +80,12 @@ async function poll() {
   setTimeout(poll, delay);
 }
 
+function focusSearch() {
+  if ($('filter').disabled) resume();
+  $('filter').focus();
+  $('filter').select();
+}
+
 function keyboard(e) {
   if (e.isComposing || e.repeat || document.querySelector('dialog[open]')) return;
   if (e.key === 'F1') {
@@ -91,11 +98,8 @@ function keyboard(e) {
     Enter: toggleConnection,
     Space: () => $('pause').click(),
     KeyL: () => $('clear').click(),
-    KeyF: () => {
-      if ($('filter').disabled) resume();
-      $('filter').focus();
-      $('filter').select();
-    },
+    KeyF: focusSearch,
+    KeyK: () => $('palette').click(),
     KeyR: () => $('record').click(),
     KeyO: () => $('openLog').click(),
     Comma: () => $('viewSettings').click(),
@@ -114,6 +118,7 @@ async function start() {
   initUI(startup);
   initPanels();
   initTerminal();
+  initPalette(focusSearch);
   initSend();
   initCaptures(startup.defaults);
   initConnections(startup);

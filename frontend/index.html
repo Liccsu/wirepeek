@@ -25,6 +25,7 @@
     </div>
     <div class="window-tools">
       <button class="subtle" id="mcpButton" title="MCP 共享" aria-label="MCP 共享" aria-haspopup="dialog" data-mode="off"><i></i>MCP</button>
+      <button class="icon" id="palette" data-icon="terminal" title="命令面板  Ctrl+K" aria-label="命令面板" aria-haspopup="dialog"></button>
       <button class="icon" data-icon="keyboard" id="shortcuts" aria-label="快捷键" title="快捷键  F1"></button>
       <button class="icon" data-icon="sun" id="theme" aria-label="切换配色" title="切换配色"></button>
     </div>
@@ -443,9 +444,18 @@
     <textarea id="highlightText" rows="7" placeholder="timeout&#10;/ADC[0-9]+/" spellcheck="false" aria-label="高亮规则" autofocus></textarea>
     <div class="actions"><button data-close>取消</button><button id="saveHighlight" class="primary">应用</button></div>
   </dialog>
+  <dialog id="paletteDialog" aria-labelledby="paletteHeading">
+    <div class="between"><h2 id="paletteHeading">命令面板</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
+    <input type="search" id="paletteQuery" role="combobox" aria-controls="paletteList" aria-expanded="true" aria-autocomplete="list"
+      placeholder="搜索界面操作" aria-label="搜索界面操作" maxlength="80" autocomplete="off" spellcheck="false" autofocus>
+    <div role="listbox" id="paletteList" aria-label="可用操作"></div>
+    <p id="paletteEmpty" class="hint" role="status" hidden>没有匹配的操作</p>
+    <p class="hint">↑ ↓ 选择　Enter 执行　Esc 关闭</p>
+  </dialog>
   <dialog id="shortcutDialog" aria-labelledby="shortcutHeading">
     <div class="between"><h2 id="shortcutHeading">快捷键</h2><button class="icon" data-close data-icon="x" aria-label="关闭"></button></div>
     <dl>
+      <dt>命令面板</dt><dd><kbd>Ctrl K</kbd></dd>
       <dt>连接或断开</dt><dd><kbd>Ctrl Enter</kbd></dd>
       <dt>打开本地日志</dt><dd><kbd>Ctrl O</kbd></dd>
       <dt>录制或停止</dt><dd><kbd>Ctrl R</kbd></dd>

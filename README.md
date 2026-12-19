@@ -91,6 +91,7 @@ python .\examples\mcp_harness.py --wirepeek .\wirepeek.exe
 
 | 快捷键 | 操作 |
 | --- | --- |
+| `Ctrl+K` | 打开命令面板，输入中文或英文关键词，用方向键选择，Enter 执行界面操作，Esc 关闭 |
 | `Ctrl+Enter` / `Ctrl+Space` | 连接或断开 / 暂停或恢复显示 |
 | `Ctrl+O` / `Ctrl+R` | 打开日志 / 开始或停止录制 |
 | `Ctrl+F` / `F3` / `Shift+F3` | 搜索 / 下一条匹配 / 上一条匹配。选中后按 `Enter` 查看上下文 |
