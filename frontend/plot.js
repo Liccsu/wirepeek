@@ -1,6 +1,9 @@
 import { activeProfile } from './send.js';
 import { $, click, on, prefs, save, text } from './ui.js';
-import { fields, isFragment, numeric, plotSeries } from './plot-data.js';
+import { fields, isFragment, numeric, plotSeries, units } from './plot-data.js';
+
+$('plotUnits').replaceChildren(...Array.from(units, unit => new Option(unit, unit)));
+const suffix = () => $('plotSuffix').checked ? $('plotUnit').value.trim() : '';
 
 let profile, saving = false;
 let lanes = [], series, jump, selection = 0;
@@ -60,6 +63,8 @@ export function openLivePlot(currentRows, locate) {
       $('plotField').value = target.plot.field;
       $('plotUnit').value = target.plot.unit;
       $('plotThreshold').value = target.plot.threshold;
+      $('plotSuffix').checked = !!target.plot.suffix;
+      candidates();
       draw();
     }
   }
@@ -80,6 +85,10 @@ async function savePreference(remove) {
     if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,47}$/.test(field) || (threshold && numeric(threshold) === null))
       return text('plotMessage','请检查字段名称和阈值');
     next.plot = { field, unit, threshold };
+    if ($('plotSuffix').checked) {
+      if (!units.has(unit)) return text('plotMessage','请从列表选择可识别的单位');
+      next.plot.suffix = true;
+    }
   }
   saving = true;
   $('savePlot').disabled = $('forgetPlot').disabled = true;
@@ -143,7 +152,8 @@ function draw() {
   if (raw && threshold === null) return clear('请输入有效的十进制阈值或留空');
   const source = lane();
   if (!source) return clear('');
-  series = plotSeries(source.lines, source.clocks, name, threshold, source.regression);
+  if ($('plotSuffix').checked && !units.has(suffix())) return clear('请从列表选择可识别的单位');
+  series = plotSeries(source.lines, source.clocks, name, threshold, source.regression, suffix());
   const { points, faults, min, max, count } = series;
   if (!points.length) return clear('未找到可绘制的字段。支持 temp=23.5 或 speed: -2，跳过重复字段及分片。');
   path('plotTrace', points.map(p => (p.join ? 'L' : 'M') + x(p.index) + ' ' + y(p.value)).join(''));
@@ -161,10 +171,10 @@ function draw() {
 
 function candidates() {
   const names = new Set();
-  const rows = lane().lines;
+  const rows = lane().lines, unit = suffix();
   for (const [i,row] of rows.entries()) {
     if (isFragment(rows, i)) continue;
-    for (const key of fields(row.text).keys()) {
+    for (const key of fields(row.text, unit).keys()) {
       names.add(key);
       if (names.size >= 64) break;
     }
@@ -175,8 +185,9 @@ function candidates() {
 }
 
 function choose() {
-  $('plotField').value = candidates();
+  $('plotSuffix').checked = false;
   $('plotUnit').value = $('plotThreshold').value = '';
+  $('plotField').value = candidates();
   draw();
 }
 
@@ -223,8 +234,9 @@ on('plotCursor', 'input', () => {
   if (live) hold(true);
   read();
 });
-for (const id of ['plotThreshold','plotField','plotUnit']) on(id,'input', () => {
+for (const id of ['plotThreshold','plotField','plotUnit','plotSuffix']) on(id,'input', () => {
   editing = true;
+  if (id === 'plotUnit' || id === 'plotSuffix') candidates();
   clear('点击绘图应用设置');
 });
 click('plotApply', () => {
@@ -268,7 +280,10 @@ export function openPlot(sources, locate, selected) {
   $('plotLane').value = String(Math.max(0, lanes.findIndex(s => s.lines.length)));
   choose();
   if (selected) {
-    $('plotField').value = selected;
+    $('plotField').value = selected.field;
+    $('plotUnit').value = selected.unit;
+    $('plotSuffix').checked = !!selected.unit;
+    candidates();
     draw();
   }
   $('plotDialog').showModal();

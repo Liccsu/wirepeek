@@ -543,3 +543,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [方案绘图 CI](https://github.com/Liccsu/wirepeek/actions/runs/50452604993) 三端通过。选中完整字段名或赋值再绘图，使用当前页，定位后仍保持暂停。桌面搜索在接收工作线程外记录原始行是否属于跨行分片，避免前段被过滤后把尾段当作样本。MCP 结果不增加该标记。
 
 审阅发现隐藏前驱会导致误采样、非相邻前段会误删合法点，字段子串还可能误选同一行另一个字段。现已统一检查直接前驱并按 UTF-16 核验选区，复审通过。搜索定向竞态十轮、Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 104 项、MCP 回环、八组边界、Linux 打包及 Chromium 模拟 IPC 三种宽度选区定位通过。未接硬件。下一步支持明确带单位的字段，避免混合不同量纲。
+
+### 2026-12-19　带单位数值与严格后缀匹配
+
+[选区绘图 CI](https://github.com/Liccsu/wirepeek/actions/runs/50452890467) 三端通过。选中 temp=28.5°C 等完整赋值可识别单位。勾选严格匹配时只取紧接对应后缀的值，V、mV 和纯数字不会混画，不自动换算。默认继续使用纯数字并将单位作为说明。保存绘图设置时一同记录匹配模式。
+
+独立审阅核对前后端白名单，补测方案重新打开及启用后缀后排除纯数字。工作区竞态十轮、Go 与竞态（本机排除禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 105 项、MCP 回环、八组边界、Linux 打包、Chromium 模拟 IPC 三种宽度验证 rpm 选区通过。未接硬件。下一步实现联合记录只读回放，核对行证据和时间序，避免污染在线状态。
