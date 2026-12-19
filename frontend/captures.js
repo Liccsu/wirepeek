@@ -74,7 +74,7 @@ function showRegisters(c, isNew) {
   panel.hidden = !hints.length;
   if (isNew) panel.open = false;
   $('registerLimit').hidden = !c.moreRegisters;
-  $('registerList').replaceChildren(...hints.map(({ name, value, lineId }) => {
+  $('registerList').replaceChildren(...hints.flatMap(({ name, value, lineId, cortexM4 }) => {
     const entry = element('button', `${name} ${value} · 第 ${lineId} 行`, 'subtle');
     entry.onclick = () => {
       if (detail !== c || selected !== c.id) return;
@@ -88,7 +88,11 @@ function showRegisters(c, isNew) {
         reading.center(row);
       }
     };
-    return entry;
+    if (!cortexM4) return [entry];
+    const flags = cortexM4.flags.join(' | ') || '已知标志位均为 0';
+    const unknown = cortexM4.unknownBits ? ' · 未解释位 ' + cortexM4.unknownBits : '';
+    const validity = cortexM4.bfarValidBit ? '请核对 BFAR 是否来自同次故障' : 'BFARVALID 未置位，不能据此使用 BFAR';
+    return [entry, element('p', `按 Cortex-M4 解读 · ${flags}${unknown} · ${validity}`, 'hint')];
   }));
 }
 

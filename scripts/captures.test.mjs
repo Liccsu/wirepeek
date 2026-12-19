@@ -535,3 +535,17 @@ test('a register on the next page links to the evidence, then returns to the tri
   $('locate').click();
   assert.equal(snapshot.firstChild.dataset.line, 1);
 });
+
+test('Cortex-M4 interpretation keeps unknown bits separate from observed addresses', async () => {
+  const c = capture(163);
+  c.registerHints = [
+    { lineId: 101, name: 'CFSR', value: '0x80000200', cortexM4: { flags: ['PRECISERR'], unknownBits: '0x80000000', bfarValidBit: false } },
+    { lineId: 102, name: 'BFAR', value: '0x20' },
+    { lineId: 103, name: 'CFSR', value: '0x8000', cortexM4: { flags: ['BFARVALID'], bfarValidBit: true } }
+  ];
+  await publish(c);
+  const entries = $('registerList').children;
+  assert.match(entries[1].textContent, /Cortex-M4.*PRECISERR.*0x80000000.*BFARVALID 未置位/);
+  assert.match(entries[2].textContent, /BFAR 0x20/);
+  assert.match(entries[4].textContent, /BFARVALID.*核对/);
+});

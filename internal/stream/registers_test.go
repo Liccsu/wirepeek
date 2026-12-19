@@ -17,7 +17,14 @@ func TestRegisterHints(t *testing.T) {
 		{ID: 46, Text: "34 LR=0x3"},
 	}}
 	got := c.WithRegisterHints()
-	want := []RegisterHint{{42, "PC", "0x08001234"}, {42, "CFSR", "0X00008200"}, {44, "BFAR", "0x4000390C"}, {44, "LR", "0x0"}, {44, "LR", "0x42"}, {46, "LR", "0x3"}}
+	want := []RegisterHint{
+		{LineID: 42, Name: "PC", Value: "0x08001234"},
+		{LineID: 42, Name: "CFSR", Value: "0X00008200", CortexM4: &CortexM4Status{Flags: []string{"PRECISERR", "BFARVALID"}, BFARValidBit: true}},
+		{LineID: 44, Name: "BFAR", Value: "0x4000390C"},
+		{LineID: 44, Name: "LR", Value: "0x0"},
+		{LineID: 44, Name: "LR", Value: "0x42"},
+		{LineID: 46, Name: "LR", Value: "0x3"},
+	}
 	if !reflect.DeepEqual(got.RegisterHints, want) || got.MoreRegisters || c.RegisterHints != nil {
 		t.Fatal(got.RegisterHints)
 	}

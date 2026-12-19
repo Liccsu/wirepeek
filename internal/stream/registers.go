@@ -7,9 +7,10 @@ import (
 
 // RegisterHint is a textual observation, not a validated register or symbol.
 type RegisterHint struct {
-	LineID uint64 `json:"lineId"`
-	Name   string `json:"name"`
-	Value  string `json:"value"`
+	CortexM4 *CortexM4Status `json:"cortexM4,omitempty"`
+	LineID   uint64          `json:"lineId"`
+	Name     string          `json:"name"`
+	Value    string          `json:"value"`
 }
 
 var registerAssignment = regexp.MustCompile(`(?i)\b(PC|LR|CFSR|BFAR)[ \t]*[:=][ \t]*(0x[0-9a-f]{1,8})\b`)
@@ -38,7 +39,11 @@ func (c Capture) WithRegisterHints() Capture {
 				c.MoreRegisters = true
 				return c
 			}
-			c.RegisterHints = append(c.RegisterHints, RegisterHint{line.ID, strings.ToUpper(line.Text[m[2]:m[3]]), line.Text[m[4]:m[5]]})
+			hint := RegisterHint{LineID: line.ID, Name: strings.ToUpper(line.Text[m[2]:m[3]]), Value: line.Text[m[4]:m[5]]}
+			if hint.Name == "CFSR" {
+				hint.CortexM4 = cortexM4Status(hint.Value)
+			}
+			c.RegisterHints = append(c.RegisterHints, hint)
 		}
 	}
 	return c
