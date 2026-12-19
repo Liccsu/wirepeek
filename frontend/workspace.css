@@ -482,3 +482,8 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #extraTX summary { cursor: pointer; font-weight: 600 }
 .extra-fields { display: grid; grid-template-columns: minmax(0, 1fr) 8em 6em auto auto; gap: 8px; margin-top: 8px }
 #extraBytes { margin-top: 6px; max-height: 12vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; font: .8125rem/1.5 var(--mono); user-select: text }
+#timelineDialog { width: min(1120px, 96vw); max-height: 96vh }
+#timelineStats, #timelineRows { overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; margin-top: 10px }
+#timelineStats { max-height: 15vh; font-size: .8125rem; line-height: 1.6 }
+#timelineRows { height: 50vh; background: var(--canvas); border-radius: var(--radius); padding: 12px; font: .8125rem/1.65 var(--mono) }
+#timelineHex[aria-pressed=true] { background: var(--fill); color: var(--on-fill) }

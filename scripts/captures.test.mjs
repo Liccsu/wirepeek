@@ -1130,3 +1130,44 @@ test('late secondary preview and uncertain send cannot be reused', async t => {
     assert.equal($('extraSend').disabled,true);
   } finally { $('channelDialog').close(); }
 });
+
+test('frozen timeline keeps server ordering, loss and excluded rows without mixing IDs', async t => {
+  const pending = Promise.withResolvers(), calls = [];
+  const tabs = [9,17].map(id=>({id,kind:'tcp',address:'localhost:'+id}));
+  const pane = {status:{}};
+  const row = (value, id=1) => ({id, text:value,hex:'ff0a',session:'open',gap:6,trigger:4});
+  const ts = '2026-12-19T01:02:03.000000001Z';
+  const lane = (...rows) => ({Lines:rows,Received:rows.map(()=>ts),Omitted:5,Evicted:2,PendingGap:8,DroppedBytes:90});
+  const sample = {
+    Channels:[lane(row('first')), {...lane(row('clock jump')),ClockRegression:true},
+      {...lane(row('<first>'),row('offline',2)), Received:[ts,'0001-01-01T00:00:00Z']}],
+    Order:[{Channel:2,Row:0},{Channel:0,Row:0}],
+  };
+  t.mock.method(window.mygo,'call',async(method,id)=>{
+    if (method==='Terminal.ChannelList') return tabs;
+    if (method==='Terminal.PollChannels') return {id,primary:pane,secondary:pane};
+    calls.push(method);
+    return calls.length===1 ? {tabs,sample} : pending.promise;
+  });
+  await $('openChannels').click();
+  try {
+    await $('freezeChannels').click();
+    assert.ok($('timelineDialog').open);
+    const log = $('timelineRows').textContent;
+    assert.match(log,/#17.*000000001Z.*缺失 6.*触发 #4.*<first>.*主通道.*first/s);
+    assert.match(log,/回拨.*#9.*clock jump.*未知.*#17.*offline/s);
+    assert.doesNotMatch(log,/0001-01-01/);
+    assert.match($('timelineStats').textContent,/省略 5.*淘汰 2.*待归属 8.*丢弃 90/s);
+    await $('timelineHex').click();
+    assert.match($('timelineRows').textContent,/ff0a/);
+    assert.doesNotMatch($('timelineRows').textContent,/offline/);
+    $('timelineDialog').close();
+    assert.equal($('timelineRows').textContent,'');
+    const next = $('freezeChannels').click();
+    $('channelDialog').close();
+    pending.resolve({tabs,sample});
+    await next;
+    assert.equal($('timelineDialog').open,false);
+    assert.deepEqual(calls,['Terminal.ChannelTimeline','Terminal.ChannelTimeline']);
+  } finally { $('channelDialog').close(); }
+});

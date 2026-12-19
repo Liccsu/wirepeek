@@ -114,3 +114,26 @@ func (t *Terminal) SendChannel(ctx context.Context, id, connection uint64, text,
 	}
 	return t.channels.extra.Send(ctx, engine.ChannelTarget{Channel: id, Connection: connection}, text, mode, ending)
 }
+
+type desktopTimeline struct {
+	Tabs   []channelInfo   `json:"tabs"`
+	Sample engine.Timeline `json:"sample"`
+}
+
+// ChannelTimeline freezes only the display. Tab IDs are never reused. A
+// concurrent removal may fail the read, but cannot relabel another lane.
+func (t *Terminal) ChannelTimeline() (desktopTimeline, error) {
+	tabs := t.ChannelList()
+	if len(tabs) == 0 {
+		return desktopTimeline{}, errors.New("请先添加附加通道")
+	}
+	ids := make([]uint64, len(tabs))
+	for i, ch := range tabs {
+		ids[i] = ch.ID
+	}
+	sample, err := t.channels.extra.Timeline(t.core, ids...)
+	if err != nil {
+		return desktopTimeline{}, err
+	}
+	return desktopTimeline{Tabs: tabs, Sample: sample}, nil
+}
