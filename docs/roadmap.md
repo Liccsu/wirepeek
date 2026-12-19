@@ -609,3 +609,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [人工复核 CI](https://github.com/Liccsu/wirepeek/actions/runs/50456457876) 三端通过。faultdiff 通过 -context 选择回看 1 至 100 行，默认不输出日志。根据校验过的原始字节重新判定警告和错误，列出两边未配对的行号及共同事件顺序。缺口、会话、分片与未知前缀处停止，同类事件重复数不等时标记歧义。预览可能含设备标识，不写进复核记录。
 
 独立审阅后补充隐私回归及十进制参数校验，复审通过。实际两份 MCP 回环快照回看 30 行各有 4 条告警或错误，顺序一致。命令定向竞态二十轮、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、Python 23 项、MCP 回环、八组边界和 Linux 打包通过。没有实机或生产固件。下一步将回环报告、归档和离线比较的 Python 测试接入三平台持续集成。
+
+### 2026-12-19　三平台回环报告和归档回归
+
+[触发前事件 CI](https://github.com/Liccsu/wirepeek/actions/runs/50456744666) 三端通过。原工作流未运行新增 Python 失败用例，未提供 WIREPEEK_EXE 时实际指纹回环会跳过。现为各测试作业提供对应矩阵的程序路径，检查文件存在后运行 scripts 下的 Python 单元测试。保留原先正常回环、边界测试、只读权限、发布条件和上传范围。
+
+独立审阅通过，结构化比对确认仅新增测试步骤。本机 Linux 临时目录按三个矩阵路径逐一运行，各 23 项无跳过，缺少程序时均返回失败。Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界及 Linux 打包通过。未接硬件。下一步核对 Windows、Linux 和 macOS 的新步骤，再补充独立的离线证据包核验。

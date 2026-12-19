@@ -1,12 +1,16 @@
 # WirePeek 持续集成与发布
 
-向 `dev`、`main` 推送或向二者提交 PR 时，GitHub Actions 在 Windows x64、Linux x64 和 macOS arm64 分别执行依赖校验、Go vet、单元测试、Node 界面测试、打包、MCP 标准输入输出回环及八组边界回归。Linux 额外运行竞态检测、分帧模糊测试和持续接收测试。Windows 校验 OpenOCD、资源版本及 ZIP 内容。各平台上传压缩包和 SHA-256 校验文件，保留 14 天。
+向 `dev`、`main` 推送或向二者提交 PR 时，GitHub Actions 在 Windows x64、Linux x64 和 macOS arm64 分别执行依赖校验、Go vet、单元测试、Node 界面测试、打包、MCP 标准输入输出回环及八组边界回归。回环通过后，三个平台使用各自刚构建的程序运行 Python 单元测试，覆盖报告、异常清理、证据归档和离线比较。回环数据与测试报告不加入上传清单。Linux 额外运行竞态检测、分帧模糊测试和持续接收测试。Windows 校验 OpenOCD、资源版本及 ZIP 内容。各平台上传压缩包和 SHA-256 校验文件，保留 14 天。
 
 ## 本地复验
 
 Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-openocd.ps1`。已有匹配的二进制文件时不联网。也可传入 `-Archive` 和 [xPack 0.12.0-6](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6) 的 Windows x64 ZIP 路径。脚本核对压缩包和单个文件的哈希，只补齐缺失的程序。哈希清单见 [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt)。
 
 测试命令见[路线](roadmap.md)。硬件拔插、桌面实际渲染、签名和公证需单独验收。Windows 可用 `scripts/verify.ps1` 验证完整交付目录。
+
+### 复跑 Python 回归
+
+在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过需要该程序的实际回环用例。CI 会先确认程序文件存在，再执行测试。
 
 ## 正式版本
 
