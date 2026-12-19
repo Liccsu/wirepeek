@@ -52,6 +52,7 @@ globalThis.window = new Element();
 $('workspace').clientWidth = 1200;
 const captures = new Map(), calls = [];
 window.mygo = {
+  callWith(method, args) { return this.call(method, ...args); },
   preferences: {}, on() {},
   call(method, value) {
     if (method === 'Terminal.Capture') return captures.get(value);
@@ -851,4 +852,75 @@ test('offline snapshots page independently, preserve HEX and never overwrite liv
   await open.click();
   assert.equal($('offlineDialog').open,false);
   assert.deepEqual(requests,[[],[]]);
+});
+
+test('whole-file search uses a fresh picker, not a live filter or a path', async t => {
+  const jobs = [];
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    assert.equal(method, 'Terminal.SearchRaw');
+    jobs.push(args);
+    return { name: '<bad>.raw', size: 1048576, indexed: true, count: 130, offsets: [0, 65535] };
+  });
+  await $('openRaw').click();
+  $('rawQuery').value = '41 41';
+  $('rawMode').value = 'hex';
+  await $('rawForm').events.submit({ preventDefault() {} });
+  assert.deepEqual(jobs[0].slice(1), ['41 41', 'hex']);
+  assert.match($('rawStatus').textContent, /<bad>.raw.*已核验.*130/);
+  assert.match($('rawHits').textContent, /0.*65535/s);
+  await $('rawQuery').events.input();
+  assert.equal($('rawHits').textContent, '');
+  $('rawDialog').close();
+  assert.equal($('rawQuery').value, '');
+});
+
+test('whole-file progress, cancellation and late replies stay within their job', async t => {
+  const slow = Promise.withResolvers(), progress = Promise.withResolvers();
+  let first, signal, poll;
+  t.mock.method(window.mygo, 'callWith', (method, args, options) => {
+    signal = options.signal;
+    return window.mygo.call(method, ...args);
+  });
+  t.mock.method(window.mygo, 'call', async (method, token) => {
+    if (method === 'Terminal.RawSearchProgress') { poll = token; return progress.promise; }
+    assert.equal(method, 'Terminal.SearchRaw');
+    if (!first) { first = token; return slow.promise; }
+    assert.notEqual(token, first);
+    return { name: 'next', size: 11, count: 0, offsets: null };
+  });
+  const submit = () => $('rawForm').events.submit({ preventDefault() {} });
+  await $('openRaw').click();
+  $('rawQuery').value = 'A';
+  const pending = submit();
+  await submit();
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(poll, first);
+  await $('rawCancel').click();
+  assert.equal(signal.aborted, true);
+  slow.resolve({ name: 'old', count: 1, offsets: [999] });
+  await pending;
+  assert.match($('rawStatus').textContent, /已取消/);
+  await submit();
+  progress.resolve({ done: 1, size: 4 });
+  await nextTurn();
+  assert.match($('rawStatus').textContent, /next.*0 处/);
+  assert.equal($('rawHits').textContent, '');
+  $('rawDialog').close();
+});
+
+test('closing before native dispatch aborts the pending IPC request', async t => {
+  const pending = Promise.withResolvers();
+  let signal;
+  t.mock.method(window.mygo, 'callWith', (name, args, options) => {
+    signal = options.signal;
+    return pending.promise;
+  });
+  await $('openRaw').click();
+  $('rawQuery').value = 'A';
+  const running = $('rawForm').events.submit({ preventDefault() {} });
+  $('rawDialog').close();
+  pending.resolve(null);
+  await running;
+  assert.equal(signal?.aborted, true);
+  assert.equal($('rawStatus').textContent, '');
 });

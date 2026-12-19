@@ -459,3 +459,10 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #offlineRows { height: 42vh; overflow-anchor: none; tab-size: 4 }
 #offlineRows > div { unicode-bidi: plaintext }
 #offlineRows .trigger { color: var(--error); background: var(--fill); font-weight: 600 }
+
+.raw-fields { display: grid; grid-template-columns: minmax(0, 1fr) 9em; gap: 12px; margin-top: 16px }
+#rawProgress { accent-color: var(--accent); width: 100%; margin-top: 14px }
+#rawStatus, #rawHits { font-size: .8125rem; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text }
+#rawStatus { unicode-bidi: plaintext }
+#rawHits { font-family: var(--mono); white-space: pre-wrap; max-height: 32vh; overflow: auto; line-height: 1.8; margin-top: 10px }
+#rawHits:empty, #rawStatus:empty { display: none }

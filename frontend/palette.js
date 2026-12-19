@@ -3,6 +3,7 @@ import { $, click, element, on } from './ui.js';
 // Only existing presentation actions. Search input never becomes a method or an element ID.
 const actions = [
   ['filter', '搜索日志', 'find search', 'Ctrl F'],
+  ['openRaw', '搜索整个文件', 'raw file search'],
   ['bookmarks', '本次书签', 'bookmark'],
   ['pause', '暂停或恢复显示', 'pause resume', 'Ctrl Space'],
   ['captures', '切换故障快照面板', 'capture fault', 'Ctrl J'],

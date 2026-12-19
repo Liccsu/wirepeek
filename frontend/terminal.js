@@ -1,3 +1,4 @@
+import { initRawSearch } from './raw-search.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
 import {
   $,
@@ -554,6 +555,7 @@ async function jumpBookmark(id) {
 }
 
 export function initTerminal() {
+  initRawSearch();
   click('bookmarks', () => {
     bookmarkRequest++;
     $('bookmarkLine').value = $('rows').querySelector('.anchor')?.dataset.line || '';

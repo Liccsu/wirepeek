@@ -19,6 +19,7 @@
     <div class="link-status"><i id="statusDot"></i><span id="status" role="status">DISCONNECTED</span><span id="endpoint"></span><span id="retry"></span></div>
     <div class="toolstrip" role="group" aria-label="日志操作">
       <button id="openLog" title="打开本地日志  Ctrl+O" aria-label="打开本地日志" data-icon="folder-open"><span>打开</span></button>
+      <button id="openRaw" title="搜索整个文件 · 不导入" aria-label="搜索整个文件" aria-haspopup="dialog" data-icon="search"><span>搜文件</span></button>
       <button id="record" title="录制原始字节  Ctrl+R" aria-label="录制原始字节" aria-pressed="false"><i class="record-dot"></i><span id="recordLabel">录制</span></button>
       <button id="pause" title="暂停或恢复显示  Ctrl+Space" aria-label="暂停显示" aria-pressed="false" data-icon="pause"><span id="pauseLabel">暂停</span></button>
       <button id="clear" title="清空日志  Ctrl+L" aria-label="清空日志" data-icon="eraser"><span>清空</span></button>
@@ -341,6 +342,26 @@
     </div>
     <p class="hint">将配置粘贴到客户端，开启共享后连接。一次只允许一个客户端，退出应用后共享结束。</p>
     <div class="actions"><button id="mcpDone" data-close>完成</button><button id="mcpApply" class="primary">开启共享</button></div>
+  </dialog>
+  <dialog id="rawDialog" class="wide" aria-labelledby="rawHeading">
+    <div class="between"><h2 id="rawHeading">搜索整个文件</h2><button data-close>关闭</button></div>
+    <p class="hint">只读扫描原始字节，不导入、不打断采集。区分大小写，含重叠匹配。查询最多 512 字节。</p>
+    <form id="rawForm" autocomplete="off">
+      <div class="raw-fields">
+        <label>查询内容<input id="rawQuery" required maxlength="1536" autofocus spellcheck="false" placeholder="例如 HardFault"></label>
+        <label>查询编码<select id="rawMode">
+          <option value="utf8">UTF-8</option><option value="gbk">GBK</option>
+          <option value="gb18030">GB18030</option><option value="hex">HEX</option>
+        </select></label>
+      </div>
+      <div class="actions">
+        <button id="rawCancel" type="button" hidden>取消搜索</button>
+        <button id="rawStart" type="submit" class="primary">选择文件并搜索</button>
+      </div>
+    </form>
+    <progress id="rawProgress" max="1" hidden aria-label="已扫描字节比例"></progress>
+    <p id="rawStatus" role="status"></p>
+    <pre id="rawHits" tabindex="0" aria-label="命中字节偏移"></pre>
   </dialog>
   <dialog id="offlineDialog" aria-labelledby="offlineHeading">
     <div class="between"><h2 id="offlineHeading">离线快照 · 只读</h2><button data-close>关闭</button></div>
