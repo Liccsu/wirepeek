@@ -69,9 +69,32 @@ const span = (ms) => (ms == null ? '—' : `${ms} ms`);
 const readSpan = (c) => `主机接收跨度 · 前 ${span(c.beforeMs)} · 后 ${span(c.afterMs)}`;
 
 let resolving = false;
+let resolvedHash = '';
+let exporting = false;
+
+function updateAnnotationActions() {
+  const pending = detail?.id !== selected;
+  $('resolveFirmware').disabled = pending || resolving || exporting;
+  $('exportAnnotations').disabled = pending || resolving || exporting || !resolvedHash;
+}
+
+async function exportAnnotations() {
+  if (!resolvedHash || !detail || detail.id !== selected || resolving || exporting) return;
+  const id = detail.id;
+  exporting = true;
+  updateAnnotationActions();
+  try {
+    const path = await call('ExportAnnotations', id, resolvedHash);
+    if (path) notify(`快照 #${id} 的去敏定位摘要已保存到 ${path}`);
+  } finally {
+    exporting = false;
+    updateAnnotationActions();
+  }
+}
+
 async function resolveFirmware() {
   const c = detail;
-  if (!c || c.id !== selected || resolving) return;
+  if (!c || c.id !== selected || resolving || exporting) return;
   resolving = true;
   const button = $('resolveFirmware');
   showRegisters(c, false);
@@ -83,7 +106,7 @@ async function resolveFirmware() {
     if (c === detail && selected === c.id) throw e;
   } finally {
     resolving = false;
-    button.disabled = false;
+    updateAnnotationActions();
     text('resolveFirmware', '选择 ELF / AXF 查找函数');
   }
 }
@@ -93,11 +116,13 @@ function showRegisters(c, isNew, firmware) {
   const code = (name) => name === 'PC' || name === 'LR';
   const button = $('resolveFirmware');
   button.hidden = !(c.complete || c.reason) || !hints.some(h => code(h.name));
-  button.disabled = resolving;
   $('firmwareInfo').hidden = !firmware;
   const { buildId, triggerBuildId } = firmware || {};
   const comparable = buildId && triggerBuildId;
   const conflict = comparable && buildId !== triggerBuildId;
+  resolvedHash = !conflict && firmware?.matches?.length ? firmware.sha256 : '';
+  $('exportAnnotations').hidden = $('annotationHint').hidden = !resolvedHash;
+  updateAnnotationActions();
   const notes = [];
   if (firmware) {
     if (comparable) notes.push(conflict ? 'Build ID 不一致，已隐藏候选函数' : 'Build ID 一致');
@@ -208,6 +233,7 @@ function movePage(step) {
 }
 function select(id) {
   selected = id;
+  updateAnnotationActions();
   $('captureList').value = String(id);
   const pending = detail?.id !== id;
   $('captureDetail').setAttribute('aria-busy', pending);
@@ -263,6 +289,7 @@ export function updateCaptures(captures) {
 export function initCaptures(defaults) {
   displayRules();
   click('resolveFirmware', resolveFirmware);
+  click('exportAnnotations', exportAnnotations);
   document.addEventListener('settingschange', displayRules);
   for (const id of ['editRules', 'rulesShortcut', 'blankRules']) {
     click(id, () => {

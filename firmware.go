@@ -17,11 +17,12 @@ func (t *Terminal) ResolveFirmware(ctx context.Context, id uint64) (*firmware.Re
 		return nil, errors.New("正在解析固件")
 	}
 	defer t.firmwareBusy.Store(false)
+	t.annotations = nil
 	c, err := t.core.Capture(id)
 	if err != nil {
 		return nil, err
 	}
-	return t.chooseFirmware(ctx, c, func() (string, error) {
+	result, err := t.chooseFirmware(ctx, c, func() (string, error) {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: mygo.CallerWindow(ctx), Title: "选择用于核对快照的固件",
 			Filters: []mygo.FileFilter{{Name: "ARM ELF / AXF", Extensions: []string{"elf", "axf", "ELF", "AXF"}}},
@@ -31,6 +32,10 @@ func (t *Terminal) ResolveFirmware(ctx context.Context, id uint64) (*firmware.Re
 		}
 		return paths[0], nil
 	})
+	if err == nil && result != nil {
+		t.annotations = redact(c, *result)
+	}
+	return result, err
 }
 func (t *Terminal) chooseFirmware(ctx context.Context, c stream.Capture, choose func() (string, error)) (*firmware.Result, error) {
 	if !c.Complete && c.Reason == "" {

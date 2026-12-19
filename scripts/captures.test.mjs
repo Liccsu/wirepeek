@@ -645,3 +645,33 @@ test('conflicting build IDs hide candidates and keep original register evidence'
   assert.match($('firmwareInfo').textContent,/Build ID 一致.*未核验/);
   assert.match($('registerList').children[1].textContent,/main/);
 });
+
+test('sanitized export uses only the selected capture and resolved file hash', async (t) => {
+  const a = capture(169);
+  a.registerHints = [{ name: 'PC', lineId: 101, value: '0x1234' }];
+  const b = capture(170);
+  const original = window.mygo.call;
+  const exports = [];
+  const sha256 = 'd'.repeat(64);
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ResolveFirmware') return { sha256, matches: [{ status: 'matched', offset: 4, name: 'secret' }] };
+    if (method === 'Terminal.ExportAnnotations') { exports.push(args); return ''; }
+    return original(method, ...args);
+  });
+  await publish(a, b);
+  await select(169);
+  const button = $('exportAnnotations');
+  assert.equal(button.hidden, true);
+  await $('resolveFirmware').click();
+  assert.equal(button.hidden, false);
+  await button.click();
+  const slow = Promise.withResolvers();
+  captures.set(170, slow.promise);
+  const switching = select(170);
+  assert.equal(button.disabled, true);
+  button.click();
+  slow.resolve(b);
+  await switching;
+  assert.equal(button.hidden, true);
+  assert.deepEqual(exports, [[169, sha256]]);
+});
