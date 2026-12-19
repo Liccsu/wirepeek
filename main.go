@@ -35,6 +35,7 @@ var exampleLog []byte
 var appManifest []byte
 
 type Terminal struct {
+	snapshotBusy atomic.Bool
 	firmwareBusy atomic.Bool
 	annotations  *annotationSummary // protected by firmwareBusy
 	sources      []firmware.Match   // protected by firmwareBusy, never part of exported annotations

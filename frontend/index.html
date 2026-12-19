@@ -251,6 +251,7 @@
       <div class="section-bar">
         <h2>故障快照</h2>
         <div class="row">
+          <button id="openSnapshot" class="icon" data-icon="folder-open" title="只读打开快照 JSON" aria-label="只读打开快照 JSON"></button>
           <button id="rulesShortcut" class="icon" data-icon="settings-2" title="触发规则" aria-label="触发规则"></button>
           <button id="closeInspector" class="icon" data-icon="x" title="收起面板" aria-label="收起面板"></button>
         </div>
@@ -340,6 +341,20 @@
     </div>
     <p class="hint">将配置粘贴到客户端，开启共享后连接。一次只允许一个客户端，退出应用后共享结束。</p>
     <div class="actions"><button id="mcpDone" data-close>完成</button><button id="mcpApply" class="primary">开启共享</button></div>
+  </dialog>
+  <dialog id="offlineDialog" aria-labelledby="offlineHeading">
+    <div class="between"><h2 id="offlineHeading">离线快照 · 只读</h2><button data-close>关闭</button></div>
+    <p class="hint" id="offlineInfo"></p>
+    <p class="hint">文件来源未核验。时间和寄存器来自导出文件，打开文件不改变设备连接。</p>
+    <pre id="offlineHints" hidden></pre>
+    <div id="offlineTools" class="row">
+      <button id="offlinePrev">上一页</button>
+      <span class="muted" id="offlineRange" role="status"></span>
+      <button id="offlineNext">下一页</button>
+      <button id="offlineTrigger"></button>
+      <button id="offlineHex" aria-pressed="false">HEX</button>
+    </div>
+    <div id="offlineRows" tabindex="0" role="region" aria-label="快照原文"></div>
   </dialog>
   <dialog id="profileDialog" aria-labelledby="profileHeading">
     <form id="profileForm">

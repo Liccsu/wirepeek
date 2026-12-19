@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package firmware
+package selectedfile
 
 import (
 	"os"
@@ -13,7 +13,7 @@ import (
 func TestOpenDoesNotFollowReplacements(t *testing.T) {
 	d := t.TempDir()
 	p := filepath.Join(d, "fw.elf")
-	if err := os.WriteFile(p, image(t), 0600); err != nil {
+	if err := os.WriteFile(p, []byte("file"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(d, "link.elf")

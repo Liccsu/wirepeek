@@ -1,6 +1,6 @@
 //go:build !linux && !darwin
 
-package firmware
+package selectedfile
 
 import "os"
 

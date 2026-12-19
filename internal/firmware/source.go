@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/Liccsu/wirepeek/internal/selectedfile"
 )
 
 var errSource = errors.New("请选择与定位结果同名的普通源码文件（最大 4 MiB），不支持链接、含 NUL 字节的内容或越界行号")
@@ -33,7 +35,7 @@ func (m Match) InspectSource(ctx context.Context, path string) (SourceRevision, 
 	if m.Status != "matched" || !ok || name != filepath.Base(path) || err != nil || line == 0 {
 		return SourceRevision{}, errSource
 	}
-	data, err := readSelected(ctx, path, 1, 4<<20, errSource)
+	data, err := selectedfile.Read(ctx, path, 1, 4<<20, errSource)
 	if err != nil {
 		return SourceRevision{}, err
 	}

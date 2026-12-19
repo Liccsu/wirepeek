@@ -1,3 +1,4 @@
+import { initOffline } from './offline.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
 import { $, call, click, element, notify, on, prefs, pressed, report, save, text } from './ui.js';
 import { panel } from './panels.js';
@@ -364,6 +365,7 @@ export function updateCaptures(captures) {
 }
 
 export function initCaptures(defaults) {
+  initOffline();
   displayRules();
   on('expectedDevice', 'input', compareDevice);
   click('resolveFirmware', resolveFirmware);
