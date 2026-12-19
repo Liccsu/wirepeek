@@ -111,3 +111,38 @@ func TestPageBudgetAndCursor(t *testing.T) {
 	f.fail("read_logs", fields{"limit": 201}, "limit")
 	f.fail("wait_for_capture", fields{"onTrigger": true, "requireComplete": true}, "mutually exclusive")
 }
+
+func TestEncodedLogEvidence(t *testing.T) {
+	o := options(t)
+	f := start(t, o)
+	path := filepath.Join(o.Root, "fault.raw")
+	raw := strings.Repeat("A", 32765) + "\n\x95\x30\xe2\x38HardFault\r\n"
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.call("open_log", fields{"name": "fault.raw", "receiveEncoding": "gb18030"})
+	f.fail("open_log", fields{"name": "fault.raw", "receiveEncoding": "bad", "replace": true}, "encoding")
+	f.fail("open_log", fields{"name": "fault.raw", "receiveEncoding": "gbk"}, "BUFFER_NOT_EMPTY")
+	f.call("wait_for_log", fields{"text": "🧪HardFault", "completeOnly": true, "timeoutMs": 500})
+	f.call("export_capture", fields{"name": "evidence.json", "id": 1})
+	b, err := os.ReadFile(filepath.Join(o.Root, "evidence.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c stream.Capture
+	if err = json.Unmarshal(b, &c); err != nil || len(c.Lines) == 0 || c.Metadata["receive_encoding"] != "gb18030" || c.Metadata["boundary_index"] != "absent" {
+		t.Fatal(c.Metadata, err)
+	}
+	line := c.Lines[len(c.Lines)-1]
+	if line.Text != "🧪HardFault" || line.Time != "" || line.Hex != "9530e238486172644661756c740d0a" {
+		t.Fatal(line)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != raw {
+		t.Fatal("raw changed", err)
+	}
+	f.call("open_log", fields{"name": "fault.raw", "replace": true})
+	hit := f.call("wait_for_log", fields{"text": "HardFault", "completeOnly": true, "timeoutMs": 1000})["line"].(fields)
+	if hit["text"] != "�0�8HardFault" || hit["hex"] != line.Hex {
+		t.Fatal(hit)
+	}
+}
