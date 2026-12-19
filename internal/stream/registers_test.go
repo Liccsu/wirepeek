@@ -156,3 +156,27 @@ func TestDeviceIDOnTriggerOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestTriggerPC(t *testing.T) {
+	for _, text := range []string{"PC=0x1.4", "PC=0x1+2", "old.PC=0x4", "非PC=0x2", "PC=0x1 PC=x", "PC=0x123456789", "RPC=0x1", "LR=0x4", "old-PC=0x1"} {
+		c := Capture{TriggerID: 1, Lines: []Line{MakeLineAt(1, []byte(text+"\n"), false, "")}}
+		if _, ok := c.TriggerPC(); ok {
+			t.Errorf("accepted %q", text)
+		}
+	}
+	c := Capture{TriggerID: 1, Lines: []Line{MakeLineAt(1, []byte("HardFault [pc : 0X08000101] LR=0x1\r\n"), false, "")}}
+	if pc, ok := c.TriggerPC(); !ok || pc != 0x08000101 {
+		t.Fatal(pc, ok)
+	}
+	for i, change := range []func(*Capture){
+		func(c *Capture) { c.triggerContinued = true }, func(c *Capture) { c.Lines[0].Continued = true },
+		func(c *Capture) { c.Lines[0].Gap = 4 }, func(c *Capture) { c.Lines[0].Hex = "00" },
+	} {
+		copyC := c
+		copyC.Lines = []Line{c.Lines[0]}
+		change(&copyC)
+		if _, ok := copyC.TriggerPC(); ok {
+			t.Error("incomplete trigger", i)
+		}
+	}
+}

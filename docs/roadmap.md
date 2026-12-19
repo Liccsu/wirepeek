@@ -591,3 +591,9 @@ Go 与竞态（本机禁止 Unix socket，排除 TestLocalOwnerLifecycle）、ve
 [证据归档 CI](https://github.com/Liccsu/wirepeek/actions/runs/50455655598) 三端通过。源码目录下的 scripts/compare_runs.py 仅打开明确传入的两个文件，每份上限 64 KiB，不读取报告内的路径。核对程序、样例及接收流，列出工具数、触发行、快照行数及失败阶段变化。样例不同或输入身份缺失时不判定回归，不将包含接收时间的快照文件摘要当作跨版本行为依据。
 
 按独立审阅意见拒绝阶段与指纹矛盾、归档状态冲突，仅显示变化的异常字段名，复审通过。用三平台四份 CI 实际回环输出（移除路径）两两比较，六组均为程序不同、样例相同、观测一致。Python 23 项、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、MCP 回环、八组边界和 Linux 打包通过。未接硬件。下一步对照两份离线故障快照和各自固件，按异常规则、函数和相对位置给出可复核的分组线索。
+
+### 2026-12-19　跨固件对照两份故障快照
+
+[回环报告比较 CI](https://github.com/Liccsu/wirepeek/actions/runs/50455922336) 三端通过。新增源码命令 go run ./cmd/faultdiff，按用户明确给出的快照与固件配对，复用原有 JSON 和 ARM ELF/AXF 只读校验。输出文件指纹、设备 ID 关系、Build ID 核对结果和符号候选。仅在内置规则、函数、函数内偏移一致时提示同组候选。地址相同不代表同一故障，无明确身份时仍需人工核实。无设备接入、文件回写或自动合并。
+
+独立审阅指出限定字段名和重复构建标识会误判，已增加 PC 左右边界、唯一性和歧义标识测试并修复，Windows 新目录验证纳入 cmd，复审通过。两份实际回环快照配合合成 Thumb ELF/AXF 验证候选、不同、证据不足三类输出，四个输入文件 SHA-256 未变。定向竞态十轮、Go 与竞态（仅排除本机 Unix socket 受限的 TestLocalOwnerLifecycle）、vet、Node 109 项、Python 23 项、MCP 回环、八组边界、Linux 打包通过。未验生产固件或真机。下一步让人工分组决定与原始自动建议分别保留。

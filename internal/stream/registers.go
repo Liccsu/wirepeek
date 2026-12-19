@@ -2,6 +2,7 @@ package stream
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -91,4 +92,27 @@ func (c Capture) triggerHexID(prefix string, minimum int) string {
 		id = strings.ToLower(raw)
 	}
 	return id
+}
+
+var pcLabel = regexp.MustCompile(`(?i)\bPC[ \t]*[:=]`)
+
+// TriggerPC requires one complete PC assignment on the physical trigger line.
+// Later lines can describe a different fault. LR is not a substitute for PC.
+func (c Capture) TriggerPC() (uint32, bool) {
+	text := c.completeTriggerText()
+	if len(pcLabel.FindAllStringIndex(text, 2)) != 1 {
+		return 0, false
+	}
+	for _, m := range registerAssignment.FindAllStringSubmatchIndex(text, -1) {
+		if !strings.EqualFold(text[m[2]:m[3]], "PC") {
+			continue
+		}
+		if m[0] > 0 && !strings.ContainsAny(text[m[0]-1:m[0]], " \t,;([{") ||
+			m[1] < len(text) && !strings.ContainsAny(text[m[1]:m[1]+1], " \t,;)]}") {
+			return 0, false
+		}
+		value, err := strconv.ParseUint(text[m[4]+2:m[5]], 16, 32)
+		return uint32(value), err == nil
+	}
+	return 0, false
 }
