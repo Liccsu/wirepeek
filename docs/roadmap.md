@@ -60,7 +60,8 @@
 - [x] 桌面选择本地 ELF/AXF，后台按 PC、LR 查找候选 Thumb 函数与偏移。显示文件指纹，缓存最近一次查询，标注目标固件未核验。
 - [x] Cortex-M 候选函数关联 DWARF 2–4 源文件名与行号，限制解析预算，省略路径。
 - [x] DWARF 5 常见行表和混合版本行号，限制间接字符串读取总量。
-- [ ] 固件与目标身份匹配、显式打开编辑器和可选去敏注释导出。
+- [x] 对照触发行与 ELF 的 GNU Build ID，冲突时抑制候选符号。
+- [ ] 核验目标身份依据、显式打开编辑器和可选去敏注释导出。
 - [ ] 打开导出的快照 JSON，保留原始证据与解码注释。大文件分块搜索、进度和取消均可用，无需提高在线环形缓冲上限。
 - [ ] 原始文件没有时钟时保留未知状态，区分设备时间、主机接收时间和导入时间。
 
@@ -368,3 +369,9 @@ Go 与竞态（排除本机禁用 Unix socket 的 TestLocalOwnerLifecycle）、v
 两份 Cortex-M4 ELF 原来仅返回函数名。现在按 [DWARF 5 第 6.2 节](https://dwarfstd.org/doc/DWARF5.pdf) 处理 32 位地址、零基文件表、内联路径、.debug_line_str 和 .debug_str，兼容同一文件中的旧版本单元。每次查询另限 8 MiB 间接字符串读取量。遇到不支持的编码或有歧义的调试节仍只报告函数。独立审阅发现重复节先坏后好和先好后坏的结果不同，已复现、修正并通过复审。
 
 八份交叉编译 ELF 共 292 处 Thumb 地址与 addr2line 一致。模糊测试 292,598 次。Go、竞态（排除本机受限 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 66 项、Linux 打包、MCP 回环和八组边界通过。未测试生产 AXF 或硬件。下一步对照显式日志与 ELF 的 GNU Build ID，不将地址匹配当成设备身份。
+
+### 2026-12-19　对照日志与 ELF 的 GNU Build ID
+
+[DWARF 2–4](https://github.com/Liccsu/wirepeek/actions/runs/50427885343) 和 [DWARF 5](https://github.com/Liccsu/wirepeek/actions/runs/50428177019) 三端通过。桌面核对单一 GNU note 与 LF 结束的完整触发行中的唯一 GNU_BUILD_ID 字段。相同值仅表示两处文字与文件标识一致，不证明设备身份。冲突时隐藏函数与行号，仍可查看原文。缓存只保留文件侧信息，命中后按当前快照重新比对。
+
+独立审阅发现前段以 CR 结尾且过期或中途换规则时，后半段可能被当成完整触发行。已复现并将物理续段状态与关键词尾部独立维护，覆盖历史过期、换规则、时钟回退、缺口、无 LF 及重连。临时以 LLD 生成含 GNU note 的 Cortex-M4 ELF，与 readelf 对照，并在竞态下验证一致、冲突、缺失、再次一致的缓存顺序。Go 与竞态（排除本机禁止 Unix socket 的 TestLocalOwnerLifecycle）、vet、Node 67 项、Chromium 模拟 IPC 三宽度、Linux 打包、MCP 回环和八组边界通过。未验真机、生产 AXF 与原生窗口。下一步验证可选去敏注释导出及显式源码选择，避免从日志或 ELF 自动启动程序。

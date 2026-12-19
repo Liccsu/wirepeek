@@ -50,7 +50,7 @@ func (d *Detector) Advance(at time.Time) {
 		return
 	}
 	if at.Before(d.timed.watermark) {
-		d.Boundary("clock regression")
+		d.endWindows("clock regression")
 	}
 	if d.timed.start.IsZero() {
 		// Never join a clockless continuation to the first live fragment.
@@ -86,7 +86,7 @@ func (d *Detector) Expire(at time.Time, reason string) bool {
 func (d *Detector) prepareTime(at time.Time) {
 	if at.IsZero() {
 		if !d.timed.watermark.IsZero() {
-			d.Boundary("missing clock")
+			d.endWindows("missing clock")
 		}
 		return
 	}

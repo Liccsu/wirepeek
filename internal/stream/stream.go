@@ -295,6 +295,7 @@ type Detector struct {
 	rules      []compiledRule
 	builtins   bool
 	tail       string
+	continued  bool // Physical framing is independent of keyword overlap and history expiry.
 	previous   *Ring
 	readTimes  []time.Time
 	timed      *timedHistory
@@ -373,7 +374,7 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 			}
 			c := &Capture{
 				ID: d.next, Rule: name, TriggeredAt: triggeredAt, TriggerID: l.ID,
-				Timed: d.timed != nil, BeforeReason: reason, triggerContinued: d.tail != "",
+				Timed: d.timed != nil, BeforeReason: reason, triggerContinued: d.continued,
 				Before: len(before), Lines: append(before, l), Metadata: meta, triggerRead: received,
 			}
 			if c.Before > 0 {
@@ -387,6 +388,7 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 			}
 		}
 	}
+	d.continued = l.Continued
 	d.tail = ""
 	// display strips a trailing CR. It must still separate words at a split.
 	if l.Continued && !strings.HasSuffix(l.Hex, "0d") {
@@ -450,6 +452,12 @@ func (d *Detector) save(c Capture) {
 	d.completed = append(d.completed, c)
 }
 func (d *Detector) Boundary(reason string) {
+	d.continued = false
+	d.endWindows(reason)
+}
+
+// Changing rules or clocks ends windows without flushing the framer.
+func (d *Detector) endWindows(reason string) {
 	d.tail = ""
 	for _, c := range d.active {
 		c.Reason = reason
@@ -474,7 +482,7 @@ func (d *Detector) SetRules(rules []Rule) error {
 }
 
 func (d *Detector) ReplaceRules(next *Detector) {
-	d.Boundary("trigger rules changed")
+	d.endWindows("trigger rules changed")
 	d.rules = next.rules
 	d.builtins = next.builtins
 }

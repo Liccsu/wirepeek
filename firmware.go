@@ -64,5 +64,6 @@ func (t *Terminal) chooseFirmware(ctx context.Context, c stream.Capture, choose 
 	if err != nil {
 		return nil, err
 	}
+	r = r.WithTriggerID(c.TriggerBuildID())
 	return &r, nil
 }
