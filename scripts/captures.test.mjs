@@ -795,3 +795,60 @@ test('clearing the capture list invalidates a delayed device comparison', async 
   assert.equal($('captureDetail').hidden, false);
   assert.equal($('expectedDevice').value, '');
 });
+
+test('offline snapshots page independently, preserve HEX and never overwrite live selection', async (t) => {
+  const live = capture(178), file = capture(178, 400, 500);
+  file.triggeredAt = '';
+  file.reason = 'disconnect';
+  file.timed = true;
+  file.metadata = {imported_at:'2026-12-18T00:00:00Z',receive_encoding:'gb18030'};
+  file.lines[500].text = '<img onerror=bad>';
+  file.lines[500].hex = 'ff000a';
+  file.lines[500].session = 'session\n999 fake' + 'x'.repeat(5000);
+  file.beforeReason = 'short history\r\n' + 'y'.repeat(5000);
+  file.registerHints = [
+    {lineId:501,name:'PC',value:'0x1234'},
+    {lineId:502,name:'CFSR',value:'0x0',cortexM4:{flags:[]}},
+  ];
+  await publish(live);
+  const original = window.mygo.call, requests = [];
+  const slow = Promise.withResolvers();
+  t.mock.method(window.mygo, 'call', async (method,...args) => {
+    if (method !== 'Terminal.OpenSnapshot') return original(method,...args);
+    requests.push(args);
+    return requests.length === 1 ? slow.promise : null;
+  });
+  const open = $('openSnapshot');
+  const pending = open.click();
+  open.click();
+  slow.resolve(file);
+  await pending;
+  assert.equal($('offlineDialog').open,true);
+  assert.match($('offlineInfo').textContent,/接收时间未知.*gb18030/);
+  assert.match($('offlineHints').textContent,/PC.*0x1234/);
+  assert.match($('offlineHints').textContent,/CFSR.*已知标志位均为 0/);
+  const rows = $('offlineRows');
+  assert.equal(rows.childElementCount,301);
+  assert.match(rows.children[150].textContent,/<img onerror=bad>/);
+  assert.doesNotMatch(rows.children[150].textContent, /[\r\n]/);
+  assert.match(rows.children[150].textContent, /已截断/);
+  assert.ok(rows.children[150].textContent.length < 300);
+  assert.ok($('offlineInfo').textContent.length < 400);
+  await $('offlineHex').click();
+  assert.match(rows.children[150].textContent,/ff000a/);
+  await $('offlineNext').click();
+  assert.equal(rows.firstChild.dataset.line,'652');
+  assert.equal($('offlineNext').disabled,true);
+  await $('offlineTrigger').click();
+  assert.equal(rows.children[150].dataset.line,'501');
+  await $('offlinePrev').click();
+  assert.equal(rows.firstChild.dataset.line,'50');
+  assert.equal($('captureList').value,'178');
+  assert.equal(String($('snapshot').children[100].dataset.line),'101');
+  $('offlineDialog').close();
+  assert.equal(rows.childElementCount,0);
+  assert.equal($('offlineHints').textContent,'');
+  await open.click();
+  assert.equal($('offlineDialog').open,false);
+  assert.deepEqual(requests,[[],[]]);
+});

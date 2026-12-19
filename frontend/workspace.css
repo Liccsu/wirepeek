@@ -448,3 +448,14 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #exchange summary { cursor: pointer; color: var(--accent) }
 #expectFields { display: grid; gap: 10px; margin-top: 12px }
 #stepList, #exchangeResult, #exchangeHex { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20vh; overflow: auto; user-select: text }
+
+#offlineDialog { width: min(880px, 94vw); overflow-wrap: anywhere }
+#offlineTools { margin-block: 12px; flex-wrap: wrap; gap: 8px }
+#offlineHints, #offlineRows {
+  background: var(--canvas); border-radius: 10px; padding: 10px 12px; overflow: auto;
+  font: .8125rem/1.65 var(--mono); white-space: pre-wrap; user-select: text;
+}
+#offlineHints { margin-top: 10px; max-height: 12vh }
+#offlineRows { height: 42vh; overflow-anchor: none; tab-size: 4 }
+#offlineRows > div { unicode-bidi: plaintext }
+#offlineRows .trigger { color: var(--error); background: var(--fill); font-weight: 600 }
