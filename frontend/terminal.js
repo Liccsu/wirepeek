@@ -5,6 +5,7 @@ import { capturePage, capturePageIndex } from './capture-page.js';
 import {
   $,
   bindDecimalInput,
+  bindSingleLineDraft,
   bytes,
   call,
   clearNotice,
@@ -42,6 +43,7 @@ let paused = false,
   searching = false,
   pending = null;
 let snapshotPage = 0;
+let pagingReady = true;
 let sequence = 0,
   timer,
   matchIndex = -1;
@@ -51,6 +53,7 @@ const lastID = () => lines.at(-1)?.id || 0;
 const hex = (str) => str.replace(/(..)(?=.)/g, '$1 ').toUpperCase();
 const number = (n) => n.toLocaleString('en-US');
 const reading = readingPosition(log, () => paused);
+const filterDraft = bindSingleLineDraft('filter', '搜索条件', () => scheduleSearch({}, 160), () => !$('filter').disabled);
 
 export function pollRequest() {
   return { generation, args: [version, lastID(), epoch, paused] };
@@ -69,7 +72,7 @@ function row(line, index) {
     el.dataset.boundary = [gap, line.session].filter(Boolean).join('   /   ');
     el.classList.toggle('loss', !!line.gap);
   }
-  const result = page && $('filter').value;
+  const result = page?.serial === sequence && page.query.text;
   const num = element(result || line.trigger ? 'button' : 'span', line.id, 'number');
   if (result) {
     num.dataset.context = line.id;
@@ -84,7 +87,7 @@ function row(line, index) {
   const body = element('span', undefined, 'body');
   const binary = mode === 'hex';
   const value = binary ? hex(line.hex) : line.text;
-  const spans = page?.query?.hex === binary ? page.marks?.[index] : null;
+  const spans = page?.serial === sequence && page.query.hex === binary ? page.marks?.[index] : null;
   let pos = 0;
   if (spans) {
     for (const [from, to] of spans) {
@@ -132,10 +135,11 @@ export function updateEmpty() {
   $('empty').hidden = !empty;
   if (!empty) return;
   if (paused) {
-    text('emptyTitle', page?.query?.exclude ? '排除后无剩余行' : page ? '缓冲区内无匹配' : '显示已暂停');
-    text('emptyText', page?.evicted
-      ? '已移出的 ' + number(page.evicted) + ' 行不在搜索范围内。'
-      : page ? '修改搜索条件，或按 Esc 查看最新日志。' : '按 Esc 查看最新日志。');
+    const shown = page?.serial === sequence ? page : null;
+    text('emptyTitle', shown?.query.exclude ? '排除后无剩余行' : shown ? '缓冲区内无匹配' : '显示已暂停');
+    text('emptyText', shown?.evicted
+      ? '已移出的 ' + number(shown.evicted) + ' 行不在搜索范围内。'
+      : shown ? '修改搜索条件，或按 Esc 查看最新日志。' : '按 Esc 查看最新日志。');
     $('emptyAction').hidden = $('emptyOpen').hidden = $('emptyExample').hidden = true;
   } else {
     const [title, description] = emptyState();
@@ -177,6 +181,7 @@ export function updateFrame(f, request) {
   partial = f.partial;
   partialHex = f.partialHex;
   partialRule = f.partialRule || '';
+  pagingReady = true;
   draw(f.lines, f.delta);
   requestPlot();
 }
@@ -204,7 +209,13 @@ export function updateRecorder(r) {
   );
 }
 
+function suspendPaging() {
+  pagingReady = false;
+  $('older').disabled = $('newer').disabled = true;
+  text('pageStatus', '');
+}
 function pagination() {
+  if (!pagingReady && !snapshot) return;
   const n = lines.length,
     first = lines[0]?.id || 0,
     last = lastID();
@@ -219,7 +230,7 @@ function pagination() {
     $('newer').disabled = !page || offset + n >= count;
   }
   let label = n ? `第 ${number(first)}–${number(last)} 行` : '0 行';
-  if (page && $('filter').value)
+  if (page?.query.text)
     label = page.query.exclude
       ? `保留 ${n ? number(offset + 1) + '–' + number(offset + n) + ' / ' : ''}${number(count)} 行`
       : n ? `匹配 ${number(offset + 1)}–${number(offset + n)} / ${number(count)} 行` : '0 条匹配';
@@ -262,11 +273,12 @@ export function resume() {
   $('livePlot').title = '主通道实时字段绘图';
   requestPlot();
   version = 0;
-  if (snapshot) $('older').disabled = $('newer').disabled = true;
+  suspendPaging();
+  if (page) $('empty').hidden = true;
   snapshot = null;
   page = null;
   text('logTitle', '终端');
-  $('filter').value = '';
+  filterDraft.clear();
   $('filter').disabled = false;
   press('exclude', false);
   text('pauseLabel', '暂停');
@@ -313,16 +325,17 @@ export async function applyView({ format: next, follow, search, lineId }) {
   if (next) format(next);
 }
 export function terminalState() {
+  const result = page?.serial === sequence && page.query.text && matchesFilter(page.query);
   return {
     format: mode,
     follow: !paused,
     captureId: snapshot?.id || 0,
     filter: $('filter').value,
-    exclude: !!page?.query?.exclude,
+    exclude: !!result && !!page.query.exclude,
     regex: mode !== 'hex' && pressed('regex'),
     case: pressed('case'),
     lineId: Number($('rows').querySelector('.anchor')?.dataset.line || 0),
-    matches: page?.query.text ? page.count : 0,
+    matches: result ? page.count : 0,
     sendMode: $('sendMode').value,
     ending: $('ending').value,
   };
@@ -345,7 +358,7 @@ export function inspectCapture(c) {
   invalidate();
   pause(captureLabel(c));
   text('logTitle', '故障上下文');
-  $('filter').value = '';
+  filterDraft.clear();
   $('filter').disabled = true;
   page = null;
   snapshot = c;
@@ -385,26 +398,61 @@ function turnPage(step) {
   reading.remember();
 }
 
-function scheduleSearch(cursor = {}, delay = 0, step = 0) {
-  clearTimeout(timer);
-  pending = null;
-  matchIndex = -1;
-  $('filter').removeAttribute('aria-invalid');
+function filterOptions() {
   const query = $('filter').value;
-  if (!query && !Object.keys(cursor).length) {
-    resume();
-    return;
-  }
-  pause(query ? '正在搜索缓冲区…' : '正在回看历史日志');
-  const serial = ++sequence;
-  const q = {
+  return {
     text: query,
     exclude: !!query && mode !== 'hex' && pressed('exclude'),
     hex: mode === 'hex',
     regex: mode !== 'hex' && pressed('regex'),
     case: pressed('case'),
-    ...cursor,
   };
+}
+function matchesFilter(q) {
+  const next = filterOptions();
+  if (filterDraft.check() !== '' || (q?.text ?? '') !== next.text) return false;
+  // History and context pages contain the same rows in both display formats.
+  return !next.text || (!!q.hex === next.hex && !!q.exclude === next.exclude &&
+    !!q.regex === next.regex && !!q.case === next.case);
+}
+function currentSearch(serial, q) {
+  if (serial !== sequence) return false;
+  if (matchesFilter(q)) return true;
+  text('reviewText', '条件已变化，请重新搜索。当前保留上次视图。');
+  return false;
+}
+function scheduleSearch(cursor = {}, delay = 0, step = 0) {
+  if ($('filter').disabled) return;
+  if (cursor.before || cursor.after) {
+    if (!pagingReady) return;
+    if (!matchesFilter(page?.query)) {
+      invalidate();
+      suspendPaging();
+      pause('条件已变化，请重新搜索。当前保留上次视图。');
+      return;
+    }
+  }
+  clearTimeout(timer);
+  pending = null;
+  matchIndex = -1;
+  $('filter').removeAttribute('aria-invalid');
+  const q = { ...filterOptions(), ...cursor };
+  let error = filterDraft.check();
+  if (error === '' && (q.text.length > 512 || new TextEncoder().encode(q.text).length > 512))
+    error = '搜索条件最多 512 个 UTF-8 字节。';
+  if (error === '' && /[\ud800-\udfff]/u.test(q.text)) error = '搜索条件含不完整字符，请重新输入。';
+  if (error === '' && !q.text && !Object.keys(cursor).length) return resume();
+  const serial = ++sequence;
+  // Keep the previous rows and fragment metadata for inspection, never their
+  // counts or navigation controls for a newly submitted or rejected condition.
+  suspendPaging();
+  pause(q.text ? '正在搜索缓冲区…' : '正在回看历史日志');
+  if (!lines.length) updateEmpty();
+  if (error !== '') {
+    if (error) $('filter').setAttribute('aria-invalid', 'true');
+    text('reviewText', (error ?? '请先完成输入。') + '保留上次视图。');
+    return;
+  }
   timer = setTimeout(() => {
     pending = { serial, q, step };
     runSearch().catch(report);
@@ -417,18 +465,19 @@ async function runSearch() {
     while (pending) {
       const { serial, q, step } = pending;
       pending = null;
+      if (!currentSearch(serial, q)) continue;
       let result;
       try {
         result = await call('Search', q);
       } catch (error) {
-        if (serial === sequence) {
+        if (currentSearch(serial, q)) {
           $('filter').setAttribute('aria-invalid', 'true');
           text('reviewText', '搜索失败，保留上次视图');
           report(error);
         }
         continue;
       }
-      if (serial !== sequence) continue;
+      if (!currentSearch(serial, q)) continue;
       clearNotice();
       if (!result.lines.length && (q.before || q.after)) {
         text('reviewText', '该页已移出缓冲区，请返回实时视图。');
@@ -443,6 +492,7 @@ async function runSearch() {
 }
 
 function showPage(result, q, serial, step) {
+  pagingReady = true;
   page = result;
   page.query = q;
   page.serial = serial;
@@ -461,7 +511,7 @@ function showPage(result, q, serial, step) {
 }
 
 function moveMatch(step) {
-  if (!page?.query.text || !lines.length || page.serial !== sequence) return;
+  if (!page?.query.text || !lines.length || page.serial !== sequence || !matchesFilter(page.query)) return;
   const next = matchIndex < 0 ? (step > 0 ? 0 : lines.length - 1) : matchIndex + step;
   if (next >= lines.length || next < 0) {
     const ahead = step > 0;
@@ -496,7 +546,7 @@ function format(next) {
 }
 
 function inspectMatch(e) {
-  if (matchIndex < 0) return false;
+  if (matchIndex < 0 || !matchesFilter(page?.query)) return false;
   e.preventDefault();
   $('rows').querySelector('.anchor [data-context]').click();
   return true;
@@ -655,13 +705,12 @@ export function initTerminal() {
   click('newer', () => turnPage(1));
   click('rows', (e) => {
     const around = +e.target.dataset.context;
-    if (!around) return;
-    $('filter').value = '';
+    if (!around || page?.serial !== sequence || !matchesFilter(page.query)) return;
+    filterDraft.clear();
     press('exclude', false);
     scheduleSearch({ around, until: page.until });
     log.focus({ preventScroll: true });
   });
-  on('filter', 'input', () => scheduleSearch({}, 160));
   on('filter', 'keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing && !inspectMatch(e)) scheduleSearch();
     if (e.key === 'Escape') {
