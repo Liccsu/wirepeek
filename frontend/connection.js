@@ -223,15 +223,15 @@ function config() {
   if (backend() === 'socket') return c;
   Object.assign(c.rtt, {
     searchAddress: $('searchAddress').value.trim(),
-    searchSize: +$('searchSize').value,
-    channel: +$('channel').value,
+    searchSize: rttNumbers.searchSize.read(),
+    channel: rttNumbers.channel.read(),
     probeSerial: $('probeSerial').value.trim(),
   });
   if (backend() === 'jlink') {
     Object.assign(c.rtt, {
       probe: $('probe').value,
       transport: $('rttTransport').value,
-      speedKhz: +$('speedKhz').value,
+      speedKhz: rttNumbers.speedKhz.read(),
     });
   } else {
     Object.assign(c.rtt, {
@@ -284,7 +284,8 @@ export function applyConfig(c) {
       for (const id of rttInputs(r.backend)) {
         resetConnectionInput.get(id)?.();
         const value = r[id === 'openocd' ? 'executable' : id] ?? '';
-        if (lineBreak.test(value)) rejectLine(id);
+        if (rttNumbers[id]) rttNumbers[id].load(value);
+        else if (lineBreak.test(value)) rejectLine(id);
         else {
           $(id).value = String(value);
           if (id === 'probeSerial') $(id).setCustomValidity('');
@@ -489,6 +490,7 @@ function singleEndpoint(value) {
   report('连接地址或串口名含换行，请重新输入单行内容。');
   return '';
 }
+const rttNumbers = {};
 const rttLabels = {
   probeSerial: '探针序列号', searchAddress: '搜索起始地址', searchSize: '搜索长度', channel: 'RTT 通道',
   speedKhz: '探针速度', openocd: 'OpenOCD 程序', interface: '探针配置', target: '芯片配置',
@@ -528,6 +530,11 @@ function validEndpoint() {
   if (kind() !== 'rtt') return true;
   for (const id of rttInputs(backend())) {
     const input = $(id);
+    if (rttNumbers[id]) {
+      if (rttNumbers[id].read() !== null) continue;
+      report(input.validationMessage);
+      return false;
+    }
     if (lineBreak.test(input.value)) rejectLine(id);
     if (id === 'probeSerial' && input.validity.customError) {
       report(input.validationMessage);
@@ -614,7 +621,18 @@ function bindProfileName() {
 }
 
 export function initConnections(startup) {
-  for (const id of ['port', 'address', ...Object.keys(rttLabels)]) guardConnectionInput(id);
+  for (const [id, min, max] of [['speedKhz', 100, 100000], ['searchSize', 16, 67108864], ['channel', 0, 255]]) {
+    // A canceled paste does not bubble an input event to linkSettings.
+    rttNumbers[id] = bindDecimalInput(id, rttLabels[id], min, max, {
+      onReject(message) {
+        resetSendOptions();
+        report(message);
+      },
+    });
+  }
+  for (const id of ['port', 'address', ...Object.keys(rttLabels)]) {
+    if (!rttNumbers[id]) guardConnectionInput(id);
+  }
   bundled = startup.bundled;
   on('timedCapture', 'change', captureHint);
   captureHint();

@@ -846,17 +846,17 @@ async function editBaud(value) {
   await field.events.input?.(event);
 }
 
-async function saveAndConnect() {
+async function saveAndConnect(key = 'baud') {
   const { get, configs, sent } = mock;
   const n = configs.length;
   await get('saveProfile').events.click();
   if (get('profileDialog').open) {
-    get('profileName').value = 'serial-test';
+    get('profileName').value = key + '-test';
     await get('profileName').events.input();
     await submitProfile();
   }
   await get('connectionForm').events.submit({ preventDefault() {} });
-  return configs.slice(n).map((c, i) => [sent[n + i][0], (c.profiles?.[0].config ?? c).baud]);
+  return configs.slice(n).map((c, i) => [sent[n + i][0], (c.profiles?.[0].config ?? c)[key]]);
 }
 const baudCalls = value => [['Terminal.SaveSettings', value], ['Terminal.Connect', value]];
 
@@ -1006,4 +1006,154 @@ test('a trailing rejected composition cannot overwrite a newly loaded custom bau
   field.value = '32000';
   await field.events.input({ data: '32000' });
   assert.deepEqual(await saveAndConnect(), baudCalls(32000));
+});
+
+async function rttDraft(driver, settings = {}) {
+  const { get, connectionStatus } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  const { prefs } = await import('../frontend/ui.js');
+  prefs.profiles = [];
+  get('profileDialog').close();
+  get('connectionForm').reportValidity = () => true;
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  applyConfig(rttConfig(driver, settings));
+}
+
+test('RTT numbers cannot round to valid integers in a saved profile or connection', async () => {
+  for (const [id, raw] of [['speedKhz', '4000.00000000000001'], ['searchSize', '65536.00000000000001'],
+    ['channel', '2.0000000000000001'], ['channel', '1e-400']]) {
+    for (const driver of id === 'speedKhz' ? ['jlink'] : ['jlink', 'openocd']) {
+      await rttDraft(driver);
+      mock.get(id).value = raw;
+      assert.deepEqual(await saveAndConnect('rtt'), [], id + ' ' + raw);
+    }
+  }
+});
+
+test('only explicit zero digits are valid for channel zero, including on profile load', async () => {
+  for (const driver of ['jlink', 'openocd']) {
+    for (const channel of ['', null, '0x0', '+0', '-0', '0e0', '0.0', '0 ', '0000', '０', [0]]) {
+      await rttDraft(driver, { channel });
+      assert.deepEqual(await saveAndConnect('rtt'), [], JSON.stringify(channel));
+    }
+    for (const channel of [0, '0', '000']) {
+      await rttDraft(driver, { channel });
+      const calls = await saveAndConnect('rtt');
+      assert.deepEqual(calls.map(([method, c]) => [method, c.channel]),
+        [['Terminal.SaveSettings', 0], ['Terminal.Connect', 0]]);
+    }
+  }
+});
+
+test('RTT limits are enforced even without native validation and keep the hex RAM address intact', async () => {
+  for (const [id, min, max] of [['speedKhz', 100, 100000], ['searchSize', 16, 67108864], ['channel', 0, 255]]) {
+    for (const value of [min - 1, max + 1, '1e2', '0x80', ' 128']) {
+      await rttDraft('jlink', { [id]: value });
+      assert.deepEqual(await saveAndConnect('rtt'), [], id + ' ' + value);
+    }
+    for (const value of [min, max]) {
+      await rttDraft('jlink', { [id]: value });
+      const calls = await saveAndConnect('rtt');
+      assert.deepEqual(calls.map(([method, c]) => [method, c[id], c.searchAddress]),
+        [['Terminal.SaveSettings', value, '0x20000000'], ['Terminal.Connect', value, '0x20000000']]);
+    }
+  }
+});
+
+test('switching RTT backend reads only the visible decimal fields and keeps rejected drafts', async () => {
+  const { get } = mock;
+  await rttDraft('openocd');
+  const change = async driver => {
+    get('rttBackend').value = driver;
+    await get('rttBackend').events.change();
+    get('address').value = '127.0.0.1:19021';
+  };
+  await change('jlink');
+  get('speedKhz').value = '4000.00000000000001';
+  assert.deepEqual(await saveAndConnect('rtt'), []);
+  await change('openocd');
+  const external = await saveAndConnect('rtt');
+  assert.deepEqual(external.map(([, c]) => [c.backend, c.executable, c.speedKhz]),
+    [['openocd', 'openocd', undefined], ['openocd', 'openocd', undefined]]);
+  get('channel').value = '1e-400';
+  await change('socket');
+  assert.deepEqual(await saveAndConnect('rtt'),
+    [['Terminal.SaveSettings', { backend: 'socket' }], ['Terminal.Connect', { backend: 'socket' }]]);
+  await change('openocd');
+  assert.deepEqual(await saveAndConnect('rtt'), []);
+  get('channel').value = '0';
+  await change('jlink');
+  assert.deepEqual(await saveAndConnect('rtt'), []);
+});
+
+test('RTT decimal inputs reject clipped suffixes before they become a valid upper bound', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  for (const [id, max] of [['speedKhz', '100000'], ['searchSize', '67108864'], ['channel', '255']]) {
+    const tag = html.match(new RegExp('<input[^>]+id="' + id + '"[^>]+>'))[0];
+    assert.doesNotMatch(tag, /type="number"/);
+    const cap = Number(tag.match(/maxlength="(\d+)"/)?.[1]);
+    assert.equal(cap, max.length + 2);
+    await rttDraft('jlink');
+    const field = mock.get(id);
+    for (const value of [max + '😀', max + '00000']) {
+      field.value = value.slice(0, cap).replace(/[\ud800-\udbff]$/, '');
+      await field.events.input({ inputType: 'insertFromPaste' });
+      assert.deepEqual(await saveAndConnect('rtt'), []);
+    }
+  }
+});
+
+test('a noncancelable numeric RTT drop clears an old command and cannot select channel zero', async () => {
+  await rttDraft('openocd', { channel: 5 });
+  const field = mock.get('channel');
+  mock.get('sendText').value = 'old draft';
+  await field.events.drop({ dataTransfer: { getData: () => '0\n0' }, cancelable: false, preventDefault() {} });
+  assert.equal(mock.get('sendText').value, '');
+  await field.events.beforeinput({ inputType: 'insertFromDrop', data: '00', cancelable: false, preventDefault() {} });
+  field.value = '00';
+  await field.events.input({ data: '00', inputType: 'insertFromDrop' });
+  assert.equal(field.value, '');
+  assert.match(field.error, /换行/);
+  assert.deepEqual(await saveAndConnect('rtt'), []);
+  field.value = '000';
+  await field.events.input({ inputType: 'insertText', data: '000' });
+  assert.deepEqual((await saveAndConnect('rtt')).map(([, rtt]) => rtt.channel), [0, 0]);
+});
+
+test('a stale RTT IME commit cannot replace a channel restored from another profile', async () => {
+  await rttDraft('jlink', { channel: 7 });
+  const field = mock.get('channel');
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '13' });
+  assert.deepEqual(await saveAndConnect('rtt'), []);
+  await rttDraft('openocd', { channel: 0 });
+  assert.equal(field.value, '0');
+  field.value = '13';
+  await field.events.input({ data: '13', inputType: 'insertFromComposition' });
+  assert.deepEqual(await saveAndConnect('rtt'), []);
+  await field.events.compositionstart();
+  field.value = '13';
+  await field.events.compositionend({ data: '13' });
+  assert.deepEqual((await saveAndConnect('rtt')).map(([, rtt]) => rtt.channel), [13, 13]);
+});
+
+test('canceling a multiline RTT paste reports the field before any submit and clears the send profile', async () => {
+  const { get } = mock;
+  const { prefs } = await import('../frontend/ui.js');
+  const { activeProfile, selectSendProfile } = await import('../frontend/send.js');
+  for (const [id, label] of [['speedKhz', '探针速度'], ['channel', 'RTT 通道'], ['searchSize', '搜索长度']]) {
+    await rttDraft('jlink');
+    const message = label + '不能含换行，请重新输入。';
+    prefs.profiles = ['current', message].map(name => ({ name, config: rttConfig('jlink') }));
+    selectSendProfile('current');
+    get('sendText').value = 'old draft';
+    get('notice').hidden = true;
+    get('noticeText').textContent = '';
+    await get(id).events.paste({ clipboardData: { getData: () => '1\n2' }, preventDefault() {} });
+    assert.equal(get('notice').hidden, false);
+    assert.equal(get('noticeText').textContent, message);
+    assert.equal(get('sendText').value, '');
+    assert.equal(activeProfile(), undefined);
+  }
 });

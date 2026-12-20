@@ -116,7 +116,7 @@
                 </select></label>
                 <div class="pair">
                   <label>接口<select id="rttTransport"><option value="swd">SWD</option><option value="jtag">JTAG</option></select></label>
-                  <label>速度 (kHz)<input id="speedKhz" type="number" min="100" max="100000" value="4000" required></label>
+                  <label>速度 (kHz)<input id="speedKhz" inputmode="numeric" pattern="[0-9]{1,6}" maxlength="8" title="100–100000，最多 6 位十进制数字" value="4000" required></label>
                 </div>
               </fieldset>
               <fieldset id="managedFields" hidden disabled>
@@ -128,8 +128,8 @@
                 <label>探针序列号<input id="probeSerial" placeholder="可选" spellcheck="false"></label>
                 <label>控制块搜索起始地址<input id="searchAddress" placeholder="0x20000000" spellcheck="false" required></label>
                 <div class="pair">
-                  <label>长度 (字节)<input id="searchSize" type="number" min="16" max="67108864" value="65536" required></label>
-                  <label>RTT 通道<input id="channel" type="number" min="0" max="255" value="0" required></label>
+                  <label>长度 (字节)<input id="searchSize" inputmode="numeric" pattern="[0-9]{1,8}" maxlength="10" title="16–67108864，最多 8 位十进制数字" value="65536" required></label>
+                  <label>RTT 通道<input id="channel" inputmode="numeric" pattern="[0-9]{1,3}" maxlength="5" title="0–255，最多 3 位十进制数字" value="0" required></label>
                 </div>
               </fieldset>
               <p class="hint" id="rttHint"></p>
