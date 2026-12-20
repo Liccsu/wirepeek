@@ -1359,3 +1359,278 @@ test('a late composition input cannot replace a canceled timeout after restorati
   assert.equal(calls.length, n + 1);
   assert.equal(calls.at(-1)[1].timeoutMs, 230);
 });
+
+async function transferLines(field, raw, path) {
+  const joined = raw.replace(/[\r\n]/g, '');
+  const transfer = { getData: () => raw };
+  let blocked = false;
+  const event = { inputType: 'insertFromDrop', data: joined, dataTransfer: transfer,
+    cancelable: true, preventDefault() { if (this.cancelable) blocked = true; } };
+  if (path === 'drop' || path === 'paste') {
+    event.cancelable = false;
+    if (path === 'paste') event.inputType = 'insertFromPaste';
+    await field.events[path]({ ...event, clipboardData: transfer });
+    delete event.dataTransfer;
+  }
+  if (path !== 'input only') await field.events.beforeinput(event);
+  if (blocked) return;
+  field.value = joined;
+  if (path === 'beforeinput') delete event.dataTransfer;
+  await field.events.input(event);
+}
+
+for (const path of ['drop', 'paste', 'beforeinput', 'input only']) {
+  test('command refuses sanitized multiline transfer via ' + path, async () => {
+    const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+    resetSendOptions();
+    sendStatus(true, 132);
+    get('sendMode').value = 'ascii';
+    get('ending').value = 'lf';
+    input.value = 'original';
+    await input.events.input();
+    const mark = calls.length;
+    await transferLines(input, 'A\r\nB', path);
+    await get('sendForm').events.submit({ preventDefault() {} });
+    await size.events.click();
+    assert.deepEqual(calls.slice(mark), []);
+    assert.equal(input.value, '');
+    assert.match(input.error, /换行/);
+    assert.equal(get('sendButton').disabled, true);
+    assert.equal(size.disabled, true);
+  });
+
+  test('expectation refuses sanitized multiline transfer via ' + path, async () => {
+    const field = await prepareExpectation('regex');
+    const mark = calls.length;
+    await transferLines(field, '^RE\nADY$', path);
+    await get('addStep').events.click();
+    await get('exchangeButton').events.click();
+    assert.deepEqual(calls.slice(mark), []);
+    assert.match(field.error, /换行/);
+    assert.equal(input.value, 'A');
+    assert.equal(input.error, '');
+    assert.equal(get('runSteps').disabled, true);
+  });
+}
+
+async function startTransferDraft() {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  sendStatus(true, 144);
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'lf';
+  input.value = 'original';
+  await input.events.input({ inputType: 'insertText', data: 'original' });
+}
+const submitCommand = () => get('sendForm').events.submit({ preventDefault() {} });
+const dropLines = field => field.events.drop({
+  dataTransfer: { getData: () => 'A\nB' }, cancelable: false, preventDefault() {},
+});
+
+for (const replacement of ['target', 'history']) {
+  test('a late drop cannot become a command after changing ' + replacement, async () => {
+    await startTransferDraft();
+    await submitCommand();
+    const mark = calls.length;
+    await dropLines(input);
+    if (replacement === 'target') {
+      const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+      resetSendOptions();
+      sendStatus(true, 145);
+    } else {
+      await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+      assert.equal(input.value, 'original');
+      assert.equal(input.error, '');
+    }
+    await input.events.beforeinput({ inputType: 'insertFromDrop', data: 'AB', cancelable: false, preventDefault() {} });
+    input.value = 'AB';
+    await input.events.input({ inputType: 'insertFromDrop', data: 'AB' });
+    await submitCommand();
+    assert.deepEqual(calls.slice(mark), []);
+    assert.match(input.error, /换行/);
+  });
+}
+
+test('a canceled composition cannot turn rejected content into a bare LF', async () => {
+  await startTransferDraft();
+  const mark = calls.length;
+  await transferLines(input, 'A\nB', 'input only');
+  await input.events.compositionstart?.();
+  input.value = '中';
+  await input.events.input({ isComposing: true, inputType: 'insertCompositionText', data: '中' });
+  input.value = '';
+  await input.events.compositionend?.({ data: '' });
+  await input.events.input({ inputType: 'insertFromComposition', data: '' });
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark), []);
+  assert.ok(input.error);
+  await input.events.compositionstart?.();
+  input.value = '中文';
+  await input.events.input({ isComposing: true, inputType: 'insertCompositionText', data: '中文' });
+  await input.events.compositionend?.({ data: '中文' });
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark), [['Terminal.Send', '中文', 'ascii', 'lf']]);
+});
+
+test('a conflicting HEX transfer cannot substitute different bytes for a multiline paste', async () => {
+  await startTransferDraft();
+  get('sendMode').value = 'hex';
+  await get('sendMode').events.change();
+  input.selectionStart = 0;
+  input.selectionEnd = input.value.length;
+  const mark = calls.length;
+  await input.events.beforeinput({ inputType: 'insertFromPaste', data: 'AA\nBB',
+    dataTransfer: { getData: () => '11 22' }, preventDefault() {} });
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark), []);
+  assert.ok(input.error);
+});
+
+test('mislabeled drop continuations and late composition inputs never unlock send', async () => {
+  await startTransferDraft();
+  const mark = calls.length;
+  await dropLines(input);
+  await input.events.beforeinput({ inputType: 'insertText', data: 'AB', cancelable: false, preventDefault() {} });
+  input.value = 'AB';
+  await input.events.input({ inputType: 'insertText', data: 'AB' });
+  await submitCommand();
+  for (const value of ['', 'AB']) {
+    input.value = value;
+    await input.events.input({ inputType: 'insertFromComposition', data: value });
+    await submitCommand();
+  }
+  assert.deepEqual(calls.slice(mark), []);
+  await input.events.beforeinput({ inputType: 'insertText', data: 'C' });
+  input.value = 'C';
+  await input.events.input({ inputType: 'insertText', data: 'C' });
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark), [['Terminal.Send', 'C', 'ascii', 'lf']]);
+});
+
+test('a sanitized clipboard source cannot hide multiline drop data', async () => {
+  await startTransferDraft();
+  const mark = calls.length;
+  await input.events.drop({ clipboardData: { getData: () => 'AB' },
+    dataTransfer: { getData: () => 'A\nB' }, preventDefault() {} });
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark), []);
+  assert.match(input.error, /换行/);
+});
+
+test('delayed input directly after resetting the send target still belongs to the old drop', async () => {
+  const { resetSendOptions } = await import('../frontend/send.js');
+  await startTransferDraft();
+  const mark = calls.length;
+  await dropLines(input);
+  resetSendOptions();
+  input.value = 'AB';
+  await input.events.input({ data: 'AB', inputType: 'insertFromDrop' });
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark), []);
+});
+
+test('an isolated multiline compositionend cannot create a joined command or expectation', async () => {
+  await startTransferDraft();
+  const mark = calls.length;
+  input.value = 'AB';
+  await input.events.compositionend({ data: 'A\nB' });
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark), []);
+  await input.events.beforeinput({ inputType: 'insertText', data: 'A' });
+  const field = await prepareExpectation();
+  const afterPreview = calls.length;
+  field.value = 'AB';
+  await field.events.compositionend({ data: 'A\nB' });
+  await get('addStep').events.click();
+  await get('exchangeButton').events.click();
+  assert.deepEqual(calls.slice(afterPreview), []);
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '就绪' });
+  field.value = '就绪';
+  await field.events.input({ inputType: 'insertFromComposition', data: '就绪' });
+  await get('exchangeButton').events.click();
+  assert.equal(calls.at(-1)[1].expect.text, '就绪');
+});
+
+test('HEX expectations reject conflicting sources but preserve equivalent multiline input', async () => {
+  const field = await prepareExpectation('hex');
+  const mark = calls.length;
+  for (const data of ['1122', 'AABB']) {
+    field.selectionStart = field.selectionEnd = 0;
+    await field.events.beforeinput({ inputType: 'insertFromPaste', data,
+      dataTransfer: { getData: () => 'AA\r\nBB' }, preventDefault() {} });
+    await get('exchangeButton').events.click();
+    if (data === '1122') assert.deepEqual(calls.slice(mark), []);
+  }
+  assert.equal(calls.at(-1)[0], 'Terminal.Exchange');
+  assert.equal(calls.at(-1)[1].expect.text, 'AA  BB');
+});
+
+test('recalling a valid history entry allows a new IME edit and intentional deletion', async () => {
+  await startTransferDraft();
+  await submitCommand();
+  for (const action of ['compose', 'delete']) {
+    await transferLines(input, 'A\nB', 'input only');
+    await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+    assert.equal(input.value, 'original');
+    if (action === 'compose') {
+      input.selectionStart = input.selectionEnd = input.value.length;
+      await input.events.compositionstart();
+      input.value = 'original中';
+      await input.events.input({ inputType: 'insertCompositionText', data: '中', isComposing: true });
+      await input.events.compositionend({ data: '中' });
+      await input.events.input({ inputType: 'insertFromComposition', data: '中' });
+      assert.equal(input.value, 'original中');
+    } else {
+      input.value = '';
+      await input.events.input({ inputType: 'deleteContentBackward' });
+      assert.equal(size.textContent, '1 B');
+    }
+    assert.equal(input.error, '');
+    await input.events.keydown({ key: 'ArrowDown', preventDefault() {} });
+  }
+});
+
+test('an independent beforeinput paste can recover without a paste event', async () => {
+  await startTransferDraft();
+  await transferLines(input, 'A\nB', 'input only');
+  await input.events.beforeinput({ inputType: 'insertFromPaste', data: 'fresh' });
+  input.value = 'fresh';
+  await input.events.input({ inputType: 'insertFromPaste', data: 'fresh' });
+  assert.equal(input.error, '');
+  assert.equal(input.value, 'fresh');
+});
+
+test('multiline compositionend followed by ordinary-looking input cannot send', async () => {
+  await startTransferDraft();
+  const mark = calls.length;
+  await input.events.compositionend({ data: 'A\nB' });
+  input.value = 'AB';
+  await input.events.input({ inputType: 'insertText', data: 'AB' });
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark), []);
+});
+
+test('a noncancelable beforeinput after multiline compositionend cannot revive either field', async () => {
+  for (const command of [true, false]) {
+    if (command) await startTransferDraft();
+    const field = command ? input : await prepareExpectation();
+    const mark = calls.length;
+    await field.events.compositionend({ data: 'A\nB' });
+    await field.events.beforeinput({ inputType: 'insertText', data: 'AB', cancelable: false, preventDefault() {} });
+    field.value = 'AB';
+    await field.events.input({ inputType: 'insertText', data: 'AB' });
+    if (command) await submitCommand();
+    else await get('exchangeButton').events.click();
+    assert.deepEqual(calls.slice(mark), []);
+    assert.match(field.error, /换行/);
+    await field.events.beforeinput({ inputType: 'insertText', data: 'C', cancelable: true });
+    field.value = 'C';
+    await field.events.input({ inputType: 'insertText', data: 'C' });
+    assert.equal(field.error, '');
+    if (command) await submitCommand();
+    else await get('exchangeButton').events.click();
+    assert.equal(calls.length, mark + 1);
+    assert.equal(command ? calls.at(-1)[1] : calls.at(-1)[1].expect.text, 'C');
+  }
+});
