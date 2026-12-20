@@ -2944,3 +2944,322 @@ test('a false panel option still requires explicit boolean approval', async t =>
   assert.equal(replies.length, 1);
   assert.match(replies[0][2], /撤回|过期/);
 });
+
+async function secondaryDraft(t, preview = () => ({ bytes: 3, hex: '41 42 0A' })) {
+  const seen = [];
+  let link = 9, refresh;
+  t.mock.method(globalThis, 'setTimeout', fn => { refresh = fn; });
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ChannelList') return [38, 39].map(id => ({ id, kind: 'tcp', address: 'localhost:' + id }));
+    if (method === 'Terminal.PollChannels') return { id: args[0], primary: { status: {} },
+      secondary: { status: { state: 'CONNECTED' }, connectionId: link } };
+    seen.push([method, ...args]);
+    if (method === 'Terminal.PreviewSend') return preview();
+    if (method === 'Terminal.AddChannel') return 40;
+    assert.equal(method, 'Terminal.SendChannel');
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  await nextTurn();
+  $('channelTabs').children[0].onclick();
+  await nextTurn();
+  $('extraTX').open = true;
+  $('extraMode').value = 'ascii';
+  $('extraEnding').value = 'lf';
+  $('channelKind').value = 'tcp';
+  $('channelEncoding').value = 'utf-8';
+  return { seen, async reconnect() { link++; await refresh(); } };
+}
+async function confirmExtra() {
+  await $('extraPreview').click();
+  await $('extraSend').click();
+}
+for (const [id, raw] of [['extraInput', 'A\r\nB'], ['channelAddress', '127.0.0.1:71\n50']]) {
+  for (const phase of ['drop', 'beforeinput', 'input']) {
+    test('secondary ' + id + ' cannot join multiline text from ' + phase, async t => {
+      const { seen } = await secondaryDraft(t);
+      const field = $(id), joined = raw.replace(/[\r\n]/g, '');
+      const event = { dataTransfer: { getData: () => raw }, inputType: 'insertFromDrop', data: joined,
+        cancelable: false, preventDefault() {} };
+      if (phase === 'drop') await field.events.drop?.(event);
+      if (phase !== 'input') await field.events.beforeinput({ ...event, inputType: 'insertText',
+        dataTransfer: phase === 'beforeinput' ? event.dataTransfer : undefined });
+      field.value = joined;
+      await field.events.input({ ...event, dataTransfer: phase === 'input' ? event.dataTransfer : undefined });
+      if (id === 'extraInput') await confirmExtra();
+      else await $('addChannel').click();
+      assert.deepEqual(seen, []);
+      assert.equal(field.value, '');
+      assert.match($('channelActionError').textContent, /换行/);
+    });
+  }
+}
+
+test('secondary multiline HEX cannot become just an LF', async t => {
+  const { seen } = await secondaryDraft(t, () => ({ bytes: 1, hex: '0A' }));
+  $('extraMode').value = 'hex';
+  $('extraInput').value = ' ';
+  await $('extraInput').events.input({ inputType: 'insertFromDrop', dataTransfer: { getData: () => '\r\n ' } });
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+for (const change of ['tab', 'link', 'collapse']) {
+  test('secondary delayed transfer cannot cross a change of ' + change, async t => {
+    const { seen, reconnect } = await secondaryDraft(t);
+    const field = $('extraInput');
+    await field.events.drop?.({ dataTransfer: { getData: () => 'AB' }, preventDefault() {} });
+    if (change === 'tab') {
+      $('channelTabs').children[1].onclick();
+      await nextTurn();
+    } else if (change === 'link') await reconnect();
+    else {
+      await $('extraTXSummary').click();
+      $('extraTX').open = false;
+      $('extraTX').open = true;
+    }
+    field.value = 'AB';
+    await field.events.input({ data: 'AB', inputType: 'insertFromDrop' });
+    await confirmExtra();
+    assert.deepEqual(seen, []);
+    assert.equal(field.value, '');
+  });
+}
+
+test('secondary stale preview failure cannot replace a newer multiline warning', async t => {
+  const slow = Promise.withResolvers();
+  const { seen } = await secondaryDraft(t, () => slow.promise);
+  const field = $('extraInput');
+  field.value = 'AB';
+  await field.events.input();
+  const pending = $('extraPreview').click();
+  await field.events.beforeinput({ data: 'X\nY', preventDefault() {} });
+  slow.reject(Error('stale error'));
+  await pending;
+  await $('extraSend').click();
+  assert.match($('channelActionError').textContent, /换行/);
+  assert.equal(seen.length, 1);
+});
+
+test('secondary transfer followed by delayed beforeinput on another link remains rejected', async t => {
+  const { seen, reconnect } = await secondaryDraft(t);
+  const field = $('extraInput');
+  await field.events.drop({ dataTransfer: { getData: () => 'AB' }, preventDefault() {} });
+  await reconnect();
+  const event = { inputType: 'insertFromDrop', data: 'AB', cancelable: false, preventDefault() {} };
+  await field.events.beforeinput(event);
+  field.value = 'AB';
+  await field.events.input(event);
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+test('secondary transfer while sender is collapsed cannot be used when reopened', async t => {
+  const { seen } = await secondaryDraft(t);
+  await $('extraTXSummary').click();
+  $('extraTX').open = false;
+  $('extraInput').value = 'AB';
+  await $('extraInput').events.input({ inputType: 'insertFromDrop', data: 'AB' });
+  $('extraTX').open = true;
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+test('secondary composition must not move across a connection change', async t => {
+  const { seen, reconnect } = await secondaryDraft(t);
+  const field = $('extraInput');
+  await field.events.compositionstart();
+  field.value = 'AB';
+  await field.events.input({ inputType: 'insertCompositionText', isComposing: true });
+  await confirmExtra();
+  await reconnect();
+  await field.events.compositionend({ data: 'AB' });
+  await field.events.beforeinput({ data: 'AB', inputType: 'insertText', cancelable: false, preventDefault() {} });
+  field.value = 'AB';
+  await field.events.input({ data: 'AB', inputType: 'insertText' });
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+test('secondary address transfer interrupted by closing the dialog cannot create a channel later', async t => {
+  const { seen } = await secondaryDraft(t);
+  const field = $('channelAddress'), value = '127.0.0.1:7100';
+  await field.events.paste({ clipboardData: { getData: () => value }, preventDefault() {} });
+  $('channelDialog').close();
+  await $('openChannels').click();
+  await nextTurn();
+  field.value = value;
+  await field.events.input({ inputType: 'insertFromPaste', data: value });
+  await $('addChannel').click();
+  assert.deepEqual(seen, []);
+});
+
+for (const raw of ['AB', 'A\nB', 'IME']) {
+  test('secondary reconnect between beforeinput and input ignores the old ' + JSON.stringify(raw), async t => {
+    const { seen, reconnect } = await secondaryDraft(t);
+    const field = $('extraInput');
+    if (raw === 'IME') {
+      await field.events.compositionstart();
+      await field.events.compositionend({ data: 'AB' });
+    } else {
+      await field.events.drop({ dataTransfer: { getData: () => raw }, cancelable: false, preventDefault() {} });
+      await field.events.beforeinput({ inputType: 'insertText', data: 'AB', cancelable: false, preventDefault() {} });
+    }
+    await reconnect();
+    field.value = 'AB';
+    await field.events.input({ inputType: 'insertText', data: 'AB' });
+    await confirmExtra();
+    assert.deepEqual(seen, []);
+    const fresh = { inputType: 'insertText', data: 'C', cancelable: true };
+    await field.events.beforeinput(fresh);
+    field.value = 'C';
+    await field.events.input(fresh);
+    await $('extraSend').click();
+    assert.deepEqual(seen, []);
+    await confirmExtra();
+    assert.deepEqual(seen, [['Terminal.PreviewSend', 'C', 'ascii', 'lf'],
+      ['Terminal.SendChannel', 38, 10, 'C', 'ascii', 'lf']]);
+  });
+}
+
+for (const id of ['channelAddress', 'extraInput']) {
+  test('secondary multiline IME cannot be accepted by an unpreventable edit in ' + id, async t => {
+    const { seen } = await secondaryDraft(t);
+    const field = $(id), raw = id === 'channelAddress' ? '127.0.0.1:71\n50' : 'A\nB';
+    await field.events.compositionstart();
+    await field.events.compositionend({ data: raw });
+    const edit = { inputType: 'insertText', data: raw.replace('\n', ''), cancelable: false, preventDefault() {} };
+    await field.events.beforeinput(edit);
+    field.value = edit.data;
+    await field.events.input(edit);
+    if (id === 'channelAddress') await $('addChannel').click();
+    else await confirmExtra();
+    assert.deepEqual(seen, []);
+    assert.equal(field.value, '');
+  });
+}
+
+test('secondary plain beforeinput cannot finish on another target', async t => {
+  const { seen, reconnect } = await secondaryDraft(t);
+  const field = $('extraInput'), event = { inputType: 'insertText', data: 'A' };
+  await field.events.beforeinput(event);
+  await reconnect();
+  field.value = 'A';
+  await field.events.input(event);
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+test('secondary explicit single-line HEX paste remains previewable once after rejection', async t => {
+  const { seen } = await secondaryDraft(t);
+  const field = $('extraInput');
+  $('extraMode').value = 'hex';
+  await field.events.paste({ clipboardData: { getData: () => '41 42' },
+    dataTransfer: { getData: () => '41\n42' }, preventDefault() {} });
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+  await field.events.paste({ clipboardData: { getData: () => '41 42' } });
+  await field.events.beforeinput({ inputType: 'insertFromPaste', data: '41 42' });
+  field.value = '41 42';
+  await field.events.input({ inputType: 'insertFromPaste', data: '41 42' });
+  await confirmExtra();
+  await $('extraSend').click();
+  assert.deepEqual(seen, [['Terminal.PreviewSend', '41 42', 'hex', 'lf'],
+    ['Terminal.SendChannel', 38, 9, '41 42', 'hex', 'lf']]);
+});
+
+test('secondary IME selection replacement waits for the complete address', async t => {
+  const { seen } = await secondaryDraft(t);
+  const field = $('channelAddress');
+  field.value = '127.0.0.1:7100';
+  await field.events.beforeinput({ inputType: 'insertText', data: field.value });
+  await field.events.input({ inputType: 'insertText', data: field.value });
+  field.selectionStart = field.value.length - 2;
+  field.selectionEnd = field.value.length;
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '50' });
+  await $('addChannel').click();
+  assert.deepEqual(seen, []);
+  field.value = '127.0.0.1:7150';
+  await field.events.input({ inputType: 'insertFromComposition', data: '50' });
+  await $('addChannel').click();
+  assert.deepEqual(seen, [['Terminal.AddChannel', 'tcp', '127.0.0.1:7150', 'utf-8']]);
+});
+
+test('secondary unfinished edits revoke both the preview and its confirmation', async t => {
+  const { seen } = await secondaryDraft(t);
+  const field = $('extraInput');
+  field.value = 'A';
+  await field.events.input({ inputType: 'insertText', data: 'A' });
+  await $('extraPreview').click();
+  assert.equal($('extraSend').disabled, false);
+  await field.events.beforeinput({ inputType: 'insertText', data: 'B' });
+  await confirmExtra();
+  assert.equal(seen.length, 1);
+  assert.equal($('extraSend').disabled, true);
+  assert.equal($('extraBytes').textContent, '');
+});
+
+test('secondary input without compositionstart cannot preview an IME fragment', async t => {
+  const { seen } = await secondaryDraft(t);
+  const field = $('extraInput');
+  field.value = 'A';
+  await field.events.input({ isComposing: true, inputType: 'insertCompositionText', data: 'A' });
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+test('secondary partial IME confirmation labeled insertText cannot replace the expected commit', async t => {
+  const { seen } = await secondaryDraft(t);
+  const field = $('extraInput');
+  field.value = 'A';
+  await field.events.input({ inputType: 'insertText', data: 'A' });
+  field.selectionStart = field.selectionEnd = 1;
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: 'BC' });
+  field.value = 'AB';
+  await field.events.input({ inputType: 'insertText', data: 'B' });
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+test('secondary rejected drop remains blocked across repeated beforeinput notifications', async t => {
+  const { seen } = await secondaryDraft(t);
+  const field = $('extraInput');
+  const event = { inputType: 'insertFromDrop', data: 'AB', cancelable: false, preventDefault() {} };
+  await field.events.drop({ ...event, dataTransfer: { getData: () => 'A\nB' } });
+  await field.events.beforeinput(event);
+  await field.events.beforeinput(event);
+  field.value = 'AB';
+  await field.events.input(event);
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+test('secondary canceled composition cannot confirm intermediate text before restoration', async t => {
+  const { seen } = await secondaryDraft(t);
+  const field = $('extraInput');
+  field.value = 'A';
+  await field.events.input({ inputType: 'insertText', data: 'A' });
+  await field.events.compositionstart();
+  field.value = 'AB';
+  await field.events.input({ inputType: 'insertCompositionText', isComposing: true });
+  await field.events.compositionend({ data: '' });
+  await field.events.input({ inputType: 'insertText', data: 'B' });
+  await confirmExtra();
+  assert.deepEqual(seen, []);
+});
+
+test('secondary current preview errors are visible, including after fresh input', async t => {
+  const { seen } = await secondaryDraft(t, () => { throw Error('invalid HEX'); });
+  const field = $('extraInput');
+  $('extraMode').value = 'hex';
+  await field.events.paste({ clipboardData: { getData: () => 'A\nB' }, preventDefault() {} });
+  const event = { inputType: 'insertText', data: 'X' };
+  await field.events.beforeinput(event);
+  field.value = 'X';
+  await field.events.input(event);
+  await confirmExtra();
+  assert.match($('channelActionError').textContent, /invalid HEX/);
+  assert.deepEqual(seen, [['Terminal.PreviewSend', 'X', 'hex', 'lf']]);
+});
