@@ -814,3 +814,218 @@ test('noncancelable expectation edits stay isolated from the command and recover
   assert.equal(calls.at(-1)[1].command.data, 'A');
   assert.equal(calls.at(-1)[1].expect.text, 'B');
 });
+
+const submitCRC = () => get('crcForm').events.submit({ preventDefault() {} });
+async function openCRC() {
+  const { resetSendOptions } = await import('../frontend/send.js');
+  resetSendOptions();
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'raw';
+  input.value = '1234567890123456';
+  await input.events.input();
+  await get('crcButton').events.click();
+  get('crcEnabled').checked = true;
+  await get('crcEnabled').events.change();
+}
+
+test('native clipping cannot silently shorten either CRC offset', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  await openCRC();
+  for (const id of ['crcStart', 'crcEnd']) {
+    const field = get(id);
+    const cap = Number(html.match(new RegExp('id="' + id + '"[^>]*maxlength="([0-9]+)"'))?.[1]);
+    for (const data of ['100000', '000123', '00012😀', '1'.repeat(100)]) {
+      field.value = data.slice(0, cap).replace(/[\ud800-\udbff]$/, '');
+      await field.events.input?.();
+      await submitCRC();
+      assert.ok(get('crcDialog').open, id + ' ' + data);
+      assert.ok(field.error);
+    }
+    field.value = id === 'crcStart' ? '00001' : '12';
+    await field.events.input?.();
+    assert.equal(field.error, '');
+  }
+  await submitCRC();
+  assert.match(get('crcButton').title, /\[1, 12\)/);
+});
+
+test('multiline CRC offsets never join digits or select the optional end default', async () => {
+  await openCRC();
+  const mark = calls.length;
+  for (const id of ['crcStart', 'crcEnd']) {
+    const field = get(id);
+    for (const source of ['paste', 'drop', 'beforeinput']) {
+      for (const data of ['1\n2', '\r\n']) {
+        let prevented = false;
+        await field.events[source]?.({ data, clipboardData: { getData: () => data },
+          dataTransfer: { getData: () => data }, preventDefault() { prevented = true; } });
+        if (!prevented) field.value = data.replace(/[\r\n]/g, '');
+        await submitCRC();
+        assert.ok(get('crcDialog').open, source + ' ' + id);
+        assert.ok(prevented);
+        assert.match(field.error, /换行/);
+        assert.equal(input.value, '1234567890123456');
+        assert.equal(calls.length, mark);
+      }
+    }
+    field.value = id === 'crcStart' ? '1' : '8';
+    await field.events.input?.();
+  }
+  get('crcEnd').value = '';
+  await get('crcEnd').events.input?.({ inputType: 'deleteContentBackward' });
+  await submitCRC();
+  assert.match(get('crcButton').title, /\[1, 末尾\)/);
+});
+
+test('a noncancelable CRC insertion cannot replace a previous range, cancellation restores it', async () => {
+  await openCRC();
+  get('crcStart').value = '2';
+  get('crcEnd').value = '9';
+  get('crcOrder').value = 'big';
+  await submitCRC();
+  const applied = get('crcButton').title;
+  await get('crcButton').events.click();
+  const field = get('crcEnd');
+  await field.events.drop?.({ dataTransfer: { getData: () => '1\n2' }, cancelable: false, preventDefault() {} });
+  await field.events.beforeinput?.({ data: '12', inputType: 'insertFromDrop', cancelable: false, preventDefault() {} });
+  field.value = '12';
+  await field.events.input?.({ data: '12' });
+  await submitCRC();
+  assert.ok(get('crcDialog').open);
+  assert.equal(get('crcButton').title, applied);
+  await field.events.beforeinput?.({ data: '1\n3', cancelable: false, preventDefault() {} });
+  get('crcDialog').close();
+  await get('crcButton').events.click();
+  assert.equal(field.error, '');
+  assert.equal(field.value, '9');
+  field.value = '10';
+  await field.events.input?.({ data: '10' });
+  await submitCRC();
+  result = { bytes: 18, hex: '00 00' };
+  await size.events.click();
+  assert.deepEqual(calls.at(-1), ['Terminal.PreviewSendCRC', '1234567890123456', 'ascii', 'raw',
+    { start: 2, end: 10, order: 'big' }]);
+  get('previewDialog').close();
+});
+
+test('CRC submission rechecks raw ASCII digits, required start and byte bounds even without native validation', async () => {
+  await openCRC();
+  for (const [start, end] of [['', '5'], ['0', ' '], ['0', '1e1'], ['-1', '5'], ['0', '10\n'],
+    ['0', '000012'], ['1', '1'], ['65538', ''], ['0', '65539']]) {
+    get('crcStart').value = start;
+    get('crcEnd').value = end;
+    await submitCRC();
+    assert.ok(get('crcDialog').open, JSON.stringify([start, end]));
+  }
+  get('crcStart').value = '65537';
+  get('crcEnd').value = '65538';
+  await submitCRC();
+  assert.equal(get('crcDialog').open, false);
+  assert.ok(size.disabled, 'range still exceeds this short draft');
+});
+
+test('disabling CRC explicitly discards invalid offsets, reenabling without applying keeps the rejection', async () => {
+  await openCRC();
+  const toggle = async enabled => {
+    get('crcEnabled').checked = enabled;
+    await get('crcEnabled').events.change();
+  };
+  const field = get('crcEnd');
+  await field.events.paste({ clipboardData: { getData: () => '\n' }, preventDefault() {} });
+  await toggle(false);
+  await toggle(true);
+  await submitCRC();
+  assert.ok(get('crcDialog').open);
+  await toggle(false);
+  await submitCRC();
+  assert.equal(get('crcDialog').open, false);
+  assert.equal(get('crcButton')['aria-pressed'], 'false');
+  assert.equal(input.value, '1234567890123456');
+  await get('crcButton').events.click();
+  assert.equal(field.error, '');
+  assert.equal(field.value, '');
+  assert.equal(get('crcStart').value, '0');
+  await toggle(true);
+  await submitCRC();
+  assert.match(get('crcButton').title, /\[0, 末尾\)/);
+});
+
+test('typing past five digits cannot turn the suffix into a valid CRC range', async () => {
+  await openCRC();
+  const field = get('crcEnd');
+  for (const data of '1234567') {
+    field.value += data;
+    await field.events.input({ data });
+  }
+  await submitCRC();
+  assert.ok(get('crcDialog').open);
+  assert.match(field.error, /5/);
+  field.value = '7';
+  await field.events.input({ data: '7' });
+  await submitCRC();
+  assert.match(get('crcButton').title, /\[0, 7\)/);
+});
+
+test('an aborted composition cannot turn a rejected CRC end into the whole frame', async () => {
+  await openCRC();
+  const field = get('crcEnd');
+  await field.events.compositionstart();
+  field.value = '12';
+  await field.events.input({ data: '12', isComposing: true });
+  await submitCRC();
+  assert.ok(get('crcDialog').open);
+  await field.events.compositionend({ data: '1\n2' });
+  field.value = '12';
+  await field.events.input({ data: '12', isComposing: false });
+  assert.equal(field.value, '');
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '' });
+  await submitCRC();
+  assert.ok(get('crcDialog').open);
+  assert.match(field.error, /换行/);
+  await field.events.compositionstart();
+  field.value = '15';
+  await field.events.compositionend({ data: '15' });
+  await submitCRC();
+  assert.match(get('crcButton').title, /\[0, 15\)/);
+});
+
+test('a valid CRC commit without compositionstart clears only the previous rejection', async () => {
+  await openCRC();
+  const field = get('crcEnd');
+  await field.events.paste({ clipboardData: { getData: () => '1\n2' }, preventDefault() {} });
+  field.value = '9';
+  await field.events.input({ isComposing: true, data: '9' });
+  await field.events.compositionend({ data: '9' });
+  await submitCRC();
+  assert.equal(get('crcDialog').open, false);
+  assert.match(get('crcButton').title, /\[0, 9\)/);
+});
+
+test('a fresh CRC composition cannot be consumed as a missing trailing event from an earlier rejection', async () => {
+  await openCRC();
+  const field = get('crcEnd');
+  await field.events.compositionstart();
+  field.value = '12';
+  await field.events.compositionend({ data: '1\n2' });
+  field.value = '9';
+  await field.events.input({ isComposing: true, data: '9' });
+  await field.events.compositionend({ data: '9' });
+  await submitCRC();
+  assert.equal(get('crcDialog').open, false);
+  assert.match(get('crcButton').title, /\[0, 9\)/);
+});
+
+test('a CRC commit whose value is still missing never selects the empty end default', async () => {
+  await openCRC();
+  const field = get('crcEnd');
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '9' });
+  await submitCRC();
+  assert.ok(get('crcDialog').open);
+  field.value = '9';
+  await field.events.input({ data: '9' });
+  await submitCRC();
+  assert.match(get('crcButton').title, /\[0, 9\)/);
+});

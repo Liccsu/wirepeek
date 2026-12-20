@@ -6,6 +6,7 @@ import {
   click,
   confirmAction,
   element,
+  guardSingleLine,
   icon,
   notify,
   on,
@@ -163,7 +164,7 @@ function fields() {
   $('signals').hidden = !serial;
   if (addressKey) addresses.set(addressKey, $('address').value.trim());
   addressKey = rtt ? `rtt-${backend()}` : k;
-  pendingInputs.delete('address');
+  resetConnectionInput.get('address')?.();
   $('address').value = addresses.get(addressKey) || '';
   $('address').placeholder =
     rtt && !socket ? '127.0.0.1:19021' : k === 'tcp-server' ? 'bind_addr:port' : 'host:port';
@@ -262,7 +263,7 @@ export function applyConfig(c) {
   fields();
   if (c.kind === 'serial') {
     for (const id of ['dataBits', 'parity', 'stopBits']) $(id).value = c[id];
-    pendingInputs.delete('port');
+    resetConnectionInput.get('port')?.();
     const port = singleEndpoint(c.port);
     $('port').value = port;
     listPorts(port);
@@ -278,7 +279,7 @@ export function applyConfig(c) {
     if (c.kind === 'rtt' && c.rtt.backend !== 'socket') {
       const r = c.rtt;
       for (const id of rttInputs(r.backend)) {
-        pendingInputs.delete(id);
+        resetConnectionInput.get(id)?.();
         const value = r[id === 'openocd' ? 'executable' : id] ?? '';
         if (lineBreak.test(value)) rejectLine(id);
         else {
@@ -502,40 +503,16 @@ function rejectLine(id) {
   if (id === 'probeSerial') field.setCustomValidity(message);
   report(message);
 }
-// A native insertion belongs to the current draft only. Drop it on programmatic replacement.
-const pendingInputs = new Map();
-function guardSingleLine(id, reject, edit) {
-  const field = $(id);
-  function check(e, data, next) {
-    const pending = pendingInputs.get(id);
-    pendingInputs.delete(id);
-    // A noncancelable transfer may be followed by an already sanitized beforeinput.
-    const continuation = pending && (pending === e.inputType ||
-      pending === 'composition' && ['insertFromComposition', 'insertCompositionText'].includes(e.inputType));
-    if (!continuation && !lineBreak.test(data ?? '') && !lineBreak.test(e.data ?? '')) return;
-    e.preventDefault();
-    if (e.cancelable === false) pendingInputs.set(id, next);
-    if (continuation) field.value = '';
-    else reject(e);
-  }
-  on(id, 'paste', e => check(e, e.clipboardData?.getData('text/plain'), 'insertFromPaste'));
-  on(id, 'drop', e => check(e, e.dataTransfer?.getData('text/plain'), 'insertFromDrop'));
-  on(id, 'beforeinput', e => check(e, e.dataTransfer?.getData('text/plain') || e.data, 'input'));
-  on(id, 'input', e => {
-    // Preserve the original rejection and its reason through the trailing native edit.
-    if (pendingInputs.delete(id)) field.value = '';
-    else if (lineBreak.test(e?.data ?? '') || lineBreak.test(field.value)) reject(e);
-    else edit(e);
-  });
-}
+const resetConnectionInput = new Map();
 function guardConnectionInput(id) {
-  guardSingleLine(id, () => {
+  const reset = guardSingleLine(id, () => {
     // A canceled paste won't bubble an input event to linkSettings.
     resetSendOptions();
     rejectLine(id);
   }, () => {
     if (id === 'probeSerial') $(id).setCustomValidity('');
   });
+  resetConnectionInput.set(id, reset);
 }
 function validEndpoint() {
   const field = kind() === 'serial' ? ($('ports').value === '@manual' ? $('port') : $('ports')) : $('address');
@@ -586,12 +563,12 @@ function bindProfileName() {
     matched = prefs.profiles.find(p => p.name === field.value.trim());
     text('confirmProfile', matched ? '更新方案' : '保存');
   }
-  guardSingleLine('profileName', e => {
+  const reset = guardSingleLine('profileName', e => {
     if (e?.isComposing) composing = true;
     reject();
   }, edit);
   on('profileName', 'compositionstart', () => {
-    pendingInputs.delete('profileName');
+    reset();
     composing = true;
   });
   on('profileName', 'compositionend', e => {
@@ -600,13 +577,13 @@ function bindProfileName() {
     compositionError = '';
     if (error) {
       // Some WebViews emit a sanitized input after compositionend.
-      pendingInputs.set('profileName', 'composition');
+      reset('composition');
       reject(error);
     } else edit();
   });
   return {
     clear() {
-      pendingInputs.delete('profileName');
+      reset();
       composing = false;
       compositionError = '';
       field.value = '';
