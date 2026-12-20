@@ -122,6 +122,7 @@ export async function syncRemote(remote) {
 export async function applyView(request, id) {
   if (!Object.keys(request).length) return; // get_view
   const { captureId, search, lineId } = request;
+  if (/[\r\n]/.test(search?.text ?? '')) throw Error('视图搜索条件不能含换行。');
   let open, result;
   const check = viewGuard();
   if (captureId) open = await prepareCapture(captureId);

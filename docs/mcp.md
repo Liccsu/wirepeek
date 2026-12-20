@@ -182,6 +182,8 @@ Linux 上，桌面刷新串口和 MCP `list_ports` 只读取 `/dev` 的目录信
 
 `set_view` 支持 `{"search":{"text":"^HardFault","regex":true}}`、`{"lineId":121}`、`{"captureId":1,"format":"hex"}` 和 `{"follow":true}`。还可修改 `connections`、`inspector`、`sendMode`、`ending`。响应返回实际面板、匹配数和定位行。`sendMode` 与发送的 `mode` 取值相同，接收视图 `format` 仍限 `ascii` 或 `hex`。发送栏格式不会自动向设备写入数据。
 
+`set_view.search.text` 必须是单行，原文最多 512 个 UTF-8 字节。文本、正则、排除和 HEX 条件都不能包含实际的 CR 或 LF。要查找回车换行字节，可用 `{"search":{"text":"0D 0A","hex":true}}`。正则中的反斜杠转义仍可用。MCP 在派发到桌面前拒绝含换行的条件，同次请求的发送栏和面板选项也不会生效。若前端单独收到此类异常请求，会保留当前视图，按原请求 ID 回报一次错误。此单行限制不适用于 `search_logs` 或 `wait_for_log`。
+
 桌面一次处理一个视图请求，占用时返回 `VIEW_BUSY`。请求进入桌面后最多等待 4 秒，调用方可设更短的期限。读取 `get_view` 无需写入许可。修改视图前，桌面会核对请求 ID、当前共享权限、取消状态和期限，只发放一次许可。发放前已到期、收到取消或停止共享的请求不能修改界面。连接中断何时传递到请求上下文取决于 MCP SDK。
 
 许可发出后，界面仍会检查等待期间是否有本地操作。发生冲突时保留本地视图。若此时超时、取消或切换权限，已发出的许可可能仍在传递，界面也可能已更新。`outcome unknown` 表示未能确认最终结果，建议界面恢复响应后先用 `get_view` 核实，再决定是否重试。

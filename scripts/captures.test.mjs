@@ -3263,3 +3263,53 @@ test('secondary current preview errors are visible, including after fresh input'
   assert.match($('channelActionError').textContent, /invalid HEX/);
   assert.deepEqual(seen, [['Terminal.PreviewSend', 'X', 'hex', 'lf']]);
 });
+
+for (const search of [
+  { text: 'Hard\nFault', exclude: true },
+  { text: 'Hard\rFault' },
+  { text: '^Hard\r\nFault$', regex: true },
+  { text: '0D\n0A', hex: true },
+]) {
+  test('remote search rejects actual line breaks before any operation: ' + JSON.stringify(search), async t => {
+    const { start, slow, replies, state, changes, flush } = await remoteView(t);
+    const field = $('filter'), original = Object.getOwnPropertyDescriptor(field, 'value');
+    let value = field.value;
+    // HTML search inputs strip CR and LF even on programmatic assignment.
+    Object.defineProperty(field, 'value', { configurable: true, get: () => value,
+      set: next => { value = next.replace(/[\r\n]/g, ''); } });
+    t.after(() => Object.defineProperty(field, 'value', original));
+    await enterFilter('new');
+    await flush();
+    const before = state(), row = $('rows').firstChild, mark = window.mygo.call.mock.calls.length;
+    assert.equal(before.matches, 2);
+    slow.resolve(bufferResult(7, 1));
+    await start({ search, format: search.hex ? 'hex' : 'ascii', inspector: true });
+    assert.deepEqual(window.mygo.call.mock.calls.slice(mark).map(c => c.arguments[0]), ['Terminal.ViewApplied']);
+    assert.equal(replies.length, 1);
+    assert.deepEqual(replies[0].slice(0, 2), [42, before]);
+    assert.match(replies[0][2], /换行/);
+    assert.deepEqual(state(), before);
+    assert.equal($('rows').firstChild, row);
+    assert.equal(changes(), 0);
+  });
+}
+
+for (const search of [
+  { text: 'Hard\\nFault', regex: true, exclude: true },
+  { text: '0D 0A', hex: true },
+  { text: '中'.repeat(170) + 'ab' },
+]) {
+  test('remote single-line search preserves ' + (search.hex ? 'HEX' : search.regex ? 'escaped regex' : '512 UTF-8 bytes'), async t => {
+    const { start, slow, replies, state, flush } = await remoteView(t);
+    slow.resolve(bufferResult(7, 1));
+    await start({ search, format: search.hex ? 'hex' : 'ascii', inspector: true });
+    assert.deepEqual(replies, [[42, state(), '']]);
+    assert.equal(state().filter, search.text);
+    assert.equal(state().matches, 1);
+    assert.equal(state().exclude, !!search.exclude);
+    await $('filter').events.keydown({ key: 'Enter' });
+    await flush();
+    const searches = window.mygo.call.mock.calls.filter(c => c.arguments[0] === 'Terminal.Search');
+    assert.deepEqual(searches.map(c => c.arguments[1].text), [search.text, search.text]);
+  });
+}

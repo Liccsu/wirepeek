@@ -74,7 +74,7 @@ type ViewRequest struct {
 	Inspector   *bool          `json:"inspector,omitempty"`
 	CaptureID   uint64         `json:"captureId,omitempty" jsonschema:"Open this capture in the terminal"`
 	LineID      uint64         `json:"lineId,omitempty" jsonschema:"Pause and center the terminal on this retained line ID"`
-	Search      *SearchPattern `json:"search,omitempty" jsonschema:"Show matching logs. Sets the view format and pauses live display. Use follow=true to clear."`
+	Search      *SearchPattern `json:"search,omitempty" jsonschema:"Show matching logs using a single line of text without CR or LF. Sets the view format and pauses live display. Use follow=true to clear."`
 	SendMode    string         `json:"sendMode,omitempty" jsonschema:"Desktop send bar only. ascii (UTF-8), gbk, gb18030 or hex. Does not transmit."`
 	Ending      string         `json:"ending,omitempty" jsonschema:"Desktop send bar only. raw, lf or crlf."`
 }
@@ -111,6 +111,10 @@ func (in *ViewRequest) validate() error {
 		return fmt.Errorf("viewing a capture, line or search pauses the view")
 	}
 	if in.Search != nil {
+		// HTML search inputs strip CR and LF on assignment.
+		if strings.ContainsAny(in.Search.Text, "\r\n") {
+			return fmt.Errorf("set_view search must be a single line without CR or LF")
+		}
 		if err := engine.ValidateSearch(in.Search.query()); err != nil {
 			return err
 		}
