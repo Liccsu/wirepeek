@@ -1,7 +1,7 @@
 import { clockDetails } from './clocks.js';
 import { initOffline } from './offline.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
-import { $, call, click, element, guardSingleLine, notify, on, prefs, pressed, report, save, text } from './ui.js';
+import { $, call, click, element, bindSingleLineDraft, notify, on, prefs, pressed, report, save, text } from './ui.js';
 import { panel } from './panels.js';
 import { readingPosition } from './reading.js';
 import { inspectCapture, refreshCapture } from './terminal.js';
@@ -212,79 +212,19 @@ function showRegisters(c, isNew, firmware) {
 let deviceCheck;
 function bindDeviceInput() {
   const field = $('expectedDevice');
-  const multiline = '预期 DEVICE_ID 不能含换行，请重新输入。';
-  const stale = '快照或输入已变化，请重新输入预期 DEVICE_ID。';
-  const lineBreak = /[\r\n]/;
-  let error = '', composition, committed, staleCommit = false;
+  const draft = bindSingleLineDraft('expectedDevice', '预期 DEVICE_ID', refresh, () => !field.disabled);
   function refresh() {
-    if (field.disabled || detail?.id !== selected || !detail?.triggerDeviceId || composition)
+    if (field.disabled || detail?.id !== selected || !detail?.triggerDeviceId)
       return text('deviceComparison', '');
-    if (error) return text('deviceComparison', error);
-    // A WebView can dispatch compositionend before the replacement reaches the field.
-    if (committed !== undefined && committed !== field.value) return text('deviceComparison', '');
+    const error = draft.check();
+    if (error !== '') return text('deviceComparison', error ?? '');
     compareDevice(detail.triggerDeviceId);
   }
   function clear() {
-    reset();
-    // Keep only the fact that the old snapshot has a pending IME edit.
-    staleCommit ||= !!composition || (committed !== undefined && committed !== field.value);
-    composition = committed = undefined;
-    error = field.value = '';
+    draft.clear();
     text('deviceComparison', '');
     $('deviceEvidence').open = false;
   }
-  function reject(message) {
-    field.value = '';
-    error = message;
-    refresh();
-  }
-  const reset = guardSingleLine('expectedDevice', () => reject(multiline), e => {
-    if (field.disabled) return clear();
-    if (lineBreak.test(e?.dataTransfer?.getData('text/plain') ?? '')) return reject(multiline);
-    if (composition) return;
-    const continuation = e?.isComposing || e?.inputType?.includes('Composition') ||
-      (!e?.inputType && (staleCommit || error || committed !== undefined));
-    if (continuation) {
-      if (committed === undefined || field.value !== committed) return reject(error || stale);
-    } else {
-      staleCommit = false;
-      committed = undefined;
-      error = '';
-    }
-    refresh();
-  });
-  on('expectedDevice', 'compositionstart', () => {
-    if (field.disabled) return;
-    reset();
-    staleCommit = false;
-    error = '';
-    committed = undefined;
-    composition = {
-      original: field.value,
-      prefix: field.value.slice(0, field.selectionStart ?? 0),
-      suffix: field.value.slice(field.selectionEnd ?? field.value.length),
-    };
-    refresh();
-  });
-  on('expectedDevice', 'blur', () => {
-    // Some WebViews lose compositionend on blur. Only a fresh edit can confirm a value.
-    if (!composition) return;
-    composition = undefined;
-    staleCommit = true;
-    reject(error || stale);
-  });
-  on('expectedDevice', 'compositionend', e => {
-    if (field.disabled) return clear();
-    const edit = composition;
-    composition = undefined;
-    if (!edit || error || lineBreak.test(e.data ?? '') || lineBreak.test(field.value)) {
-      staleCommit = true;
-      reset('composition');
-      return reject(error || (edit ? multiline : stale));
-    }
-    committed = e.data ? edit.prefix + e.data + edit.suffix : edit.original;
-    refresh();
-  });
   return { clear, refresh };
 }
 

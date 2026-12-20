@@ -2103,3 +2103,235 @@ for (const [scenario, finish] of [
     assert.match($('deviceComparison').textContent, /^与触发行一致/);
   });
 }
+
+const submitRaw = () => $('rawForm').events.submit({ preventDefault() {} });
+async function rawDraft(t, mode) {
+  const jobs = [];
+  t.mock.method(window.mygo, 'callWith', async (method, [, query, encoding]) => {
+    assert.equal(method, 'Terminal.SearchRaw');
+    jobs.push([query, encoding]);
+    return { name: 'test.raw', size: 100, count: 1, offsets: [71] };
+  });
+  await $('openRaw').click();
+  $('rawMode').value = mode;
+  t.after(() => $('rawDialog').close());
+  return jobs;
+}
+async function enterRaw(raw, type = 'paste') {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const cap = Number(html.match(/id="rawQuery"[^>]*maxlength="(\d+)"/)[1]);
+  const field = $('rawQuery'), transfer = { getData: () => raw };
+  let blocked = false;
+  await field.events[type]?.({ data: raw, dataTransfer: transfer, clipboardData: transfer,
+    preventDefault() { blocked = true; } });
+  if (!blocked) {
+    field.value = raw.replace(/[\r\n]/g, '').slice(0, cap).replace(/[\ud800-\udbff]$/, '');
+    await field.events.input({ inputType: 'insertText', data: field.value });
+  }
+  await field.events.blur?.();
+}
+for (const [mode, raw, type] of [
+  ['utf8', 'Hard\nFault', 'paste'], ['gbk', 'E\r\nRR', 'drop'], ['gb18030', 'DE\rAD', 'beforeinput'],
+]) {
+  test('whole-file search refuses a joined ' + mode + ' query after ' + type, async t => {
+    const jobs = await rawDraft(t, mode);
+    await enterRaw('old');
+    await submitRaw();
+    assert.match($('rawHits').textContent, /71/);
+    await enterRaw(raw, type);
+    await submitRaw();
+    assert.deepEqual(jobs, [['old', mode]]);
+    assert.equal($('rawHits').textContent, '');
+    assert.match($('rawStatus').textContent, /换行/);
+  });
+}
+test('a clipped HEX query must not silently search only its valid prefix', async t => {
+  const jobs = await rawDraft(t, 'hex');
+  for (const raw of ['41 '.repeat(511) + '   42', '41 '.repeat(512) + '42', '41 '.repeat(512) + '😀']) {
+    await enterRaw(raw);
+    await submitRaw();
+    assert.deepEqual(jobs, []);
+  }
+});
+test('a late whole-file result cannot label a replacement query with old hits', async t => {
+  const slow = Promise.withResolvers();
+  t.mock.method(window.mygo, 'callWith', () => slow.promise);
+  await $('openRaw').click();
+  t.after(() => $('rawDialog').close());
+  $('rawMode').value = 'utf8';
+  await enterRaw('old');
+  const pending = submitRaw();
+  await enterRaw('new');
+  slow.resolve({ name: 'old.raw', size: 100, count: 1, offsets: [99] });
+  await pending;
+  assert.equal($('rawHits').textContent, '');
+  assert.equal($('rawStatus').textContent, '');
+});
+
+test('whole-file search preserves literal whitespace and encoded query boundaries', async t => {
+  const jobs = await rawDraft(t, 'utf8');
+  for (const [mode, value] of [
+    ['utf8', '  '], ['utf8', '中'.repeat(170) + 'XY'], ['utf8', '😀'.repeat(128)],
+    ['gbk', '中'.repeat(256)], ['gb18030', '😀'.repeat(128)],
+    ['hex', '41 '.repeat(512)], ['hex', '41\t0A\u3000FF '],
+  ]) {
+    $('rawMode').value = mode;
+    await $('rawMode').events.change();
+    await enterRaw(value);
+    await submitRaw();
+    assert.deepEqual(jobs.pop(), [value, mode]);
+  }
+  for (const invalid of ['41' + '\u3000'.repeat(512), '41\udc00', '\ud80041', '41\n42']) {
+    await enterRaw(invalid);
+    await submitRaw();
+    assert.deepEqual(jobs, []);
+  }
+});
+
+test('switching RAW mode cannot recover a rejected transfer or alter the DEVICE_ID draft', async t => {
+  const a = deviceCapture(820);
+  await publish(a);
+  assert.match(await editExpected(a.triggerDeviceId), /^与触发行一致/);
+  const jobs = await rawDraft(t, 'utf8');
+  const field = $('rawQuery');
+  await field.events.drop({ dataTransfer: { getData: () => '4\n1' }, cancelable: false, preventDefault() {} });
+  await field.events.beforeinput({ inputType: 'insertFromDrop', data: '41', cancelable: false, preventDefault() {} });
+  field.value = '41';
+  await field.events.input({ inputType: 'insertFromDrop', data: field.value });
+  $('rawMode').value = 'hex';
+  await $('rawMode').events.change();
+  await submitRaw();
+  assert.deepEqual(jobs, []);
+  assert.match($('rawStatus').textContent, /换行/);
+  assert.match($('deviceComparison').textContent, /^与触发行一致/);
+  await editExpected('01\n234567', 'paste');
+  await enterRaw('41 0A');
+  await submitRaw();
+  assert.deepEqual(jobs, [['41 0A', 'hex']]);
+  assert.match($('deviceComparison').textContent, /换行/);
+});
+
+test('a whole-file query waits for the exact composition and ignores commits after reopen', async t => {
+  const jobs = await rawDraft(t, 'utf8');
+  const field = $('rawQuery');
+  await enterRaw('A!');
+  field.selectionStart = 0;
+  field.selectionEnd = 1;
+  await field.events.compositionstart();
+  await submitRaw();
+  await field.events.compositionend({ data: '中' });
+  await submitRaw();
+  assert.deepEqual(jobs, []);
+  field.value = '中!';
+  await field.events.input({ inputType: 'insertFromComposition', data: '中' });
+  await submitRaw();
+  assert.deepEqual(jobs.pop(), ['中!', 'utf8']);
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '4\n1' });
+  $('rawDialog').close();
+  await $('openRaw').click();
+  field.value = '41';
+  await field.events.input({ data: '41' });
+  await submitRaw();
+  assert.deepEqual(jobs, []);
+  await enterRaw('next');
+  await submitRaw();
+  assert.deepEqual(jobs, [['next', 'utf8']]);
+});
+
+test('a whole-file reply must still match the submitted query and encoding without input events', async t => {
+  const slow = Promise.withResolvers();
+  t.mock.method(window.mygo, 'callWith', () => slow.promise);
+  await $('openRaw').click();
+  t.after(() => $('rawDialog').close());
+  $('rawMode').value = 'utf8';
+  await enterRaw('41');
+  const pending = submitRaw();
+  $('rawMode').value = 'hex';
+  slow.resolve({ name: 'stale.raw', size: 100, count: 1, offsets: [51] });
+  await pending;
+  assert.equal($('rawHits').textContent, '');
+  assert.equal($('rawStatus').textContent, '');
+});
+
+test('changed RAW queries suppress delayed errors and progress, including cancellation notices', async t => {
+  let slow, signal, tick;
+  const progress = Promise.withResolvers();
+  t.mock.method(globalThis, 'setTimeout', fn => { tick = fn; });
+  t.mock.method(window.mygo, 'callWith', (_method, _args, options) => {
+    signal = options.signal;
+    return slow.promise;
+  });
+  t.mock.method(window.mygo, 'call', method => {
+    assert.equal(method, 'Terminal.RawSearchProgress');
+    return progress.promise;
+  });
+  await $('openRaw').click();
+  t.after(() => $('rawDialog').close());
+  $('rawMode').value = 'utf8';
+  for (const change of ['error', 'progress', 'cancel']) {
+    slow = Promise.withResolvers();
+    await enterRaw('original');
+    const pending = submitRaw();
+    const polling = change === 'progress' && tick();
+    if (change === 'cancel') await $('rawCancel').click();
+    $('rawQuery').value = 'replacement';
+    if (polling) {
+      progress.resolve({ done: 100, size: 200 });
+      await polling;
+      assert.equal($('rawProgress').hidden, true);
+      assert.equal(signal.aborted, true);
+    }
+    slow.reject(new Error('stale error'));
+    await pending;
+    assert.equal($('rawStatus').textContent, '', change);
+    assert.equal($('rawHits').textContent, '');
+  }
+});
+
+test('a matching final IME notification does not cancel an already submitted RAW query', async t => {
+  const slow = Promise.withResolvers();
+  let signal;
+  t.mock.method(window.mygo, 'callWith', (_method, _args, options) => {
+    signal = options.signal;
+    return slow.promise;
+  });
+  await $('openRaw').click();
+  t.after(() => $('rawDialog').close());
+  $('rawMode').value = 'utf8';
+  const field = $('rawQuery');
+  field.selectionStart = field.selectionEnd = 0;
+  await field.events.compositionstart();
+  field.value = '中';
+  await field.events.input({ isComposing: true, inputType: 'insertCompositionText', data: '中' });
+  await field.events.compositionend({ data: '中' });
+  const pending = submitRaw();
+  await field.events.input({ inputType: 'insertFromComposition', data: '中' });
+  slow.resolve({ name: 'ok.raw', size: 100, count: 1, offsets: [42] });
+  await pending;
+  assert.equal(signal.aborted, false);
+  assert.match($('rawHits').textContent, /42/);
+});
+
+test('a new composition invalidates the RAW job even when its first value is unchanged', async t => {
+  const slow = Promise.withResolvers();
+  let signal;
+  t.mock.method(window.mygo, 'callWith', (_method, _args, options) => {
+    signal = options.signal;
+    return slow.promise;
+  });
+  await $('openRaw').click();
+  t.after(() => $('rawDialog').close());
+  $('rawMode').value = 'utf8';
+  await enterRaw('start');
+  const pending = submitRaw();
+  await $('rawQuery').events.compositionstart();
+  assert.equal(signal.aborted, true);
+  await $('rawQuery').events.blur();
+  await enterRaw('start');
+  slow.resolve({ name: 'old.raw', size: 100, count: 1, offsets: [42] });
+  await pending;
+  assert.equal($('rawHits').textContent, '');
+  assert.equal($('rawStatus').textContent, '');
+});
