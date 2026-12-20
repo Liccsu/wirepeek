@@ -87,6 +87,82 @@ export function guardSingleLine(id, reject, edit) {
   });
   return (next = '') => { pending = next; };
 }
+// Each field owns its pending native events. check() returns null while an IME
+// replacement is incomplete, a message on rejection, or '' for a complete edit.
+export function bindSingleLineDraft(id, label, update, available) {
+  const field = $(id);
+  const multiline = label + '不能含换行，请重新输入。';
+  const stale = '输入已变化，请重新输入' + label + '。';
+  const lineBreak = /[\r\n]/;
+  let error = '', composition, committed, staleCommit = false;
+  function check() {
+    if (composition) return null;
+    if (error) return error;
+    if (lineBreak.test(field.value)) return multiline;
+    // Some WebViews commit the replacement after compositionend.
+    return committed !== undefined && committed !== field.value ? null : '';
+  }
+  function clear() {
+    reset();
+    // Keep only the fact that the old draft has a pending IME edit.
+    staleCommit ||= !!composition || (committed !== undefined && committed !== field.value);
+    composition = committed = undefined;
+    error = field.value = '';
+  }
+  function reject(message) {
+    field.value = '';
+    error = message;
+    update();
+  }
+  const reset = guardSingleLine(id, () => reject(multiline), e => {
+    if (!available()) return clear();
+    if (lineBreak.test(e?.dataTransfer?.getData('text/plain') ?? '')) return reject(multiline);
+    if (composition) return;
+    const continuation = e?.isComposing || e?.inputType?.includes('Composition') ||
+      (!e?.inputType && (staleCommit || error || committed !== undefined));
+    if (continuation) {
+      if (committed === undefined || field.value !== committed) return reject(error || stale);
+    } else {
+      staleCommit = false;
+      committed = undefined;
+      error = '';
+    }
+    update();
+  });
+  on(id, 'compositionstart', () => {
+    if (!available()) return;
+    reset();
+    staleCommit = false;
+    error = '';
+    committed = undefined;
+    composition = {
+      original: field.value,
+      prefix: field.value.slice(0, field.selectionStart ?? 0),
+      suffix: field.value.slice(field.selectionEnd ?? field.value.length),
+    };
+    update();
+  });
+  on(id, 'blur', () => {
+    // Some WebViews lose compositionend on blur. Only a fresh edit can confirm a value.
+    if (!composition) return;
+    composition = undefined;
+    staleCommit = true;
+    reject(error || stale);
+  });
+  on(id, 'compositionend', e => {
+    if (!available()) return clear();
+    const edit = composition;
+    composition = undefined;
+    if (!edit || error || lineBreak.test(e.data ?? '') || lineBreak.test(field.value)) {
+      staleCommit = true;
+      reset('composition');
+      return reject(error || (edit ? multiline : stale));
+    }
+    committed = e.data ? edit.prefix + e.data + edit.suffix : edit.original;
+    update();
+  });
+  return { clear, check };
+}
 // Read the complete decimal draft at each action, including after asynchronous validation.
 export function bindDecimalInput(id, label, min, max, { update, onReject } = {}) {
   const lineBreaks = /[\r\n]/;

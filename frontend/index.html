@@ -436,10 +436,10 @@
   </dialog>
   <dialog id="rawDialog" class="wide" aria-labelledby="rawHeading">
     <div class="between"><h2 id="rawHeading">搜索整个文件</h2><button data-close>关闭</button></div>
-    <p class="hint">只读扫描原始字节，不导入、不打断采集。区分大小写，含重叠匹配。查询最多 512 字节。</p>
+    <p class="hint">只读扫描原始字节，不导入、不打断采集。区分大小写，含重叠匹配。单行查询编码后最多 512 字节，换行字节请用 HEX 输入 0A 或 0D。</p>
     <form id="rawForm" autocomplete="off">
       <div class="raw-fields">
-        <label>查询内容<input id="rawQuery" required maxlength="1536" autofocus spellcheck="false" placeholder="例如 HardFault"></label>
+        <label>查询内容<input id="rawQuery" required maxlength="1538" autofocus spellcheck="false" placeholder="例如 HardFault"></label>
         <label>查询编码<select id="rawMode">
           <option value="utf8">UTF-8</option><option value="gbk">GBK</option>
           <option value="gb18030">GB18030</option><option value="hex">HEX</option>
