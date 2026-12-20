@@ -8,7 +8,7 @@ export function initChannels() {
   let armed = null;
   const frames = new Map();
 
-  const input = $('extraInput'), mode = $('extraMode'), ending = $('extraEnding');
+  const input = $('extraInput'), mode = $('extraMode'), ending = $('extraEnding'), sender = $('extraTX');
   let connection = 0, preview, revision = 0;
 
   function invalidate() {
@@ -25,7 +25,7 @@ export function initChannels() {
   }
 
   function discardDraft() {
-    input.value = '';
+    command.clear();
     invalidate();
   }
 
@@ -34,48 +34,123 @@ export function initChannels() {
   const addressField = $('channelAddress');
   const commandLimit = 1024, addressLimit = 260;
 
-  function withinLimit(field, limit, label) {
-    const warning = label + '超过 ' + limit + ' 个 UTF-16 代码单元，已清空，请重新输入。';
-    if (field.value.length > limit) {
-      field.value = '';
-      text('channelActionError', warning);
-      return false;
-    }
-    if ($('channelActionError').textContent === warning) text('channelActionError', '');
-    return true;
-  }
-
   function guardField(id, limit, label, changed) {
     const field = $(id);
     field.maxLength = limit + 2;
-    const warning = label + '含换行，已清空。请使用单行内容。';
-    function rejectLines(e, data) {
-      if (!/[\r\n]/.test(data ?? '')) return;
-      e.preventDefault();
-      field.value = '';
-      changed();
-      text('channelActionError', warning);
+    const multiline = label + '含换行，已清空。请使用单行内容。';
+    const tooLong = label + '超过 ' + limit + ' 个 UTF-16 代码单元，已清空，请重新输入。';
+    const obsolete = label + '已变化，请重新输入。';
+    // Track the gap between native events as well as the last complete value.
+    let pending = '', warning = '', composition, committed, accepted = '';
+    const available = () => dialog.open && !field.disabled && (field !== input || sender.open);
+    const unfinished = () => !!pending || !!composition || (committed !== undefined && committed !== accepted);
+    function clear() {
+      // Do not retain command text across connections or a collapsed sender.
+      pending = unfinished() ? 'retired' : '';
+      if (pending || committed !== undefined) warning = obsolete;
+      composition = committed = undefined;
+      accepted = field.value = '';
     }
-    on(id, 'paste', e => rejectLines(e, e.clipboardData?.getData('text/plain')));
-    on(id, 'beforeinput', e => rejectLines(e, e.data));
-    on(id, 'input', () => {
-      if ($('channelActionError').textContent === warning) text('channelActionError', '');
-      withinLimit(field, limit, label);
+    function reject(message) {
+      warning = message;
+      composition = committed = undefined;
+      accepted = field.value = '';
+      text('channelActionError', message);
+      changed();
+    }
+    function accept() {
+      if (field.value.length > limit) return reject(tooLong);
+      if (/[\r\n]/.test(field.value)) return reject(multiline);
+      warning = '';
+      accepted = field.value;
+      if ([multiline, tooLong, obsolete].includes($('channelActionError').textContent)) text('channelActionError', '');
+      changed();
+    }
+    function issue(e) {
+      const values = [e?.clipboardData?.getData('text/plain'), e?.dataTransfer?.getData('text/plain'), e?.data];
+      if (values.some(value => /[\r\n]/.test(value ?? ''))) return multiline;
+      if (values.some(value => value?.length > limit)) return tooLong;
+      if (!available()) return obsolete;
+    }
+    function transfer(e, start) {
+      const message = issue(e);
+      const transferred = ['insertFromDrop', 'insertFromPaste'].includes(e.inputType);
+      const previous = pending;
+      pending = '';
+      // The next native edit may be mislabeled insertText after a drop or IME commit.
+      const continuation = !start && (previous === 'rejected' ||
+        (previous === 'retired' && (transferred || e.cancelable === false || e.isComposing)));
+      if (message || continuation) {
+        e.preventDefault();
+        if (e.cancelable === false || continuation) pending = start ? 'rejected' : 'retired';
+        return reject(message || warning || obsolete);
+      }
+      pending = start || transferred || previous === 'transfer' ? 'transfer' : 'edit';
+      changed();
+    }
+    for (const type of ['paste', 'drop']) on(id, type, e => transfer(e, true));
+    on(id, 'beforeinput', e => transfer(e, false));
+    on(id, 'input', e => {
+      const previous = pending;
+      pending = '';
+      const message = issue(e);
+      if (message || previous === 'retired' || previous === 'rejected')
+        return reject(message || warning || obsolete);
+      if (composition) return;
+      const ime = e?.inputType?.includes('Composition');
+      const transferred = ['insertFromDrop', 'insertFromPaste'].includes(e?.inputType);
+      if (e?.isComposing || (ime && committed === undefined) ||
+          (transferred && warning && previous !== 'transfer')) return reject(obsolete);
+      if (committed !== undefined && (ime || committed !== accepted) && field.value !== committed)
+        return reject(obsolete);
+      if (!ime) committed = undefined;
+      accept();
+    });
+    on(id, 'compositionstart', () => {
+      if (!available()) return reject(obsolete);
+      pending = '';
+      committed = undefined;
+      // A canceled composition still has to restore its original value.
+      accepted = null;
+      composition = { original: field.value, prefix: field.value.slice(0, field.selectionStart ?? 0),
+        suffix: field.value.slice(field.selectionEnd ?? field.value.length) };
       changed();
     });
+    on(id, 'compositionend', e => {
+      const edit = composition;
+      composition = undefined;
+      pending = '';
+      const message = issue(e);
+      if (message || !edit) {
+        pending = 'retired';
+        return reject(message || obsolete);
+      }
+      committed = e.data ? edit.prefix + e.data + edit.suffix : edit.original;
+      if (committed.length > limit) return reject(tooLong);
+      warning = '';
+      if (field.value === committed) accept();
+      else changed();
+    });
+    on(id, 'blur', () => {
+      if (composition) {
+        pending = 'retired';
+        reject(obsolete);
+      }
+    });
+    const ready = () => !unfinished() && !!accepted && accepted === field.value;
+    return { clear, ready, unfinished };
   }
-  guardField('extraInput', commandLimit, '发送内容', invalidate);
-  guardField('channelAddress', addressLimit, '地址', controls);
+  const command = guardField('extraInput', commandLimit, '发送内容', invalidate);
+  const addressDraft = guardField('channelAddress', addressLimit, '地址', controls);
   on('extraMode', 'change', invalidate);
   on('extraEnding', 'change', invalidate);
   // Toggle events may be delayed or coalesced. Revoke the draft before
   // the summary's default action collapses the sender, including via keyboard.
-  const sender = $('extraTX');
   click('extraTXSummary', () => { if (sender.open) discardDraft(); });
   on('extraTX', 'toggle', () => { if (!sender.open) discardDraft(); });
 
   function current(draft) {
-    return dialog.open && sender.open && draft && draft.id === selected && draft.link === connection &&
+    return dialog.open && sender.open && command.ready() && draft && draft.id === selected && draft.link === connection &&
       draft.revision === revision && draft.value === input.value &&
       draft.mode === mode.value && draft.ending === ending.value;
   }
@@ -84,9 +159,15 @@ export function initChannels() {
     invalidate();
     const ch = tabs.find(ch => ch.id === selected);
     if (!dialog.open || !sender.open || !ch || !connection || !input.value) return;
-    if (!withinLimit(input, commandLimit, '发送内容')) return;
+    if (!command.ready()) return;
     const draft = { id:selected, link:connection, revision, value:input.value, mode:mode.value, ending:ending.value };
-    const r = await call('PreviewSend', draft.value, draft.mode, draft.ending);
+    let r;
+    try {
+      r = await call('PreviewSend', draft.value, draft.mode, draft.ending);
+    } catch (error) {
+      if (current(draft) && !$('channelActionError').textContent) throw error;
+      return;
+    }
     if (!current(draft) || !r.bytes) return;
     draft.label = '#' + ch.id + ' · ' + ch.kind.toUpperCase() + ' · ' + ch.address + ' · ' + r.bytes + ' B';
     text('extraBytes', draft.label + '\n' + r.hex);
@@ -101,7 +182,7 @@ export function initChannels() {
     const sending = revision;
     await call('SendChannel', draft.id, draft.link, draft.value, draft.mode, draft.ending);
     if (dialog.open && sender.open && sending === revision && selected === draft.id && draft.link === connection) {
-      input.value = '';
+      command.clear();
       text('extraBytes', '已发送 · ' + draft.label);
     }
   }));
@@ -206,12 +287,12 @@ export function initChannels() {
     text('armState', armed ? '等待' + (armed.id ? '附加 #' + armed.id : '主通道') + ' 的快照 #' + armed.next + '，收起将取消'
       : '选一路，出现下一次故障快照时冻结各路最新记录');
     input.disabled = mode.disabled = ending.disabled = locked || !connection;
-    $('extraPreview').disabled = input.disabled || !input.value;
+    $('extraPreview').disabled = input.disabled || !command.ready();
     $('extraSend').disabled = locked || !current(preview);
     $('openChannels').disabled = locked;
     $('openTimeline').disabled = locked;
     $('freezeChannels').disabled = locked || !tabs.length;
-    $('addChannel').disabled = locked || tabs.length >= 3 || !addressField.value?.trim();
+    $('addChannel').disabled = locked || tabs.length >= 3 || !addressDraft.ready() || !addressField.value.trim();
     $('removeChannel').disabled = locked || !selected;
     for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = locked;
     text('channelCount', tabs.length);
@@ -258,12 +339,12 @@ export function initChannels() {
   }));
   click('addChannel', () => change(async () => {
     if (!dialog.open || tabs.length >= 3) return;
-    if (!withinLimit(addressField, addressLimit, '地址')) return;
+    if (!addressDraft.ready()) return;
     const address = addressField.value.trim(), kind = $('channelKind').value, encoding = $('channelEncoding').value;
     if (!address) throw Error('请输入主机和端口');
     const id = await call('AddChannel', kind, address, encoding);
     tabs.push({ id, kind, address, encoding });
-    $('channelAddress').value = '';
+    addressDraft.clear();
     if (dialog.open) select(id);
   }));
   click('removeChannel', () => change(async () => {
@@ -300,6 +381,7 @@ export function initChannels() {
     epoch++;
     clearTimeout(timer);
     target(0);
+    if (addressDraft.unfinished()) addressDraft.clear();
     controls();
     $('extraTX').open = false;
     frames.clear();
