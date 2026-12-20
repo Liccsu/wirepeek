@@ -240,6 +240,7 @@ function updatePausedLines() {
   text('pausedLines', `新增 ${number(latestLine - pauseStart)} 行`);
 }
 function pause(label = '已暂停显示，接收和捕获继续', start = latestLine) {
+  viewChanged();
   const wasLive = !paused;
   paused = true;
   $('livePlot').title = '绘制当前页，支持先选中数值字段';
@@ -259,6 +260,7 @@ function pause(label = '已暂停显示，接收和捕获继续', start = latest
   if (wasLive) updateEmpty();
 }
 function invalidate() {
+  viewChanged();
   generation++;
   sequence++;
   clearTimeout(timer);
@@ -302,10 +304,23 @@ function togglePause() {
   if (paused) resume();
   else pause();
 }
-export async function applyView({ format: next, follow, search, lineId }) {
+// Independent of the local search serial: e.g. switching format should
+// interrupt a remote jump but still allow an unfiltered history page.
+let viewRevision = 0;
+export function viewChanged() {
+  viewRevision++;
+}
+export function viewGuard() {
+  const controls = () => [viewRevision, mode, $('filter').value, pressed('regex'), pressed('case'),
+    pressed('exclude'), $('sendMode').value, $('ending').value, pressed('toggleLeft'), pressed('captures')];
+  const before = controls();
+  return () => {
+    if (controls().some((value, i) => value !== before[i])) throw Error('本地视图已变化，请重新请求。');
+  };
+}
+export function commitView({ format: next, follow, search, lineId }, result) {
   if (search || lineId) {
     const q = search || { around: lineId };
-    const result = await call('Search', q);
     // Reset the view without restarting an existing pause.
     const start = paused ? pauseStart : latestLine;
     resume();
@@ -344,6 +359,7 @@ function locate(lineID) {
   const target = $('rows').querySelector(`[data-line="${lineID}"]`);
   if (target) {
     $('rows').querySelector('.anchor')?.classList.remove('anchor');
+    viewChanged();
     target.classList.add('anchor');
     if (page?.query.text) {
       const current = $('rows').querySelector('[data-context][tabindex="0"]');
@@ -391,6 +407,7 @@ function turnPage(step) {
     else if (page) scheduleSearch({ after: lastID(), until: page.until });
     return;
   }
+  viewChanged();
   snapshotPage += step;
   lines = capturePage(snapshot, snapshotPage).lines;
   draw(lines);
@@ -533,6 +550,7 @@ function moveMatch(step) {
 
 function format(next) {
   if (mode === next) return;
+  viewChanged();
   mode = next;
   selectSegment($(mode));
   $('exclude').hidden = $('case').hidden = $('regex').hidden = mode === 'hex';
@@ -586,6 +604,7 @@ function renderBookmarks() {
   }));
 }
 async function jumpBookmark(id) {
+  viewChanged();
   const dialog = $('bookmarkDialog');
   const request = ++bookmarkRequest, serial = sequence;
   const current = () => dialog.open && request === bookmarkRequest && serial === sequence;
@@ -652,6 +671,7 @@ function plotPage() {
 }
 
 async function findSample(line) {
+  viewChanged();
   const request = generation, q = { around: line.id };
   const result = await call('Search', q);
   if (generation !== request || paused) throw Error('终端视图已变化，请重新选择样本');
@@ -696,6 +716,7 @@ export function initTerminal() {
   click('follow', togglePause);
   click('resume', resume);
   click('clear', async () => {
+    viewChanged();
     await call('Clear');
     resetView();
   });
@@ -721,6 +742,7 @@ export function initTerminal() {
   });
   for (const id of ['case', 'regex', 'exclude']) {
     click(id, () => {
+      viewChanged();
       press(id, !pressed(id));
       if ($('filter').value) scheduleSearch();
       $('filter').focus();
@@ -751,7 +773,11 @@ export function initTerminal() {
     }
   });
   document.addEventListener('transport', updateEmpty);
-  document.addEventListener('panels', updateEmpty);
+  document.addEventListener('panels', () => {
+    viewChanged();
+    updateEmpty();
+  });
+  for (const id of ['sendMode', 'ending']) $(id).addEventListener('change', viewChanged, true);
   document.addEventListener('viewchange', reading.restore);
   document.addEventListener('connected-request', resume);
   new ResizeObserver(() => {

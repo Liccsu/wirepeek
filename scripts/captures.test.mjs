@@ -8,7 +8,11 @@ class Element {
   children = [];
   dataset = {};
   style = { setProperty() {}, getPropertyValue() {}, removeProperty() {} };
-  classList = { toggle() {}, add() {}, remove() {} };
+  classList = {
+    toggle() {},
+    add(name) { if (name === 'anchor') this.anchor = true; },
+    remove(name) { if (name === 'anchor') this.anchor = false; },
+  };
   events = {};
   get childElementCount() { return this.children.length; }
   captureEvents = {};
@@ -26,6 +30,7 @@ class Element {
   }
   replaceChildren(...nodes) { this.children = nodes; }
   querySelector(selector) {
+    if (selector === '.anchor') return this.children.find(n => n.classList?.anchor);
     const id = selector.match(/^\[data-line="(\d+)"\]$/)?.[1];
     if (id) return this.children.find((n) => String(n.dataset.line) === id);
     return null;
@@ -64,7 +69,8 @@ window.mygo = {
 const { initUI } = await import('../frontend/ui.js');
 const { initPanels } = await import('../frontend/panels.js');
 const { initCaptures, updateCaptures } = await import('../frontend/captures.js');
-const { initTerminal, resume, updateFrame, pollRequest, applyView } = await import('../frontend/terminal.js');
+const { initTerminal, resume, updateFrame, pollRequest } = await import('../frontend/terminal.js');
+const { applyView } = await import('../frontend/mcp.js');
 initUI({ settings: { rules: [], highlights: [] } });
 initPanels();
 initTerminal();
@@ -2599,4 +2605,254 @@ test('a queued replacement search wins without a stale cursor, then pages within
   await flush();
   assert.equal($('rows').firstChild.dataset.line, 13);
   assert.deepEqual([jobs[2].text, jobs[2].after, jobs[2].until], ['new', 12, 30]);
+});
+
+async function remoteView(t) {
+  const { applyCommand } = await import('../frontend/mcp.js');
+  const { terminalState, resetView, inspectCapture } = await import('../frontend/terminal.js');
+  resetView();
+  mockBufferMode(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const name of ['case', 'regex', 'exclude']) $(name).setAttribute('aria-pressed', false);
+  $('sendMode').value = 'ascii';
+  $('ending').value = 'lf';
+  $('toggleLeft').setAttribute('aria-pressed', !$('connections').hidden);
+  $('captures').setAttribute('aria-pressed', !$('inspector').hidden);
+  let changes = 0;
+  $('ending').dispatchEvent = () => changes++;
+  t.after(() => { delete $('ending').dispatchEvent; resetView(); });
+  const slow = Promise.withResolvers(), replies = [];
+  t.mock.method(window.mygo, 'call', (method, ...args) => {
+    if (method === 'Terminal.ViewApplied') return replies.push(args);
+    if (method === 'Terminal.Capture') return args[0] === 202 ? slow.promise : captures.get(args[0]);
+    assert.equal(method, 'Terminal.Search');
+    return args[0].text === 'new' ? bufferResult(22, 2) : slow.promise;
+  });
+  const state = () => ({ ...terminalState(),
+    connections: $('toggleLeft').getAttribute('aria-pressed') === 'true',
+    inspector: $('captures').getAttribute('aria-pressed') === 'true' });
+  const start = (request = { format: 'ascii', search: { text: 'old', exclude: true } }) =>
+    applyCommand({ id: 42, request: { sendMode: 'hex', ending: 'raw', inspector: false, ...request } });
+  async function conflict(pending, value = bufferResult(11, 11)) {
+    const before = state(), rows = [...$('rows').children], selection = $('captureList').value;
+    slow.resolve(value);
+    await pending;
+    assert.deepEqual(state(), before);
+    assert.equal($('captureList').value, selection);
+    assert.equal($('rows').children.length, rows.length);
+    rows.forEach((row, i) => assert.equal($('rows').children[i], row));
+    assert.equal(changes, 0);
+    assert.equal(replies.length, 1);
+    const [id, view, error] = replies[0];
+    assert.equal(id, 42);
+    assert.deepEqual(view, before);
+    assert.match(error, /变化|切换/);
+  }
+  return { start, slow, conflict, state, replies, inspectCapture, resetView, changes: () => changes,
+    async flush() { t.mock.timers.tick(180); await nextTurn(); } };
+}
+
+for (const phase of ['debounced', 'displayed']) {
+  test('remote view cannot replace a newer ' + phase + ' search', async t => {
+    const { start, conflict, flush, state } = await remoteView(t);
+    const pending = start();
+    await enterFilter('new');
+    if (phase === 'displayed') await flush();
+    await conflict(pending);
+    await flush();
+    assert.equal(state().matches, 2);
+    assert.equal($('rows').firstChild.dataset.line, 22);
+  });
+}
+
+for (const action of ['reset', 'capture', 'pause', 'format', 'option', 'silent edit', 'invalid draft', 'resume']) {
+  test('remote view line jump cannot replace local ' + action, async t => {
+    const { start, conflict, resetView, inspectCapture } = await remoteView(t);
+    const pending = start({ lineId: 11, format: 'ascii' });
+    if (action === 'reset') resetView();
+    if (action === 'capture') inspectCapture(capture(201));
+    if (action === 'pause') await $('pause').click();
+    if (action === 'format') await $('hex').click();
+    if (action === 'option') await $('case').click();
+    if (action === 'silent edit') $('filter').value = 'changed';
+    if (action === 'invalid draft') await enterFilter('A\nB');
+    if (action === 'resume') resume();
+    await conflict(pending);
+  });
+}
+
+test('remote view loads a capture without selecting it or replacing a newer search', async t => {
+  await publish(capture(202), capture(201));
+  const { start, conflict, flush } = await remoteView(t);
+  const pending = start({ captureId: 202, format: 'hex' });
+  await enterFilter('new');
+  await flush();
+  assert.equal($('captureList').value, '201');
+  await conflict(pending, capture(202));
+  assert.equal($('export').disabled, false);
+});
+
+test('remote view cannot replace a local selection even when returning to the cached capture', async t => {
+  await publish(capture(202), capture(201));
+  const { start, conflict } = await remoteView(t);
+  const pending = start();
+  await select(201);
+  await conflict(pending);
+});
+
+test('remote view cached capture checks for a reset before applying the format and send options', async t => {
+  await publish(capture(201));
+  const { start, conflict, resetView } = await remoteView(t);
+  const pending = start({ captureId: 201, format: 'hex' });
+  resetView();
+  await conflict(pending);
+});
+
+test('remote view cannot overwrite a send bar edit while waiting for a line', async t => {
+  const { start, conflict } = await remoteView(t);
+  const pending = start({ lineId: 11 });
+  $('ending').value = 'crlf';
+  await conflict(pending);
+});
+
+test('remote view preserves the real state and reports an IPC error once', async t => {
+  const { start, slow, state, replies, changes } = await remoteView(t);
+  const pending = start();
+  await enterFilter('new');
+  const before = state();
+  slow.reject(Error('search failed'));
+  await pending;
+  assert.deepEqual(replies, [[42, before, 'search failed']]);
+  assert.deepEqual(state(), before);
+  assert.equal(changes(), 0);
+});
+
+test('remote view accepts a valid search across ordinary live updates and applies options once', async t => {
+  const { start, slow, state, replies, changes } = await remoteView(t);
+  const pending = start({ inspector: true, format: 'ascii', search: { text: 'old', exclude: true } });
+  updateFrame({
+    version: 9, epoch: 1, lastId: 201, partial: '', partialHex: '',
+    stats: { rx: 0, tx: 0, memory: 0, lines: 201, evicted: 0, droppedBytes: 0 },
+    lines: bufferResult(201).lines,
+  }, pollRequest());
+  slow.resolve(bufferResult(11, 11));
+  await pending;
+  assert.deepEqual(replies, [[42, state(), '']]);
+  assert.equal(state().matches, 11);
+  assert.equal(state().exclude, true);
+  assert.equal(state().sendMode, 'hex');
+  assert.equal(state().ending, 'raw');
+  assert.equal(changes(), 1);
+});
+
+test('remote view selects and expands the requested capture on success', async t => {
+  await publish(capture(202), capture(201));
+  const { start, slow, state, replies, changes } = await remoteView(t);
+  const pending = start({ captureId: 202, format: 'hex', inspector: true });
+  slow.resolve(capture(202));
+  await pending;
+  assert.deepEqual(replies, [[42, state(), '']]);
+  assert.equal(state().captureId, 202);
+  assert.equal(state().format, 'hex');
+  assert.equal($('captureList').value, '202');
+  assert.equal($('export').disabled, false);
+  assert.equal(changes(), 1);
+});
+
+test('remote view preserves a newer local device comparison without sending its draft', async t => {
+  const current = deviceCapture(201);
+  await publish(capture(202), current);
+  await select(201);
+  const { start, conflict, replies } = await remoteView(t);
+  const pending = start({ captureId: 202 });
+  const comparison = await editExpected(current.triggerDeviceId);
+  assert.match(comparison, /^与触发行一致/);
+  await conflict(pending, capture(202));
+  assert.equal($('expectedDevice').value, current.triggerDeviceId);
+  assert.equal($('deviceComparison').textContent, comparison);
+  assert.equal(JSON.stringify(replies).includes(current.triggerDeviceId), false);
+});
+
+for (const action of ['captureOlder', 'locate', 'register']) {
+  test('remote view preserves newer inspector navigation via ' + action, async t => {
+    const current = { ...capture(203, 30, 400), registerHints: [{ name: 'PC', value: '0x1234', lineId: 2 }] };
+    await publish(capture(202), current);
+    await select(203);
+    const { start, conflict } = await remoteView(t);
+    if (action === 'locate') await $('captureOlder').click();
+    const pending = start({ captureId: 202 });
+    if (action === 'register') $('registerList').firstChild.onclick();
+    else await $(action).click();
+    const row = $('snapshot').firstChild;
+    await conflict(pending, capture(202));
+    assert.equal($('snapshot').firstChild, row);
+  });
+}
+
+test('remote view reports an empty rejection as an error once per command', async t => {
+  const { start, slow, replies, state } = await remoteView(t);
+  const pending = start();
+  slow.reject(null);
+  await pending;
+  assert.equal(replies.length, 1);
+  assert.deepEqual(replies[0].slice(0, 2), [42, state()]);
+  assert.match(replies[0][2], /\S/);
+});
+
+for (const control of ['sendMode', 'ending', 'captures']) {
+  test('remote view respects a local change and restoration of ' + control, async t => {
+    const { start, conflict } = await remoteView(t);
+    const pending = start();
+    const field = $(control);
+    if (control === 'captures') {
+      const before = field.getAttribute('aria-pressed') === 'true';
+      for (const pressed of [!before, before]) {
+        field.setAttribute('aria-pressed', pressed);
+        document.events.panels();
+      }
+    } else {
+      for (const value of [control === 'sendMode' ? 'gbk' : 'crlf', field.value]) {
+        field.value = value;
+        field.captureEvents.change();
+      }
+    }
+    await conflict(pending);
+  });
+}
+
+test('remote view allows a background refresh of the same device comparison', async t => {
+  const current = { ...deviceCapture(204), ...capture(204, 2) };
+  await publish(current);
+  await select(204);
+  const comparison = await editExpected(current.triggerDeviceId);
+  const { start, slow, state, replies } = await remoteView(t);
+  const pending = start({ lineId: 11, inspector: true });
+  await publish({ ...current, ...capture(204, 3) });
+  assert.equal($('snapshot').childElementCount, 104);
+  slow.resolve(bufferResult(11));
+  await pending;
+  assert.deepEqual(replies, [[42, state(), '']]);
+  assert.equal($('rows').firstChild.dataset.line, 11);
+  assert.equal($('expectedDevice').value, current.triggerDeviceId);
+  assert.equal($('deviceComparison').textContent, comparison);
+});
+
+test('remote view acknowledges the actual centered line and panel visibility', async t => {
+  const { start, slow, state, replies } = await remoteView(t);
+  const { panel } = await import('../frontend/panels.js');
+  $('connections').contains = () => false;
+  document.dispatchEvent = event => document.events[event.type]?.(event);
+  try {
+    const pending = start({ lineId: 11, connections: false, inspector: true });
+    slow.resolve(bufferResult(11));
+    await pending;
+    assert.deepEqual(replies, [[42, state(), '']]);
+    assert.equal(state().lineId, 11);
+    assert.equal(state().connections, false);
+    assert.equal(state().inspector, true);
+  } finally {
+    panel('left', true);
+    delete $('connections').contains;
+    delete document.dispatchEvent;
+  }
 });
