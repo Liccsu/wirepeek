@@ -119,15 +119,15 @@ export async function syncRemote(remote) {
   return changed;
 }
 
-export async function applyView(request) {
+export async function applyView(request, id) {
+  if (!Object.keys(request).length) return; // get_view
   const { captureId, search, lineId } = request;
   let open, result;
-  if (captureId || search || lineId) {
-    const check = viewGuard();
-    if (captureId) open = await prepareCapture(captureId);
-    else result = await call('Search', search || { around: lineId });
-    check();
-  }
+  const check = viewGuard();
+  if (captureId) open = await prepareCapture(captureId);
+  else if (search || lineId) result = await call('Search', search || { around: lineId });
+  if (await call('PermitView', id) !== true) throw Error('视图请求已撤回或过期。');
+  check();
   // No further awaits between accepting the reply and applying all options.
   open?.();
   commitView(request, result);
@@ -141,7 +141,7 @@ export async function applyView(request) {
 export async function applyCommand({ id, request }) {
   let error = '';
   try {
-    await applyView(request);
+    await applyView(request, id);
   } catch (err) {
     error = String(err?.message ?? err ?? '');
     if (!error.trim()) error = '视图请求失败。';
