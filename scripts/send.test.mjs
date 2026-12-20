@@ -677,3 +677,140 @@ test('a new beforeinput is a fresh edit if a rejected event did not produce inpu
   assert.equal(input.error, '');
   assert.equal(get('sendButton').disabled, false);
 });
+
+async function prepareExpectation(mode = 'text') {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  sendStatus(true, 109);
+  input.value = 'A';
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'raw';
+  await input.events.input();
+  result = { bytes: 1, hex: '41' };
+  await size.events.click();
+  get('exchange').open = true;
+  get('expectMode').value = mode;
+  get('expectTimeout').value = '500';
+  get('expectComplete').checked = true;
+  result = { ...success, sent: { bytes: 1 } };
+  return get('expectText');
+}
+
+test('native clipping must not turn an oversized expectation into a valid 512-byte prefix', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const cap = Number(html.match(/<input[^>]+id="expectText"[^>]+maxlength="(\d+)"/)?.[1]);
+  const field = await prepareExpectation('regex');
+  const exact = 'A'.repeat(512);
+  const mark = calls.length;
+  for (const data of [exact + '$', exact + '😀', exact.repeat(3), '中'.repeat(171)]) {
+    field.value = data.slice(0, cap).replace(/[\ud800-\udbff]$/, '');
+    await field.events.input?.();
+    await get('addStep').events.click();
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, mark);
+    assert.match(field.error, /512/);
+  }
+  field.value = exact;
+  await field.events.input();
+  await get('exchangeButton').events.click();
+  assert.equal(field.error, '');
+  assert.equal(calls.at(-1)[0], 'Terminal.Exchange');
+  assert.equal(calls.at(-1)[1].expect.text, exact);
+});
+
+test('text and regex reject multiline expectations before staging or periodic queries', async () => {
+  for (const mode of ['text', 'regex']) {
+    const field = await prepareExpectation(mode);
+    const mark = calls.length;
+    for (const source of ['paste', 'drop', 'beforeinput']) {
+      field.value = 'READY';
+      await field.events.input?.();
+      const data = 'RE\r\nADY';
+      let prevented = false;
+      await field.events[source]?.({ data, clipboardData: { getData: () => data },
+        dataTransfer: { getData: () => data }, preventDefault() { prevented = true; } });
+      assert.ok(prevented, source);
+      assert.match(field.error, /换行/);
+      assert.equal(field.value, '');
+      await get('addStep').events.click();
+      get('periodic').checked = true;
+      get('periodCount').value = '2';
+      get('periodDelay').value = '100';
+      await get('exchangeButton').events.click();
+      get('periodic').checked = false;
+      assert.equal(calls.length, mark);
+    }
+  }
+});
+
+test('multiline HEX expectations preserve whitespace and enforce the raw byte limit', async () => {
+  const field = await prepareExpectation('hex');
+  const paste = data => field.events.paste?.({ clipboardData: { getData: () => data }, preventDefault() {} });
+  field.value = '01 FF';
+  field.selectionStart = 3;
+  field.selectionEnd = 5;
+  await paste('02\r\n03');
+  assert.equal(field.value, '01 02  03');
+  await get('addStep').events.click();
+  assert.deepEqual(calls.at(-1)[1].expect, { text: '01 02  03', regex: false, hex: true });
+  const mark = calls.length;
+  field.selectionStart = 0;
+  field.selectionEnd = field.value.length;
+  await paste('00'.repeat(256) + '\n');
+  assert.match(field.error, /512/);
+  await get('addStep').events.click();
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, mark);
+  // The already validated snapshot is independent of an edited draft.
+  await get('runSteps').events.click();
+  assert.equal(calls.length, mark + 1);
+  assert.equal(calls.at(-1)[1].expect.text, '01 02  03');
+});
+
+test('late validation cannot stage a stale expectation after editing the form', async () => {
+  for (const edit of [
+    () => { get('expectText').value = 'DONE'; },
+    () => { get('expectMode').value = 'regex'; },
+    () => { get('expectComplete').checked = false; },
+    () => { get('expectTimeout').value = '100'; },
+    () => { get('periodic').checked = true; }
+  ]) {
+    const field = await prepareExpectation();
+    field.value = 'READY';
+    const pending = Promise.withResolvers();
+    result = pending.promise;
+    const add = get('addStep').events.click();
+    assert.equal(calls.at(-1)[0], 'Terminal.ValidateExchange');
+    edit();
+    pending.resolve();
+    await add;
+    assert.equal(get('stepList').textContent, '');
+    assert.equal(get('runSteps').disabled, true);
+  }
+});
+
+test('noncancelable expectation edits stay isolated from the command and recover on fresh input', async () => {
+  const field = await prepareExpectation();
+  const mark = calls.length;
+  await field.events.beforeinput({ data: 'O\nK', cancelable: false, preventDefault() {} });
+  field.value = 'OK';
+  await field.events.input({ data: 'OK' });
+  await get('addStep').events.click();
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, mark);
+  assert.equal(field.value, '');
+  assert.match(field.error, /换行/);
+  assert.equal(input.value, 'A');
+  assert.equal(input.error, '');
+  await field.events.beforeinput({ data: 'O\nK', cancelable: false, preventDefault() {} });
+  // No sanitized input event followed the second rejection.
+  await field.events.beforeinput({ data: 'B' });
+  field.value = 'B';
+  await field.events.input({ data: 'B' });
+  assert.equal(field.error, '');
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, mark + 1);
+  assert.equal(calls.at(-1)[1].command.data, 'A');
+  assert.equal(calls.at(-1)[1].expect.text, 'B');
+});

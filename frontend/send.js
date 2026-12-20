@@ -12,7 +12,10 @@ let index = 0,
   previewBytes = 0,
   armed = false,
   connected = false;
-let rejectedInput = '', noncancelableInsertion = false;
+let rejectedInput = '', rejectedExpectation = '';
+let resetCommandEdit, resetExpectationEdit;
+const expectLimit = 512;
+const expectWarning = '匹配内容超过 512 字节，可能已截断，请重新输入';
 const lineBreaks = /[\r\n]/;
 const oneLineHex = data => data.replace(/[\r\n]/g, ' ');
 const lineWarning = '拒绝换行，请重新输入单行文本';
@@ -33,7 +36,7 @@ function crcLabel(opt) {
 function fill(c) {
   crc = c.crc;
   rejectedInput = c.rejectedInput || (c.mode !== 'hex' && lineBreaks.test(c.data) ? lineWarning : '');
-  noncancelableInsertion = false;
+  resetCommandEdit?.();
   input.value = rejectedInput ? '' : c.mode === 'hex' ? oneLineHex(c.data) : c.data;
   $('sendMode').value = c.mode;
   $('ending').value = c.ending;
@@ -163,10 +166,12 @@ export function resetSendOptions(name = '') {
   }
   armed = false;
   $('expectText').value = '';
+  resetExpectationEdit?.();
+  updateExpectation('');
   history.length = index = 0;
   input.value = '';
   rejectedInput = '';
-  noncancelableInsertion = false;
+  resetCommandEdit?.();
   crc = draft = previewDraft = null;
   selectSendProfile(name);
   updateSize();
@@ -307,6 +312,20 @@ function clearSteps() {
   steps = [];
   renderSteps();
 }
+function updateExpectation(message = rejectedExpectation) {
+  const field = $('expectText');
+  rejectedExpectation = message;
+  const error = message || (lineBreaks.test(field.value) ? lineWarning
+    : new TextEncoder().encode(field.value).length > expectLimit ? expectWarning : '');
+  field.setCustomValidity(error);
+  text('expectError', error);
+  $('expectError').hidden = !error;
+  return !error && !!field.value;
+}
+function validExchange() {
+  const valid = updateExpectation();
+  return $('exchangeForm').reportValidity() && valid;
+}
 function requestFor(c) {
   const mode = $('expectMode').value;
   return {
@@ -316,7 +335,7 @@ function requestFor(c) {
 }
 async function addStep() {
   const c = previewDraft;
-  if ($('addStep').disabled || !$('previewDialog').open || !c || !same(c, command()) || !$('exchangeForm').reportValidity()) return;
+  if ($('addStep').disabled || !$('previewDialog').open || !c || !same(c, command()) || !validExchange()) return;
   if (steps.reduce((n, s) => n + s.bytes, previewBytes) > 65538) throw new Error('步骤总发送量不能超过 65538 字节。');
   const req = requestFor(c);
   checking = true;
@@ -324,6 +343,13 @@ async function addStep() {
   try {
     await call('ValidateExchange', req);
     if (!armed || previewDraft !== c || !$('previewDialog').open || connectionId !== req.connectionId) return;
+    const now = requestFor(c);
+    if ($('periodic').checked || !updateExpectation() || now.timeoutMs !== req.timeoutMs ||
+        now.completeOnly !== req.completeOnly || now.expect.text !== req.expect.text ||
+        now.expect.hex !== req.expect.hex || now.expect.regex !== req.expect.regex) {
+      text('exchangeResult', '匹配条件或查询设置已变化，未加入步骤。');
+      return;
+    }
     steps.push({ req, bytes: previewBytes, hex: $('previewHex').textContent });
     renderSteps();
     text('exchangeResult', '已加入列表，尚未发送。可关闭预览编辑下一条命令。');
@@ -336,7 +362,7 @@ async function addStep() {
 async function exchange(useSteps = false) {
   const c = previewDraft, target = generation;
   if (!$('previewDialog').open || !c || !same(command(), c) || $('exchangeButton').disabled) return;
-  if (useSteps ? $('runSteps').disabled : !$('exchangeForm').reportValidity()) return;
+  if (useSteps ? $('runSteps').disabled : !validExchange()) return;
   const plan = useSteps ? steps : null;
   const single = { req: requestFor(c), bytes: previewBytes };
   const periodic = !plan && $('periodic').checked;
@@ -394,6 +420,57 @@ async function exchange(useSteps = false) {
     sendStatus(connected);
   }
 }
+function bindSingleLine(id, mode, limit, tooLong, edit) {
+  const input = $(id);
+  let noncancelableInsertion = false;
+  function rejectInsertion(message) {
+    input.value = '';
+    edit(message);
+  }
+  function guardLines(e, data, drop = false) {
+    if (typeof data !== 'string' || !lineBreaks.test(data)) return;
+    e.preventDefault();
+    if (e.cancelable === false) {
+      noncancelableInsertion = true;
+      rejectInsertion('输入含换行，请重新输入');
+    } else if ($(mode).value !== 'hex') {
+      rejectInsertion(lineWarning);
+    } else if (drop) {
+      rejectInsertion('多行 HEX 请使用粘贴');
+    } else {
+      const start = input.selectionStart, end = input.selectionEnd;
+      if (input.value.length - (end - start) + data.length > limit) {
+        rejectInsertion(tooLong);
+        return;
+      }
+      // Native single-line inputs silently discard CR/LF. In HEX mode
+      // replace each by one ASCII space before insertion: decoded bytes
+      // and the original input-length accounting are both preserved.
+      const replacement = oneLineHex(data);
+      input.value = input.value.slice(0, start) + replacement + input.value.slice(end);
+      input.setSelectionRange(start + replacement.length, start + replacement.length);
+      edit('');
+    }
+  }
+  on(id, 'paste', e => guardLines(e, e.clipboardData?.getData('text/plain')));
+  on(id, 'drop', e => guardLines(e, e.dataTransfer?.getData('text/plain'), true));
+  on(id, 'beforeinput', e => {
+    // If an earlier noncancelable insertion produced no input event,
+    // this new edit is a separate attempt, not its sanitized result.
+    noncancelableInsertion = false;
+    guardLines(e, e.data ?? e.dataTransfer?.getData('text/plain'), e.inputType === 'insertFromDrop');
+  });
+  on(id, 'input', e => {
+    if (noncancelableInsertion || lineBreaks.test(e?.data ?? '') || lineBreaks.test(input.value)) {
+      noncancelableInsertion = false;
+      rejectInsertion('输入含换行，请重新输入');
+      return;
+    }
+    edit('');
+  });
+  return () => { noncancelableInsertion = false; };
+}
+
 export function initSend() {
   $('history').disabled = true;
   click('sendSize', preview);
@@ -440,59 +517,13 @@ export function initSend() {
     updateSize();
   });
   on('ending', 'change', updateSize);
-  function rejectInsertion(message) {
-    // An empty text draft with a line ending is itself sendable. Keep a
-    // rejection latched until a real edit or explicit history selection.
+  resetCommandEdit = bindSingleLine('sendText', 'sendMode', 65536, '超过 64 KiB，请重新输入', message => {
+    // An empty draft with a line ending is itself sendable.
     rejectedInput = message;
-    input.value = '';
-    if (index === history.length) draft = null;
-    updateSize();
-  }
-  function guardLines(e, data, drop = false) {
-    if (typeof data !== 'string' || !lineBreaks.test(data)) return;
-    e.preventDefault();
-    if (e.cancelable === false) {
-      noncancelableInsertion = true;
-      rejectInsertion('输入含换行，请重新输入');
-    } else if ($('sendMode').value !== 'hex') {
-      rejectInsertion(lineWarning);
-    } else if (drop) {
-      rejectInsertion('多行 HEX 请使用粘贴');
-    } else {
-      const start = input.selectionStart, end = input.selectionEnd;
-      if (input.value.length - (end - start) + data.length > 65536) {
-        rejectInsertion('超过 64 KiB，请重新输入');
-        return;
-      }
-      // Native single-line inputs silently discard CR/LF. In HEX mode
-      // replace each by one ASCII space before insertion: decoded bytes
-      // and the original input-length accounting are both preserved.
-      const replacement = oneLineHex(data);
-      input.value = input.value.slice(0, start) + replacement + input.value.slice(end);
-      input.setSelectionRange(start + replacement.length, start + replacement.length);
-      rejectedInput = '';
-      if (index === history.length) draft = null;
-      updateSize();
-    }
-  }
-  on('sendText', 'paste', e => guardLines(e, e.clipboardData?.getData('text/plain')));
-  on('sendText', 'drop', e => guardLines(e, e.dataTransfer?.getData('text/plain'), true));
-  on('sendText', 'beforeinput', e => {
-    // If an earlier noncancelable insertion produced no input event,
-    // this new edit is a separate attempt, not its sanitized result.
-    noncancelableInsertion = false;
-    guardLines(e, e.data ?? e.dataTransfer?.getData('text/plain'), e.inputType === 'insertFromDrop');
-  });
-  on('sendText', 'input', e => {
-    if (noncancelableInsertion || lineBreaks.test(e?.data ?? '') || lineBreaks.test(input.value)) {
-      noncancelableInsertion = false;
-      rejectInsertion('输入含换行，请重新输入');
-      return;
-    }
-    rejectedInput = '';
     if (index === history.length) draft = null;
     updateSize();
   });
+  resetExpectationEdit = bindSingleLine('expectText', 'expectMode', expectLimit, expectWarning, updateExpectation);
   on('sendForm', 'submit', async (e) => {
     e.preventDefault();
     if (sending || !connected) return;
