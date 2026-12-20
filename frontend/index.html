@@ -504,7 +504,8 @@
       <summary>发送并等回复</summary>
       <form id="exchangeForm" autocomplete="off">
         <fieldset id="expectFields">
-          <label>匹配内容<input id="expectText" placeholder="例如 READY" maxlength="512" required spellcheck="false"></label>
+          <label>匹配内容<input id="expectText" placeholder="例如 READY，最多 512 字节" maxlength="514" aria-describedby="expectError" required spellcheck="false"></label>
+          <span id="expectError" class="hint" role="alert" hidden></span>
           <div class="pair">
             <label>匹配方式<select id="expectMode"><option value="text">文本</option><option value="regex">正则</option><option value="hex">HEX</option></select></label>
             <label>超时 (ms)<input id="expectTimeout" type="number" min="1" max="120000" value="1000" required></label>
