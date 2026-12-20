@@ -14,6 +14,7 @@ let index = 0,
   connected = false;
 let rejectedInput = '', rejectedExpectation = '';
 let resetCommandEdit, resetExpectationEdit;
+let readTimeout, readCount, readDelay;
 const expectLimit = 512;
 const expectWarning = '匹配内容超过 512 字节，可能已截断，请重新输入';
 const lineBreaks = /[\r\n]/;
@@ -270,7 +271,8 @@ function periodFields() {
   stepControls();
   const enabled = $('periodic').checked;
   $('periodFields').hidden = $('periodFields').disabled = !enabled;
-  text('exchangeButton', enabled ? `开始查询 × ${$('periodCount').value}` : '发送一次并等待');
+  const count = enabled && readCount();
+  text('exchangeButton', !enabled ? '发送一次并等待' : count ? `开始查询 × ${count}` : '开始查询');
 }
 export function stopQueries() {
   if (!series || series.signal.aborted) return;
@@ -322,22 +324,96 @@ function updateExpectation(message = rejectedExpectation) {
   $('expectError').hidden = !error;
   return !error && !!field.value;
 }
-function validExchange() {
-  const valid = updateExpectation();
-  return $('exchangeForm').reportValidity() && valid;
+function bindQueryNumber(id, label, min, max) {
+  const field = $(id), digits = String(max).length;
+  const multiline = label + '不能含换行，请重新输入。';
+  let rejected = '', composition, committed;
+  function read() {
+    const value = field.value;
+    // Check the original digits before Number can round a fraction to an integer.
+    const n = value.length <= digits && /^[0-9]+$/.test(value) ? Number(value) : 0;
+    let error = rejected;
+    if (composition) error = '请先完成输入。';
+    else if (!error && committed !== undefined && value !== committed) error = label + '输入尚未完成，请重新输入。';
+    else if (!error && (n < min || n > max)) error = `${label}须为 ${min}–${max}，最多 ${digits} 位十进制数字。`;
+    field.setCustomValidity(error);
+    return error ? null : n;
+  }
+  function update() {
+    if (id === 'periodCount') periodFields();
+    else read();
+  }
+  function reject(message) {
+    rejected = message;
+    if (composition) composition.error = message;
+    field.value = '';
+    update();
+  }
+  const reset = guardSingleLine(id, e => {
+    if (e?.isComposing) composition ??= {};
+    reject(multiline);
+  }, e => {
+    if (e?.isComposing) composition ??= {};
+    if (lineBreaks.test(e?.dataTransfer?.getData('text/plain') ?? '')) return reject(multiline);
+    // A separate edit also recovers from a WebView that omitted compositionend.
+    if (!e?.isComposing && e?.inputType && !e.inputType.includes('Composition')) {
+      composition = committed = undefined;
+      rejected = '';
+    } else if (!composition && committed === undefined && !e?.inputType) rejected = '';
+    update();
+  });
+  on(id, 'compositionstart', () => {
+    reset();
+    composition = {
+      original: field.value,
+      prefix: field.value.slice(0, field.selectionStart ?? 0),
+      suffix: field.value.slice(field.selectionEnd ?? field.value.length),
+    };
+    update();
+  });
+  on(id, 'compositionend', e => {
+    const { original, prefix = '', suffix = '', error } = composition || {};
+    composition = undefined;
+    const data = e.data || '';
+    const canceledEdit = !data && original !== field.value;
+    if (error || canceledEdit || data.length > digits || /[^0-9]/.test(data)) {
+      reset('composition');
+      reject(error || (lineBreaks.test(data) ? multiline : label + '输入无效，请重新输入单行十进制数字。'));
+      return;
+    }
+    // Some WebViews commit after compositionend. Check the complete replacement,
+    // including any unchanged prefix/suffix, even after a trailing IME input.
+    if (data) {
+      rejected = '';
+      committed = prefix + data + suffix;
+    } else committed ??= original;
+    update();
+  });
+  return read;
 }
 function requestFor(c) {
   const mode = $('expectMode').value;
   return {
-    connectionId, command: c, timeoutMs: Number($('expectTimeout').value), completeOnly: $('expectComplete').checked,
+    connectionId, command: c, timeoutMs: readTimeout(), completeOnly: $('expectComplete').checked,
     expect: { text: $('expectText').value, regex: mode === 'regex', hex: mode === 'hex' },
   };
 }
+function queryDraft(c) {
+  const valid = updateExpectation();
+  const req = requestFor(c);
+  const periodic = $('periodic').checked;
+  const count = periodic ? readCount() : 1;
+  const delay = periodic ? readDelay() : 0;
+  if (!$('exchangeForm').reportValidity() || !valid || !req.timeoutMs || !count || delay === null) return;
+  return { req, count, delay, bytes: previewBytes };
+}
 async function addStep() {
   const c = previewDraft;
-  if ($('addStep').disabled || !$('previewDialog').open || !c || !same(c, command()) || !validExchange()) return;
+  if ($('addStep').disabled || !$('previewDialog').open || !c || !same(c, command())) return;
+  const draft = queryDraft(c);
+  if (!draft) return;
   if (steps.reduce((n, s) => n + s.bytes, previewBytes) > 65538) throw new Error('步骤总发送量不能超过 65538 字节。');
-  const req = requestFor(c);
+  const { req } = draft;
   checking = true;
   sendStatus(connected);
   try {
@@ -362,14 +438,12 @@ async function addStep() {
 async function exchange(useSteps = false) {
   const c = previewDraft, target = generation;
   if (!$('previewDialog').open || !c || !same(command(), c) || $('exchangeButton').disabled) return;
-  if (useSteps ? $('runSteps').disabled : !validExchange()) return;
+  if (useSteps && $('runSteps').disabled) return;
   const plan = useSteps ? steps : null;
-  const single = { req: requestFor(c), bytes: previewBytes };
-  const periodic = !plan && $('periodic').checked;
-  const count = plan ? plan.length : periodic ? Number($('periodCount').value) : 1;
-  const delay = Number($('periodDelay').value);
-  if (periodic && (!Number.isInteger(count) || count < 2 || count > 1000 ||
-      !Number.isInteger(delay) || delay < 100 || delay > 60000)) throw new Error('次数须为 2–1000，间隔须为 100–60000 ms。');
+  const single = plan ? null : queryDraft(c);
+  if (!plan && !single) return;
+  const count = plan ? plan.length : single.count;
+  const delay = single?.delay;
   const current = (req) => $('previewDialog').open && previewDraft === c && target === generation &&
     req.connectionId === connectionId && connected && same(command(), c);
   const signal = count > 1 ? (series = new AbortController()).signal : null;
@@ -409,7 +483,7 @@ async function exchange(useSteps = false) {
       text('previewSummary', `${step}已命中，${delay} ms 后继续`);
       await delayAfterMatch(delay, signal);
     }
-    if (signal?.aborted && current(single.req)) text('previewSummary', '已停止后续查询。');
+    if (signal?.aborted && current((plan ? plan[0] : single).req)) text('previewSummary', '已停止后续查询。');
   } catch (err) {
     report('无法确认写入结果，未重发。' + String(err?.message || err));
   } finally {
@@ -565,7 +639,9 @@ export function initSend() {
   });
   on('exchangeForm', 'submit', (e) => e.preventDefault());
   on('periodic', 'change', periodFields);
-  on('periodCount', 'input', periodFields);
+  readTimeout = bindQueryNumber('expectTimeout', '超时', 1, 120000);
+  readCount = bindQueryNumber('periodCount', '总次数', 2, 1000);
+  readDelay = bindQueryNumber('periodDelay', '间隔', 100, 60000);
   on('exchange', 'toggle', () => { if (!$('exchange').open) stopQueries(); });
   click('stopQueries', stopQueries);
   click('addStep', addStep);

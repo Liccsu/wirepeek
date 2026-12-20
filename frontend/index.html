@@ -508,14 +508,14 @@
           <span id="expectError" class="hint" role="alert" hidden></span>
           <div class="pair">
             <label>匹配方式<select id="expectMode"><option value="text">文本</option><option value="regex">正则</option><option value="hex">HEX</option></select></label>
-            <label>超时 (ms)<input id="expectTimeout" type="number" min="1" max="120000" value="1000" required></label>
+            <label>超时 (ms)<input id="expectTimeout" inputmode="numeric" pattern="[0-9]{1,6}" maxlength="8" title="1–120000，最多 6 位十进制数字" value="1000" required></label>
           </div>
           <label class="check"><input type="checkbox" id="expectComplete" checked>只匹配完整行</label>
           <label class="check"><input type="checkbox" id="periodic">周期查询</label>
           <fieldset id="periodFields" disabled hidden>
             <div class="pair">
-              <label>总次数（含首次）<input type="number" id="periodCount" min="2" max="1000" value="5" required></label>
-              <label>成功后间隔 (ms)<input type="number" id="periodDelay" min="100" max="60000" value="1000" required></label>
+              <label>总次数（含首次）<input id="periodCount" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="6" title="2–1000，最多 4 位十进制数字" value="5" required></label>
+              <label>成功后间隔 (ms)<input id="periodDelay" inputmode="numeric" pattern="[0-9]{1,5}" maxlength="7" title="100–60000，最多 5 位十进制数字" value="1000" required></label>
             </div>
             <p class="hint">仅用于允许重复的查询。每次命中后再计时，失败、收起或关闭即停止后续发送。</p>
           </fieldset>
