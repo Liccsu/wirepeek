@@ -1,7 +1,7 @@
 import { clockDetails } from './clocks.js';
 import { initOffline } from './offline.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
-import { $, call, click, element, notify, on, prefs, pressed, report, save, text } from './ui.js';
+import { $, call, click, element, guardSingleLine, notify, on, prefs, pressed, report, save, text } from './ui.js';
 import { panel } from './panels.js';
 import { readingPosition } from './reading.js';
 import { inspectCapture, refreshCapture } from './terminal.js';
@@ -209,16 +209,88 @@ function showRegisters(c, isNew, firmware) {
   updateAnnotationActions();
 }
 
-function clearDeviceCheck() {
-  $('expectedDevice').value = '';
-  text('deviceComparison', '');
-  $('deviceEvidence').open = false;
+let deviceCheck;
+function bindDeviceInput() {
+  const field = $('expectedDevice');
+  const multiline = '预期 DEVICE_ID 不能含换行，请重新输入。';
+  const stale = '快照或输入已变化，请重新输入预期 DEVICE_ID。';
+  const lineBreak = /[\r\n]/;
+  let error = '', composition, committed, staleCommit = false;
+  function refresh() {
+    if (field.disabled || detail?.id !== selected || !detail?.triggerDeviceId || composition)
+      return text('deviceComparison', '');
+    if (error) return text('deviceComparison', error);
+    // A WebView can dispatch compositionend before the replacement reaches the field.
+    if (committed !== undefined && committed !== field.value) return text('deviceComparison', '');
+    compareDevice(detail.triggerDeviceId);
+  }
+  function clear() {
+    reset();
+    // Keep only the fact that the old snapshot has a pending IME edit.
+    staleCommit ||= !!composition || (committed !== undefined && committed !== field.value);
+    composition = committed = undefined;
+    error = field.value = '';
+    text('deviceComparison', '');
+    $('deviceEvidence').open = false;
+  }
+  function reject(message) {
+    field.value = '';
+    error = message;
+    refresh();
+  }
+  const reset = guardSingleLine('expectedDevice', () => reject(multiline), e => {
+    if (field.disabled) return clear();
+    if (lineBreak.test(e?.dataTransfer?.getData('text/plain') ?? '')) return reject(multiline);
+    if (composition) return;
+    const continuation = e?.isComposing || e?.inputType?.includes('Composition') ||
+      (!e?.inputType && (staleCommit || error || committed !== undefined));
+    if (continuation) {
+      if (committed === undefined || field.value !== committed) return reject(error || stale);
+    } else {
+      staleCommit = false;
+      committed = undefined;
+      error = '';
+    }
+    refresh();
+  });
+  on('expectedDevice', 'compositionstart', () => {
+    if (field.disabled) return;
+    reset();
+    staleCommit = false;
+    error = '';
+    committed = undefined;
+    composition = {
+      original: field.value,
+      prefix: field.value.slice(0, field.selectionStart ?? 0),
+      suffix: field.value.slice(field.selectionEnd ?? field.value.length),
+    };
+    refresh();
+  });
+  on('expectedDevice', 'blur', () => {
+    // Some WebViews lose compositionend on blur. Only a fresh edit can confirm a value.
+    if (!composition) return;
+    composition = undefined;
+    staleCommit = true;
+    reject(error || stale);
+  });
+  on('expectedDevice', 'compositionend', e => {
+    if (field.disabled) return clear();
+    const edit = composition;
+    composition = undefined;
+    if (!edit || error || lineBreak.test(e.data ?? '') || lineBreak.test(field.value)) {
+      staleCommit = true;
+      reset('composition');
+      return reject(error || (edit ? multiline : stale));
+    }
+    committed = e.data ? edit.prefix + e.data + edit.suffix : edit.original;
+    refresh();
+  });
+  return { clear, refresh };
 }
 
-function compareDevice() {
+function compareDevice(observed) {
   const expected = $('expectedDevice').value.trim();
-  const observed = detail?.triggerDeviceId;
-  if (!observed || detail.id !== selected || !expected) return text('deviceComparison', '');
+  if (!expected) return text('deviceComparison', '');
   if (!/^(?:[0-9a-fA-F]{2}){4,64}$/.test(expected) || /^0+$/.test(expected)) {
     return text('deviceComparison', '请输入完整的非全零十六进制标识，不加 0x');
   }
@@ -240,7 +312,7 @@ function show(c) {
   $('deviceEvidence').hidden = !c.triggerDeviceId;
   text('deviceContext', c.triggerDeviceId
     ? `${source || '日志'} · 第 ${c.triggerId} 行自报标识，仅在本页比对，不探测设备。` : '');
-  compareDevice();
+  deviceCheck.refresh();
   text('captureClocks', clockDetails(c));
   const imported = meta.imported_at ? ` · 导入时间 ${time(meta.imported_at)}` : '';
   text('captureMeta', `${source} · ${meta.endpoint || ''}${imported}`);
@@ -297,11 +369,12 @@ function movePage(step) {
   reading.remember();
 }
 function select(id) {
-  if (detail?.id !== id) clearDeviceCheck();
+  if (detail?.id !== id || $('expectedDevice').disabled) deviceCheck.clear();
   selected = id;
   updateAnnotationActions();
   $('captureList').value = String(id);
   const pending = detail?.id !== id;
+  $('expectedDevice').disabled = pending || !detail?.triggerDeviceId;
   $('captureDetail').setAttribute('aria-busy', pending);
   for (const action of ['locate', 'expandCapture', 'copyCapture', 'export']) $(action).disabled = pending;
 }
@@ -369,7 +442,7 @@ export function updateCaptures(captures) {
 export function initCaptures(defaults) {
   initOffline();
   displayRules();
-  on('expectedDevice', 'input', compareDevice);
+  deviceCheck = bindDeviceInput();
   click('resolveFirmware', resolveFirmware);
   click('exportAnnotations', exportAnnotations);
   document.addEventListener('settingschange', displayRules);

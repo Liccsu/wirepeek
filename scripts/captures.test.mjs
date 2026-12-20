@@ -1910,3 +1910,196 @@ test('native drop continuation and stale composition cannot replace a reloaded b
   await submitBookmark();
   assert.equal($('bookmarkList').firstChild.firstChild.textContent, '第 13 行');
 });
+
+const deviceCapture = (id, transport = 'file', triggerDeviceId = '0123456789abcdef') =>
+  ({ ...capture(id), metadata: { transport }, triggerDeviceId });
+async function editExpected(raw, type = 'input') {
+  const field = $('expectedDevice');
+  const transfer = { getData: () => raw };
+  let blocked = false;
+  if (type !== 'input') await field.events[type]?.({
+    data: raw, clipboardData: transfer, dataTransfer: transfer, preventDefault() { blocked = true; },
+  });
+  if (!blocked) {
+    field.value = raw.replace(/[\r\n]/g, '');
+    await field.events.input({ inputType: 'insertText', data: field.value });
+  }
+  await field.events.blur?.();
+  return $('deviceComparison').textContent;
+}
+for (const [type, raw] of [['paste', '01234567\n89ABCDEF'], ['drop', '01234567\r\n89abcdef'], ['beforeinput', '01234567\r89abcde0']]) {
+  test('a split DEVICE_ID cannot produce a comparison after ' + type, async () => {
+    const a = deviceCapture(801);
+    await publish(a);
+    await select(a.id);
+    calls.length = 0;
+    assert.match(await editExpected(a.triggerDeviceId), /^与触发行一致/);
+    assert.match(await editExpected(raw, type), /换行/);
+    assert.equal($('expectedDevice').value, '');
+    assert.match(await editExpected('0123456789ABCDEF'), /^与触发行一致.*未核验/);
+    assert.deepEqual(calls, []);
+  });
+}
+
+test('an edit while changing snapshots cannot become the next expected DEVICE_ID', async () => {
+  const a = deviceCapture(802), b = deviceCapture(803, 'serial');
+  await publish(a, b);
+  await select(a.id);
+  const slow = Promise.withResolvers();
+  captures.set(b.id, slow.promise);
+  const pending = select(b.id);
+  assert.equal(await editExpected(b.triggerDeviceId), '');
+  slow.resolve(b);
+  await pending;
+  assert.equal($('deviceComparison').textContent, '');
+  assert.equal($('expectedDevice').value, '');
+  assert.match(await editExpected(b.triggerDeviceId), /^与触发行一致/);
+});
+
+test('DEVICE_ID checks the confirmed IME replacement and accepts its matching final input', async () => {
+  const a = deviceCapture(804);
+  await publish(a);
+  const field = $('expectedDevice'), result = $('deviceComparison');
+  for (const data of ['', 'nothex', '01234567\n89abcdef', a.triggerDeviceId]) {
+    await editExpected('');
+    field.selectionStart = field.selectionEnd = 0;
+    await field.events.compositionstart();
+    field.value = a.triggerDeviceId;
+    await field.events.input({ isComposing: true, inputType: 'insertCompositionText', data: field.value });
+    assert.equal(result.textContent, '');
+    await field.events.compositionend({ data });
+    const valid = data === a.triggerDeviceId;
+    assert.equal(result.textContent.startsWith('与触发行一致'), valid, data);
+    field.value = a.triggerDeviceId;
+    await field.events.input({ inputType: 'insertFromComposition', data: field.value });
+    assert.equal(result.textContent.startsWith('与触发行一致'), valid, data);
+  }
+  field.selectionStart = 8;
+  field.selectionEnd = 10;
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: 'ff' });
+  assert.equal(result.textContent, '');
+  field.value = '01234567ffabcdef';
+  await field.events.input({ inputType: 'insertFromComposition', data: 'ff' });
+  assert.match(result.textContent, /^与触发行不一致/);
+});
+
+test('DEVICE_ID drops an old IME commit after a snapshot switch', async () => {
+  const a = deviceCapture(805), b = deviceCapture(806);
+  await publish(a, b);
+  await select(a.id);
+  const field = $('expectedDevice');
+  await field.events.compositionstart();
+  await select(b.id);
+  await field.events.compositionend({ data: b.triggerDeviceId });
+  field.value = b.triggerDeviceId;
+  await field.events.input({ inputType: 'insertFromComposition', data: field.value });
+  assert.doesNotMatch($('deviceComparison').textContent, /与触发行/);
+  assert.match(await editExpected(b.triggerDeviceId), /^与触发行一致/);
+});
+
+test('an untyped trailing input cannot confirm a canceled DEVICE_ID composition', async () => {
+  const a = deviceCapture(807);
+  await publish(a);
+  const field = $('expectedDevice');
+  await field.events.compositionstart();
+  field.value = a.triggerDeviceId;
+  await field.events.compositionend({ data: '' });
+  await field.events.input({ data: a.triggerDeviceId });
+  assert.doesNotMatch($('deviceComparison').textContent, /与触发行/);
+  assert.match(await editExpected(a.triggerDeviceId), /^与触发行一致/);
+});
+
+test('a rejected DEVICE_ID drop stays rejected during a same-snapshot refresh', async () => {
+  const a = deviceCapture(808);
+  await publish(a);
+  const field = $('expectedDevice');
+  const dataTransfer = { getData: () => '01234567\r\n89abcdef' };
+  await field.events.drop({ dataTransfer, cancelable: false, preventDefault() {} });
+  await field.events.beforeinput({ inputType: 'insertFromDrop', data: a.triggerDeviceId, cancelable: false, preventDefault() {} });
+  field.value = a.triggerDeviceId;
+  await field.events.input({ inputType: 'insertFromDrop', data: field.value });
+  await publish({ ...a, complete: false });
+  assert.match($('deviceComparison').textContent, /换行/);
+  field.value = a.triggerDeviceId;
+  await field.events.input({ inputType: 'insertFromDrop', dataTransfer, data: field.value });
+  assert.match($('deviceComparison').textContent, /换行/);
+  assert.match(await editExpected(a.triggerDeviceId), /^与触发行一致/);
+  await publish(a);
+  assert.match($('deviceComparison').textContent, /^与触发行一致/);
+});
+
+test('optional DEVICE_ID comparison keeps its hex boundaries and stays local for each transport', async () => {
+  for (const [i, transport] of ['file', 'serial', 'tcp-client', 'tcp-server', 'rtt'].entries()) {
+    const id = i % 2 ? 'ff'.repeat(64) : '0000000a';
+    await publish(deviceCapture(810 + i, transport, id));
+    calls.length = 0;
+    assert.equal($('expectedDevice').value, '');
+    assert.equal(await editExpected('  '), '');
+    assert.match(await editExpected(' ' + id.toUpperCase() + ' '), /^与触发行一致.*未核验/);
+    for (const bad of ['00000000', '000000', '123456789', 'ff'.repeat(65), '0x' + id, '0000 000a'])
+      assert.match(await editExpected(bad), /完整/);
+    assert.equal(await editExpected(''), '');
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('fresh typing after blur recovers from a missing DEVICE_ID compositionend', async () => {
+  const a = deviceCapture(815);
+  await publish(a);
+  const field = $('expectedDevice');
+  await field.events.compositionstart();
+  field.value = a.triggerDeviceId;
+  await field.events.input({ inputType: 'insertCompositionText', isComposing: true, data: field.value });
+  await field.events.blur?.();
+  assert.doesNotMatch($('deviceComparison').textContent, /与触发行/);
+  field.value = a.triggerDeviceId;
+  await field.events.input({ inputType: 'insertFromComposition', data: field.value });
+  assert.doesNotMatch($('deviceComparison').textContent, /与触发行/);
+  assert.match(await editExpected(a.triggerDeviceId), /^与触发行一致/);
+});
+
+test('a failed snapshot switch restores an empty editable DEVICE_ID check', async () => {
+  const a = deviceCapture(816), b = deviceCapture(817);
+  await publish(a, b);
+  await select(a.id);
+  assert.match(await editExpected(a.triggerDeviceId), /^与触发行一致/);
+  const field = $('expectedDevice');
+  const slow = Promise.withResolvers();
+  captures.set(b.id, slow.promise);
+  const pending = select(b.id);
+  assert.equal(field.disabled, true);
+  field.value = b.triggerDeviceId;
+  slow.reject(new Error('expired snapshot'));
+  await pending;
+  assert.equal(field.disabled, false);
+  assert.equal(field.value, '');
+  assert.equal($('deviceComparison').textContent, '');
+  assert.match(await editExpected(a.triggerDeviceId), /^与触发行一致/);
+});
+
+for (const [scenario, finish] of [
+  ['deferred commit', field => field.events.compositionend({ data: '0123456789abcdef' })],
+  ['missing compositionend', field => field.events.blur()],
+  ['rejected multiline commit', field => field.events.compositionend({ data: '01234567\n89abcdef' })],
+]) {
+  test('an untyped DEVICE_ID edit cannot cross snapshots after ' + scenario, async () => {
+    const a = deviceCapture(818), b = deviceCapture(819);
+    await publish(a, b);
+    await select(a.id);
+    const field = $('expectedDevice');
+    await field.events.compositionstart();
+    await finish(field);
+    assert.equal(field.value, '');
+    await select(b.id);
+    field.value = a.triggerDeviceId;
+    await field.events.input({ data: field.value });
+    assert.doesNotMatch($('deviceComparison').textContent, /与触发行/);
+    assert.equal(field.value, '');
+    assert.match(await editExpected(b.triggerDeviceId), /^与触发行一致/);
+    await select(a.id);
+    field.value = a.triggerDeviceId;
+    await field.events.input({ data: field.value });
+    assert.match($('deviceComparison').textContent, /^与触发行一致/);
+  });
+}
