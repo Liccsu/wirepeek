@@ -163,6 +163,7 @@ function fields() {
   $('signals').hidden = !serial;
   if (addressKey) addresses.set(addressKey, $('address').value.trim());
   addressKey = rtt ? `rtt-${backend()}` : k;
+  pendingInputs.delete('address');
   $('address').value = addresses.get(addressKey) || '';
   $('address').placeholder =
     rtt && !socket ? '127.0.0.1:19021' : k === 'tcp-server' ? 'bind_addr:port' : 'host:port';
@@ -261,6 +262,7 @@ export function applyConfig(c) {
   fields();
   if (c.kind === 'serial') {
     for (const id of ['dataBits', 'parity', 'stopBits']) $(id).value = c[id];
+    pendingInputs.delete('port');
     const port = singleEndpoint(c.port);
     $('port').value = port;
     listPorts(port);
@@ -276,6 +278,7 @@ export function applyConfig(c) {
     if (c.kind === 'rtt' && c.rtt.backend !== 'socket') {
       const r = c.rtt;
       for (const id of rttInputs(r.backend)) {
+        pendingInputs.delete(id);
         const value = r[id === 'openocd' ? 'executable' : id] ?? '';
         if (lineBreak.test(value)) rejectLine(id);
         else {
@@ -499,30 +502,39 @@ function rejectLine(id) {
   if (id === 'probeSerial') field.setCustomValidity(message);
   report(message);
 }
-function guardConnectionInput(id) {
+// A native insertion belongs to the current draft only. Drop it on programmatic replacement.
+const pendingInputs = new Map();
+function guardSingleLine(id, reject, edit) {
   const field = $(id);
-  let pending = '';
-  function reject() {
-    // A canceled paste won't bubble an input event to linkSettings.
-    resetSendOptions();
-    rejectLine(id);
-  }
   function check(e, data, next) {
+    const pending = pendingInputs.get(id);
+    pendingInputs.delete(id);
     // A noncancelable transfer may be followed by an already sanitized beforeinput.
-    const continuation = pending && pending === e.inputType;
-    pending = '';
-    if (!continuation && !lineBreak.test(data ?? '')) return;
+    const continuation = pending && (pending === e.inputType ||
+      pending === 'composition' && ['insertFromComposition', 'insertCompositionText'].includes(e.inputType));
+    if (!continuation && !lineBreak.test(data ?? '') && !lineBreak.test(e.data ?? '')) return;
     e.preventDefault();
-    if (e.cancelable === false) pending = next;
-    reject();
+    if (e.cancelable === false) pendingInputs.set(id, next);
+    if (continuation) field.value = '';
+    else reject(e);
   }
   on(id, 'paste', e => check(e, e.clipboardData?.getData('text/plain'), 'insertFromPaste'));
   on(id, 'drop', e => check(e, e.dataTransfer?.getData('text/plain'), 'insertFromDrop'));
   on(id, 'beforeinput', e => check(e, e.dataTransfer?.getData('text/plain') || e.data, 'input'));
   on(id, 'input', e => {
-    if (pending || lineBreak.test(e?.data ?? '') || lineBreak.test(field.value)) reject();
-    else if (id === 'probeSerial') field.setCustomValidity('');
-    pending = '';
+    // Preserve the original rejection and its reason through the trailing native edit.
+    if (pendingInputs.delete(id)) field.value = '';
+    else if (lineBreak.test(e?.data ?? '') || lineBreak.test(field.value)) reject(e);
+    else edit(e);
+  });
+}
+function guardConnectionInput(id) {
+  guardSingleLine(id, () => {
+    // A canceled paste won't bubble an input event to linkSettings.
+    resetSendOptions();
+    rejectLine(id);
+  }, () => {
+    if (id === 'probeSerial') $(id).setCustomValidity('');
   });
 }
 function validEndpoint() {
@@ -544,6 +556,77 @@ function validEndpoint() {
     }
   }
   return true;
+}
+
+function bindProfileName() {
+  const field = $('profileName');
+  const dialog = $('profileDialog');
+  let composing = false, compositionError = '', matched;
+  const multiline = '方案名称不能含换行，请重新输入。';
+  function invalid(value = field.value) {
+    if (lineBreak.test(value)) return multiline;
+    // Native clipping may omit a whole surrogate pair. The field reserves two extra UTF-16 units.
+    return value.length > 40 ? '方案名称过长，最多 40 个字符，表情等可能占两位。' : '';
+  }
+  function reject(message = multiline) {
+    if (composing) compositionError = message;
+    field.value = '';
+    matched = undefined;
+    text('confirmProfile', '保存');
+    field.setCustomValidity(message);
+    report(message);
+  }
+  function edit(e) {
+    if (e?.isComposing) composing = true;
+    if (composing) return;
+    const error = invalid();
+    if (error) return reject(error);
+    field.setCustomValidity('');
+    dialog.querySelector('.dialog-error')?.remove();
+    matched = prefs.profiles.find(p => p.name === field.value.trim());
+    text('confirmProfile', matched ? '更新方案' : '保存');
+  }
+  guardSingleLine('profileName', e => {
+    if (e?.isComposing) composing = true;
+    reject();
+  }, edit);
+  on('profileName', 'compositionstart', () => {
+    pendingInputs.delete('profileName');
+    composing = true;
+  });
+  on('profileName', 'compositionend', e => {
+    composing = false;
+    const error = compositionError || invalid(e.data ?? '') || invalid();
+    compositionError = '';
+    if (error) {
+      // Some WebViews emit a sanitized input after compositionend.
+      pendingInputs.set('profileName', 'composition');
+      reject(error);
+    } else edit();
+  });
+  return {
+    clear() {
+      pendingInputs.delete('profileName');
+      composing = false;
+      compositionError = '';
+      field.value = '';
+      edit();
+    },
+    read() {
+      if (composing) return;
+      const error = invalid();
+      if (error) return reject(error);
+      if (field.validity.customError) return;
+      const name = field.value.trim();
+      if (!name) throw new Error('请输入方案名称');
+      const existing = prefs.profiles.find(p => p.name === name);
+      if (matched !== existing) {
+        edit();
+        throw new Error('方案已变化，请核对名称后重试。');
+      }
+      return { name, existing };
+    },
+  };
 }
 
 export function initConnections(startup) {
@@ -660,35 +743,36 @@ export function initConnections(startup) {
     field.focus();
     if (field.tagName === 'INPUT') field.select();
   });
-  let draft;
+  const profileName = bindProfileName();
+  let draft, saving = false;
   click('saveProfile', () => {
+    if (saving) throw new Error('正在保存方案，请稍后重试。');
     if (!$('connectionForm').reportValidity() || !validEndpoint()) return;
     draft = { config: config(), mode: $('sendMode').value, ending: $('ending').value };
     text('profileSummary', describe(draft.config));
-    $('profileName').value = '';
-    text('confirmProfile', '保存');
+    profileName.clear();
     $('profileDialog').showModal();
     $('profileName').focus();
   });
-  on('profileName', 'input', () => {
-    const matches = prefs.profiles.some((p) => p.name === $('profileName').value.trim());
-    text('confirmProfile', matches ? '更新方案' : '保存');
-  });
   on('profileForm', 'submit', async (e) => {
     e.preventDefault();
-    if (!$('profileDialog').open) return;
-    const request = draft;
-    const name = $('profileName').value.trim();
-    if (!name) throw new Error('请输入方案名称');
+    if (saving || !$('profileDialog').open) return;
+    const selection = profileName.read();
+    if (!selection) return;
+    const { name, existing } = selection;
     const p = { name, ...draft };
-    const existing = prefs.profiles.find((item) => item.name === name);
     if (existing?.commands) p.commands = existing.commands;
     if (existing?.plot) p.plot = existing.plot;
     const previous = existing?.config.serialBinding;
     if (previous && previous !== p.config.serialBinding)
       throw new Error('同名方案已绑定其他身份，请另存或先删除原方案。');
-    await save({ profiles: [p, ...prefs.profiles.filter((item) => item.name !== name)] });
-    if (request === draft && $('profileDialog').open) {
+    saving = $('profileName').readOnly = $('confirmProfile').disabled = true;
+    try {
+      await save({ profiles: [p, ...prefs.profiles.filter((item) => item.name !== name)] });
+    } finally {
+      saving = $('profileName').readOnly = $('confirmProfile').disabled = false;
+    }
+    if ($('profileDialog').open) {
       selectSendProfile(name);
       $('profileDialog').close();
     }

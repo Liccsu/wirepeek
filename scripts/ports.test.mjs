@@ -512,3 +512,303 @@ test('uncancelable drop cannot be reclassified as a new edit by a sanitized befo
   await expectBlockedRTT('sanitized drop');
   assert.equal(field.value, '');
 });
+
+const submitProfile = () => mock.get('profileForm').events.submit({ preventDefault() {} });
+async function openProfileName(name) {
+  const { get, connectionStatus } = mock;
+  const { prefs } = await import('../frontend/ui.js');
+  const { applyConfig } = await import('../frontend/connection.js');
+  const config = { kind: 'tcp-client', address: '127.0.0.1:7100', reconnectMs: 1500 };
+  prefs.profiles = [{ name, config, mode: 'ascii', ending: 'lf', plot: { field: 'temp', unit: 'C' } }];
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  applyConfig({ ...config, address: '127.0.0.1:7200' });
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'crlf';
+  get('connectionForm').reportValidity = () => true;
+  await get('saveProfile').events.click();
+  assert.ok(get('profileDialog').open);
+  return get('profileName');
+}
+
+test('native profile name clipping cannot overwrite a saved prefix or its plot', async () => {
+  const { get, configs } = mock;
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const limit = Number(html.match(/id="profileName"[^>]*maxlength="(\d+)"/)?.[1]);
+  const exact = '板'.repeat(38) + '😀';
+  const field = await openProfileName(exact);
+  const mark = configs.length;
+  for (const value of [exact + '2', exact + '😀', exact + ' ', exact.repeat(20)]) {
+    field.value = value.slice(0, limit).replace(/[\ud800-\udbff]$/, '');
+    await field.events.input();
+    await submitProfile();
+    assert.equal(configs.length, mark);
+    assert.equal(get('confirmProfile').textContent, '保存');
+  }
+  field.value = exact;
+  await field.events.input();
+  assert.equal(get('confirmProfile').textContent, '更新方案');
+  await submitProfile();
+  assert.equal(configs.length, mark + 1);
+  assert.equal(configs.at(-1).profiles.length, 1);
+  assert.equal(configs.at(-1).profiles[0].config.address, '127.0.0.1:7200');
+  assert.equal(configs.at(-1).profiles[0].plot.field, 'temp');
+});
+
+test('a multiline name cannot turn a save into an update via paste, drop or beforeinput', async () => {
+  const { configs, get } = mock;
+  const field = await openProfileName('dev12');
+  const mark = configs.length;
+  for (const source of ['paste', 'drop', 'beforeinput']) {
+    field.value = 'dev12';
+    await field.events.input();
+    const data = 'dev1\r\n2';
+    let prevented = false;
+    await field.events[source]?.({ data, clipboardData: { getData: () => data },
+      dataTransfer: { getData: () => data }, preventDefault() { prevented = true; } });
+    if (!prevented) {
+      field.value = 'dev12';
+      await field.events.input({ data: 'dev12' });
+    }
+    await submitProfile();
+    assert.equal(configs.length, mark);
+    assert.equal(field.value, '');
+    assert.equal(get('confirmProfile').textContent, '保存');
+    assert.ok(get('profileDialog').open);
+  }
+  field.value = 'dev13';
+  await field.events.input();
+  await submitProfile();
+  assert.deepEqual(configs.at(-1).profiles.map(p => p.name), ['dev13', 'dev12']);
+});
+
+test('noncancelable profile name replacement and uncommitted IME text cannot overwrite a profile', async () => {
+  const { configs } = mock;
+  const field = await openProfileName('工位12');
+  const mark = configs.length;
+  await field.events.drop?.({ dataTransfer: { getData: () => '工位1\n2' }, cancelable: false, preventDefault() {} });
+  await field.events.beforeinput?.({ data: '工位12', inputType: 'insertFromDrop', cancelable: false, preventDefault() {} });
+  field.value = '工位12';
+  await field.events.input({ data: '工位12', inputType: 'insertFromDrop' });
+  await submitProfile();
+  assert.equal(configs.length, mark);
+  await field.events.compositionstart?.();
+  field.value = '工位12';
+  await field.events.input({ data: '工位12', isComposing: true });
+  await submitProfile();
+  assert.equal(configs.length, mark);
+  field.value = '工位13';
+  await field.events.compositionend?.({ data: '工位13' });
+  await field.events.input({ data: '工位13', isComposing: false });
+  await submitProfile();
+  assert.equal(configs.at(-1).profiles[0].name, '工位13');
+});
+
+test('a newly arriving profile cannot be overwritten by a button still labelled save', async () => {
+  const { configs, get } = mock;
+  const { prefs } = await import('../frontend/ui.js');
+  const field = await openProfileName('A');
+  const mark = configs.length;
+  field.value = 'B';
+  await field.events.input();
+  assert.equal(get('confirmProfile').textContent, '保存');
+  prefs.profiles = [{ ...prefs.profiles[0], name: 'B' }];
+  await submitProfile();
+  assert.equal(configs.length, mark);
+  assert.equal(get('confirmProfile').textContent, '更新方案');
+  await submitProfile();
+  assert.equal(configs.length, mark + 1);
+});
+
+test('saved names outside the desktop input limit are preserved, never prefilled as a shorter name', async () => {
+  const { configs, get } = mock;
+  const { prefs } = await import('../frontend/ui.js');
+  const legacy = 'Z'.repeat(41);
+  const field = await openProfileName(legacy);
+  prefs.profiles.push({ ...prefs.profiles[0], name: 'board\n12' });
+  const mark = configs.length;
+  for (const invalid of [legacy, 'board\n12', ' '.repeat(40) + 'A']) {
+    field.value = invalid;
+    await submitProfile();
+    assert.equal(configs.length, mark);
+  }
+  get('profileDialog').close();
+  await get('saveProfile').events.click();
+  assert.equal(field.value, '');
+  assert.equal(field.error, '');
+  field.value = 'board12';
+  await field.events.input();
+  await submitProfile();
+  assert.deepEqual(configs.at(-1).profiles.map(p => p.name), ['board12', legacy, 'board\n12']);
+});
+
+test('only one profile save is in flight, a failed save allows a corrected name', async () => {
+  const { get, configs } = mock;
+  const field = await openProfileName('A');
+  const call = window.mygo.call;
+  const pending = Promise.withResolvers();
+  let writes = 0;
+  window.mygo.call = (method, ...args) => {
+    if (method !== 'Terminal.SaveSettings') return call(method, ...args);
+    writes++;
+    return pending.promise;
+  };
+  try {
+    field.value = 'B';
+    await field.events.input();
+    const first = submitProfile();
+    const second = submitProfile();
+    await new Promise(setImmediate);
+    assert.equal(writes, 1);
+    assert.equal(field.readOnly, true);
+    assert.equal(get('confirmProfile').disabled, true);
+    pending.reject(new Error('settings conflict'));
+    await Promise.all([first, second]);
+    assert.equal(writes, 1);
+    assert.ok(get('profileDialog').open);
+    assert.equal(field.readOnly, false);
+    assert.equal(get('confirmProfile').disabled, false);
+  } finally {
+    window.mygo.call = call;
+  }
+  field.value = 'C';
+  await field.events.input();
+  await submitProfile();
+  assert.equal(configs.at(-1).profiles[0].name, 'C');
+});
+
+test('a multiline IME commit stays rejected through a trailing sanitized input', async () => {
+  const { configs } = mock;
+  const field = await openProfileName('dev12');
+  const mark = configs.length;
+  await field.events.compositionstart();
+  field.value = 'dev12';
+  await field.events.input({ data: 'dev12', isComposing: true });
+  await field.events.compositionend({ data: 'dev1\n2' });
+  await submitProfile();
+  assert.equal(configs.length, mark);
+  field.value = 'dev12';
+  await field.events.input({ data: 'dev12', isComposing: false });
+  await submitProfile();
+  assert.equal(configs.length, mark);
+  assert.equal(field.value, '');
+  field.value = 'dev13';
+  await field.events.input({ data: 'dev13' });
+  await submitProfile();
+  assert.equal(configs.at(-1).profiles[0].name, 'dev13');
+});
+
+test('isComposing without compositionstart still defers a new profile until commit', async () => {
+  const { configs } = mock;
+  const field = await openProfileName('dev12');
+  const mark = configs.length;
+  field.value = 'other';
+  await field.events.input({ data: 'other', isComposing: true });
+  await submitProfile();
+  assert.equal(configs.length, mark);
+  await field.events.compositionend({ data: 'other' });
+  await submitProfile();
+  assert.equal(configs.at(-1).profiles[0].name, 'other');
+});
+
+test('profile composition checks raw commits and multiline interim input before native normalization', async () => {
+  const { configs } = mock;
+  const saved = 'A'.repeat(40);
+  const field = await openProfileName(saved);
+  const mark = configs.length;
+  for (const [interim, commit] of [[saved, saved + '😀'], [saved + '\n', saved]]) {
+    await field.events.compositionstart();
+    field.value = saved;
+    await field.events.input({ data: interim, isComposing: true });
+    field.value = saved;
+    await field.events.compositionend({ data: commit });
+    await submitProfile();
+    assert.equal(configs.length, mark);
+    assert.equal(field.value, '');
+    const message = field.error;
+    assert.match(message, commit === saved ? /换行/ : /过长/);
+    field.value = saved;
+    await field.events.input({ data: saved, isComposing: false });
+    assert.equal(field.error, message);
+    await submitProfile();
+    assert.equal(configs.length, mark);
+  }
+});
+
+test('a missing compositionstart does not lose a rejected interim newline on commit', async () => {
+  const { configs } = mock;
+  const field = await openProfileName('abcdef');
+  const mark = configs.length;
+  field.value = 'abcdef';
+  await field.events.input({ data: 'abcd\nef', isComposing: true });
+  field.value = 'abcdef';
+  await field.events.compositionend({ data: 'abcdef' });
+  await submitProfile();
+  assert.equal(configs.length, mark);
+  assert.equal(field.value, '');
+  assert.match(field.error, /换行/);
+});
+
+test('loading a new configuration discards an unfinished rejected insertion before editing the probe', async () => {
+  const { get, connectionStatus, configs } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  const field = get('probeSerial');
+  for (const driver of ['jlink', 'openocd']) {
+    applyConfig(rttConfig(driver));
+    await field.events.beforeinput({ data: 'ab\ncd', cancelable: false, preventDefault() {} });
+    await expectBlockedRTT(driver);
+    applyConfig(rttConfig(driver, { probeSerial: 'SN34' }));
+    field.value = 'SN35';
+    await field.events.input({ data: 'SN35' });
+    const mark = configs.length;
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    assert.equal(configs.length, mark + 1);
+    assert.equal(configs.at(-1).rtt.probeSerial, 'SN35');
+    connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  }
+});
+
+test('switching TCP mode discards a pending insertion before the first edit of a different address', async () => {
+  const { get, connectionStatus, configs } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  applyConfig({ kind: 'tcp-client', address: 'localhost:1' });
+  const field = get('address');
+  await field.events.beforeinput({ data: 'localhost:1\n2', cancelable: false, preventDefault() {} });
+  get('tcpMode').value = 'tcp-server';
+  await get('tcpMode').events.change();
+  field.value = '127.0.0.1:7200';
+  await field.events.input({ data: '127.0.0.1:7200' });
+  assert.equal(field.value, '127.0.0.1:7200');
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  assert.equal(configs.at(-1).kind, 'tcp-server');
+  assert.equal(configs.at(-1).address, '127.0.0.1:7200');
+});
+
+test('composition-specific continuations stay blocked but an explicit new name edit is accepted', async () => {
+  const { configs } = mock;
+  const field = await openProfileName('ABC');
+  const mark = configs.length;
+  for (const inputType of ['insertCompositionText', 'insertFromComposition']) {
+    await field.events.compositionstart();
+    await field.events.compositionend({ data: 'A\nBC' });
+    await field.events.beforeinput({ inputType, data: 'ABC', cancelable: false, preventDefault() {} });
+    field.value = 'ABC';
+    await field.events.input({ inputType, data: 'ABC' });
+    await submitProfile();
+    assert.equal(configs.length, mark);
+  }
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: 'A\nBC' });
+  for (const data of 'ABC') {
+    let prevented = false;
+    await field.events.beforeinput({ inputType: 'insertText', data, preventDefault() { prevented = true; } });
+    assert.equal(prevented, false);
+    field.value += data;
+    await field.events.input({ inputType: 'insertText', data });
+  }
+  await submitProfile();
+  assert.equal(configs.length, mark + 1);
+  assert.equal(configs.at(-1).profiles[0].name, 'ABC');
+});
