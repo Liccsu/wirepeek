@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Liccsu/wirepeek/internal/engine"
@@ -98,6 +99,8 @@ func TestMCPSettingsConflictAndCapture(t *testing.T) {
 func TestViewCancellationReleasesSlot(t *testing.T) {
 	tr := &Terminal{desktop: &desktop{}}
 	d := tr.desktop
+	s := &viewSession{desktop: d, control: true}
+	d.session = s
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	wait := func() *viewCommand {
@@ -114,23 +117,178 @@ func TestViewCancellationReleasesSlot(t *testing.T) {
 	done := make(chan error, 1)
 	first, stop := context.WithCancel(ctx)
 	defer stop()
-	go func() { _, err := d.view(first, harness.ViewRequest{}); done <- err }()
+	go func() { _, err := s.view(first, harness.ViewRequest{}); done <- err }()
 	old := wait()
-	if _, err := d.view(ctx, harness.ViewRequest{}); err == nil || err.Error() != "VIEW_BUSY" {
+	if _, err := s.view(ctx, harness.ViewRequest{}); err == nil || err.Error() != "VIEW_BUSY" {
 		t.Fatal(err)
 	}
 	stop()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	go func() { _, err := d.view(ctx, harness.ViewRequest{Format: "hex"}); done <- err }()
+	go func() { _, err := s.view(ctx, harness.ViewRequest{Format: "hex"}); done <- err }()
 	fresh := wait()
 	tr.ViewApplied(old.ID, harness.ViewState{}, "stale reply")
 	if fresh.ID == old.ID || fresh.Request.Format != "hex" {
 		t.Fatal(fresh)
 	}
+	if tr.PermitView(old.ID) || !tr.PermitView(fresh.ID) || tr.PermitView(fresh.ID) {
+		t.Fatal("wrong, missing or duplicate view permit")
+	}
 	tr.ViewApplied(fresh.ID, harness.ViewState{Format: "hex"}, "")
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestViewPermit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &desktop{}
+		tr := &Terminal{desktop: d}
+		s := &viewSession{desktop: d, control: true}
+		d.session = s
+		write := harness.ViewRequest{Format: "hex"}
+		done := make(chan error, 1)
+		start := func(ctx context.Context, in harness.ViewRequest) uint64 {
+			t.Helper()
+			go func() { _, err := s.view(ctx, in); done <- err }()
+			synctest.Wait()
+			cmd := d.poll().Command
+			if cmd == nil {
+				t.Fatal("view command missing")
+			}
+			return cmd.ID
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		id := start(ctx, write)
+		cancel()
+		if tr.PermitView(id) || !errors.Is(<-done, context.Canceled) {
+			t.Fatal("canceled command permitted")
+		}
+		if _, err := s.view(ctx, write); !errors.Is(err, context.Canceled) || d.poll().Command != nil {
+			t.Fatal("pre-canceled command published", err)
+		}
+		short, stop := context.WithTimeout(t.Context(), 25*time.Millisecond)
+		id = start(short, write)
+		time.Sleep(25 * time.Millisecond)
+		if tr.PermitView(id) || !errors.Is(<-done, context.DeadlineExceeded) {
+			t.Fatal("shorter caller deadline ignored")
+		}
+		stop()
+		id = start(t.Context(), write)
+		time.Sleep(4 * time.Second)
+		if tr.PermitView(id) || !errors.Is(<-done, context.DeadlineExceeded) {
+			t.Fatal("expired command permitted")
+		}
+		id = start(t.Context(), write)
+		tr.ViewApplied(id, harness.ViewState{}, "")
+		if err := <-done; err == nil {
+			t.Fatal("unpermitted success")
+		}
+		id = start(t.Context(), write)
+		tr.ViewApplied(id, harness.ViewState{}, "search failed")
+		if err := <-done; err == nil || err.Error() != "search failed" {
+			t.Fatal(err)
+		}
+		id = start(t.Context(), write)
+		time.Sleep(4*time.Second - time.Millisecond)
+		if !tr.PermitView(id) || tr.PermitView(id) {
+			t.Fatal("permit must be issued exactly once")
+		}
+		time.Sleep(time.Millisecond)
+		tr.ViewApplied(id, harness.ViewState{}, "")
+		if err := <-done; !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "unknown") {
+			t.Fatal(err)
+		}
+		ctx, cancel = context.WithCancel(t.Context())
+		id = start(ctx, write)
+		if !tr.PermitView(id) {
+			t.Fatal("permit missing")
+		}
+		cancel()
+		tr.ViewApplied(id, harness.ViewState{}, "")
+		if err := <-done; !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "unknown") {
+			t.Fatal("canceled after permit", err)
+		}
+		ctx, cancel = context.WithCancel(t.Context())
+		id = start(ctx, write)
+		if !tr.PermitView(id) {
+			t.Fatal("permit missing")
+		}
+		tr.ViewApplied(id, harness.ViewState{}, "")
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal("accepted reply lost to subsequent cancellation", err)
+		}
+		id = start(t.Context(), write)
+		if _, err := tr.SetMCPMode(harness.Off); err != nil {
+			t.Fatal(err)
+		}
+		if tr.PermitView(id) || !errors.Is(<-done, context.Canceled) {
+			t.Fatal("revoked session permitted")
+		}
+		old := s
+		s = &viewSession{desktop: d, control: true}
+		d.session = s
+		id = start(t.Context(), write)
+		if !tr.PermitView(id) {
+			t.Fatal("new session permit missing")
+		}
+		if _, err := tr.SetMCPMode(harness.Off); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "unknown") {
+			t.Fatal("sharing stopped after permit", err)
+		}
+		s = &viewSession{desktop: d}
+		d.session = s
+		if _, err := old.view(t.Context(), write); err == nil {
+			t.Fatal("old session reused")
+		}
+		if _, err := s.view(t.Context(), write); err == nil {
+			t.Fatal("read-only session accepted a mutation")
+		}
+		id = start(t.Context(), harness.ViewRequest{})
+		if tr.PermitView(id) {
+			t.Fatal("read granted a write permit")
+		}
+		tr.ViewApplied(id, harness.ViewState{}, "")
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestViewListenerStartup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &desktop{}
+		tr := &Terminal{desktop: d}
+		failed := errors.New("listen failed")
+		done := make(chan error, 1)
+		var old harness.Options
+		var id uint64
+		_, err := d.listen("", harness.Options{}, func(_ string, o harness.Options) (*harness.Local, error) {
+			old = o
+			go func() {
+				_, err := o.View(t.Context(), harness.ViewRequest{Format: "ascii"})
+				done <- err
+			}()
+			synctest.Wait()
+			cmd := d.poll().Command
+			if cmd == nil {
+				t.Fatal("first client rejected before listen returned")
+			}
+			id = cmd.ID
+			return nil, failed
+		})
+		if !errors.Is(err, failed) || !errors.Is(<-done, context.Canceled) {
+			t.Fatal("listener failure did not revoke the pending request", err)
+		}
+		if tr.PermitView(id) || d.poll().Command != nil || d.session != nil || d.local != nil {
+			t.Fatal("failed listener retained authority")
+		}
+		if _, err := old.View(t.Context(), harness.ViewRequest{}); err == nil {
+			t.Fatal("callback from a failed listener accepted")
+		}
+	})
 }

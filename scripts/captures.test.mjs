@@ -363,12 +363,13 @@ test('paused arrivals survive eviction, snapshot navigation and stale frames', a
   updateFrame(frame(12, 10001), frozen);
   assert.equal($('pausedLines').textContent, '新增 12,500 行');
   t.mock.method(window.mygo, 'call', (method) => {
+    if (method === 'Terminal.PermitView') return true;
     assert.equal(method, 'Terminal.Search');
     return { lines: [{ id: 101, text: 'test', hex: '41' }], count: 1, offset: 0, scanned: 10000 };
   });
-  await applyView({ search: { text: 'test' } });
+  await applyView({ search: { text: 'test' } }, 1);
   assert.equal($('pausedLines').textContent, '新增 12,500 行');
-  await applyView({ lineId: 101 });
+  await applyView({ lineId: 101 }, 1);
   assert.equal($('pausedLines').textContent, '新增 12,500 行');
   resume();
   updateFrame(frame(14, 22504), pollRequest());
@@ -488,22 +489,24 @@ test('only the latest bookmark jump wins and preserves the pause baseline', asyn
 test('excluded lines are labeled as retained results and navigation clears the filter', async t => {
   const { terminalState } = await import('../frontend/terminal.js');
   t.mock.method(window.mygo, 'call', (method, q) => {
+    if (method === 'Terminal.PermitView') return true;
     assert.equal(method, 'Terminal.Search');
     if (!q.around) assert.equal(q.exclude, true);
     return { lines: [{ id: 123, text: 'ok', hex: '41' }], count: 1, offset: 0, scanned: 10 };
   });
-  await applyView({ search: { text: '^DEBUG', regex: true, exclude: true } });
+  await applyView({ search: { text: '^DEBUG', regex: true, exclude: true } }, 1);
   assert.equal(terminalState().exclude, true);
   assert.match($('reviewText').textContent, /已排除.*F3 跳转保留行/);
   assert.match($('pageStatus').textContent, /保留/);
-  await applyView({ lineId: 123 });
+  await applyView({ lineId: 123 }, 1);
   assert.equal(terminalState().exclude, false);
   resume();
 });
 
 test('excluding every row reports zero retained lines, not zero matches', async t => {
-  t.mock.method(window.mygo, 'call', () => ({ lines: [], count: 0, offset: 0, scanned: 10 }));
-  await applyView({ search: { text: '.*', regex: true, exclude: true } });
+  t.mock.method(window.mygo, 'call', method => method === 'Terminal.PermitView' ||
+    { lines: [], count: 0, offset: 0, scanned: 10 });
+  await applyView({ search: { text: '.*', regex: true, exclude: true } }, 1);
   assert.match($('reviewText').textContent, /保留 0 行/);
   assert.doesNotMatch($('reviewText').textContent, /0 条匹配/);
   assert.equal($('emptyTitle').textContent, '排除后无剩余行');
@@ -1609,8 +1612,8 @@ test('selected field plots the paused page without resuming or reaching another 
 
 test('filtered plot excludes continuations even when the previous fragment is hidden',async t=>{
   const result={lines:[1,3,5].map(id=>({id,text:'temp='+id,hex:'ff'})),fragmentIds:[3],offset:0,scanned:5,count:3};
-  t.mock.method(window.mygo,'call',async()=>result);
-  await applyView({search:{text:'temp'}});
+  t.mock.method(window.mygo,'call',async method=>method === 'Terminal.PermitView' || result);
+  await applyView({search:{text:'temp'}}, 1);
   try{
     await $('livePlot').click();
     assert.equal($('plotCursor').max,'1');
@@ -2607,7 +2610,7 @@ test('a queued replacement search wins without a stale cursor, then pages within
   assert.deepEqual([jobs[2].text, jobs[2].after, jobs[2].until], ['new', 12, 30]);
 });
 
-async function remoteView(t) {
+async function remoteView(t, permit = () => true) {
   const { applyCommand } = await import('../frontend/mcp.js');
   const { terminalState, resetView, inspectCapture } = await import('../frontend/terminal.js');
   resetView();
@@ -2623,6 +2626,7 @@ async function remoteView(t) {
   t.after(() => { delete $('ending').dispatchEvent; resetView(); });
   const slow = Promise.withResolvers(), replies = [];
   t.mock.method(window.mygo, 'call', (method, ...args) => {
+    if (method === 'Terminal.PermitView') return permit(...args);
     if (method === 'Terminal.ViewApplied') return replies.push(args);
     if (method === 'Terminal.Capture') return args[0] === 202 ? slow.promise : captures.get(args[0]);
     assert.equal(method, 'Terminal.Search');
@@ -2855,4 +2859,88 @@ test('remote view acknowledges the actual centered line and panel visibility', a
     delete $('connections').contains;
     delete document.dispatchEvent;
   }
+});
+
+for (const [label, request] of [
+  ['delayed poll', { follow: false }],
+  ['search', { search: { text: 'old' } }],
+  ['line', { lineId: 11 }],
+  ['capture', { captureId: 202 }],
+  ['cached capture', { captureId: 201 }],
+]) {
+  test('revoked view permit leaves the desktop untouched after ' + label, async t => {
+    await publish(capture(202), capture(201));
+    await select(201);
+    const ids = [];
+    const { start, slow, replies, changes, state } = await remoteView(t, id => { ids.push(id); return false; });
+    const before = state();
+    const pending = start({ ...request, inspector: true });
+    if (request.search || request.lineId || request.captureId === 202) assert.deepEqual(ids, []);
+    slow.resolve(request.captureId ? capture(202) : bufferResult(11));
+    await pending;
+    assert.deepEqual(state(), before);
+    assert.equal($('captureList').value, '201');
+    assert.equal(changes(), 0);
+    assert.deepEqual(ids, [42]);
+    assert.equal(replies.length, 1);
+    assert.deepEqual(replies[0].slice(0, 2), [42, before]);
+    assert.match(replies[0][2], /撤回|过期/);
+  });
+}
+
+test('local edits during the last view permit await win over a synchronous request', async t => {
+  const gate = Promise.withResolvers();
+  const { start, state, replies, changes } = await remoteView(t, () => gate.promise);
+  const pending = start({ follow: true, inspector: true });
+  await enterFilter('new');
+  const before = state();
+  gate.resolve(true);
+  await pending;
+  assert.equal(changes(), 0);
+  assert.deepEqual(state(), before);
+  assert.match(replies[0][2], /变化/);
+});
+
+test('a capture replaced while awaiting a view permit cannot be opened', async t => {
+  await publish(capture(202), capture(201));
+  await select(201);
+  const gate = Promise.withResolvers();
+  const { start, slow, replies, changes } = await remoteView(t, () => gate.promise);
+  const pending = start({ captureId: 202, inspector: true });
+  slow.resolve(capture(202));
+  await nextTurn();
+  await publish(capture(201));
+  gate.resolve(true);
+  await pending;
+  assert.equal(changes(), 0);
+  assert.match(replies[0][2], /切换|变化/);
+});
+
+test('get_view needs no write permit, even if the permit bridge is unavailable', async t => {
+  const { applyCommand } = await import('../frontend/mcp.js');
+  let count = 0;
+  const { state, replies } = await remoteView(t, () => { count++; throw Error('unexpected'); });
+  await applyCommand({ id: 43, request: {} });
+  assert.equal(count, 0);
+  assert.deepEqual(replies, [[43, state(), '']]);
+});
+
+test('a failed view permit call reports one error and cannot change send settings', async t => {
+  const { applyCommand } = await import('../frontend/mcp.js');
+  const { state, replies, changes } = await remoteView(t, async () => { throw Error('bridge unavailable'); });
+  const before = state();
+  await applyCommand({ id: 44, request: { ending: 'crlf' } });
+  assert.deepEqual(state(), before);
+  assert.equal(changes(), 0);
+  assert.deepEqual(replies, [[44, before, 'bridge unavailable']]);
+});
+
+test('a false panel option still requires explicit boolean approval', async t => {
+  const { applyCommand } = await import('../frontend/mcp.js');
+  const { state, replies } = await remoteView(t, () => 'true');
+  const before = state();
+  await applyCommand({ id: 45, request: { connections: false } });
+  assert.deepEqual(state(), before);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0][2], /撤回|过期/);
 });

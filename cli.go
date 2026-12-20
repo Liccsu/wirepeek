@@ -80,7 +80,6 @@ func (t *Terminal) options(root string, readOnly bool) (harness.Options, error) 
 	}
 	if t.desktop != nil {
 		opts.Changed = t.desktop.changed
-		opts.View = t.desktop.view
 	}
 	return opts, nil
 }
