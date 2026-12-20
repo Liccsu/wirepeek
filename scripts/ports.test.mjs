@@ -52,6 +52,7 @@ async function mockConnections() {
     querySelector() { return null; }
     querySelectorAll() { return []; }
     setAttribute() {}
+    removeAttribute() {}
     setCustomValidity(message) { this.error = message; }
     get validity() { return { customError: !!this.error }; }
     get validationMessage() { return this.error; }
@@ -91,6 +92,9 @@ async function mockConnections() {
     },
   } });
   get('kind').value = 'serial';
+  get('reconnectMs').value = '1500';
+  get('keepalive').value = '15';
+  get('idleTimeout').value = '0';
   get('baudPreset').options = ['9600', '115200', '250000', 'custom'].map(value => ({ value }));
   get('baudPreset').value = get('baud').value = '115200';
   get('baud').hidden = get('baud').disabled = true;
@@ -103,6 +107,8 @@ async function mockConnections() {
 }
 
 const mock = await mockConnections();
+// The Go config always includes these numeric fields, even when zero.
+const defaultTimes = { reconnectMs: 1500, keepAliveSeconds: 15, idleTimeoutSeconds: 0 };
 test('delayed refresh cannot submit a stale port or a display label', async () => {
   const { get, sent, setDevices } = mock;
   const submit = () => get('connectionForm').events.submit({ preventDefault() {} });
@@ -169,7 +175,7 @@ test('bound settings survive profile load, COM replacement and explicit port mig
   setDevices([first]);
   connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
   await new Promise(setImmediate);
-  applyConfig({ kind: 'serial', receiveEncoding: 'gbk', port: a.name, serialBinding: first.binding, baud: 115200, parity: 'none' });
+  applyConfig({ ...defaultTimes, kind: 'serial', receiveEncoding: 'gbk', port: a.name, serialBinding: first.binding, baud: 115200, parity: 'none' });
   await new Promise(setImmediate);
   assert.equal(get('bindSerial').checked, true);
   await submit();
@@ -209,7 +215,7 @@ test('bound release waits for explicit resume and distinguishes silence from fir
   const { get, connectionStatus, onRelease, sent, setDevices } = mock;
   const { applyConfig } = await import('../frontend/connection.js');
   const device = { ...a, binding: 'a'.repeat(64) };
-  const config = { kind: 'serial', port: a.name, serialBinding: device.binding, baud: 115200, parity: 'none' };
+  const config = { ...defaultTimes, kind: 'serial', port: a.name, serialBinding: device.binding, baud: 115200, parity: 'none' };
   setDevices([device]);
   applyConfig(config);
   await new Promise(setImmediate);
@@ -332,7 +338,7 @@ test('multiline endpoints never connect or enter a profile as a joined address o
   get('connectionForm').reportValidity = () => true;
   for (const kind of ['tcp-client', 'tcp-server', 'rtt', 'serial']) {
     const serial = kind === 'serial';
-    applyConfig({ kind, address: 'localhost:1', port: 'COM7', baud: 115200, rtt: { backend: 'socket' } });
+    applyConfig({ ...defaultTimes, kind, address: 'localhost:1', port: 'COM7', baud: 115200, rtt: { backend: 'socket' } });
     await new Promise(setImmediate);
     if (serial) {
       get('ports').value = '@manual';
@@ -366,7 +372,7 @@ test('multiline endpoints never connect or enter a profile as a joined address o
 test('a noncancelable address insertion cannot leak a sanitized destination through mode switches', async () => {
   const { get, configs } = mock;
   const { applyConfig } = await import('../frontend/connection.js');
-  applyConfig({ kind: 'tcp-client', address: 'localhost:1' });
+  applyConfig({ ...defaultTimes, kind: 'tcp-client', address: 'localhost:1' });
   const field = get('address'), mark = configs.length;
   await field.events.beforeinput?.({ data: 'localhost:1\n2', cancelable: false, preventDefault() {} });
   field.value = 'localhost:12';
@@ -383,18 +389,18 @@ test('a noncancelable address insertion cannot leak a sanitized destination thro
 test('stored multiline endpoints cannot reappear joined in single-line fields', async () => {
   const { get } = mock;
   const { applyConfig } = await import('../frontend/connection.js');
-  applyConfig({ kind: 'tcp-client', address: 'localhost:1\n2' });
+  applyConfig({ ...defaultTimes, kind: 'tcp-client', address: 'localhost:1\n2' });
   assert.equal(get('address').value, '');
-  applyConfig({ kind: 'rtt', address: '127.0.0.1:19\r021', rtt: { backend: 'jlink' } });
+  applyConfig({ ...defaultTimes, kind: 'rtt', address: '127.0.0.1:19\r021', rtt: { backend: 'jlink' } });
   assert.equal(get('address').value, '');
-  applyConfig({ kind: 'serial', port: 'COM1\n2', baud: 115200 });
+  applyConfig({ ...defaultTimes, kind: 'serial', port: 'COM1\n2', baud: 115200 });
   await new Promise(setImmediate);
   assert.equal(get('port').value, '');
   assert.equal(get('ports').value, '');
 });
 
 const rttConfig = (backend, overrides = {}) => ({
-  kind: 'rtt', address: '127.0.0.1:19021', rtt: {
+  ...defaultTimes, kind: 'rtt', address: '127.0.0.1:19021', rtt: {
     backend, probe: 'jlink', transport: 'swd', speedKhz: 4000, channel: 0,
     searchAddress: '0x20000000', searchSize: 65536, probeSerial: '987654',
     executable: 'openocd', interface: 'interface/jlink.cfg', target: 'target/stm32f4x.cfg',
@@ -522,7 +528,7 @@ async function openProfileName(name) {
   const { get, connectionStatus } = mock;
   const { prefs } = await import('../frontend/ui.js');
   const { applyConfig } = await import('../frontend/connection.js');
-  const config = { kind: 'tcp-client', address: '127.0.0.1:7100', reconnectMs: 1500 };
+  const config = { ...defaultTimes, kind: 'tcp-client', address: '127.0.0.1:7100' };
   prefs.profiles = [{ name, config, mode: 'ascii', ending: 'lf', plot: { field: 'temp', unit: 'C' } }];
   connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
   applyConfig({ ...config, address: '127.0.0.1:7200' });
@@ -777,7 +783,7 @@ test('switching TCP mode discards a pending insertion before the first edit of a
   const { get, connectionStatus, configs } = mock;
   const { applyConfig } = await import('../frontend/connection.js');
   connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
-  applyConfig({ kind: 'tcp-client', address: 'localhost:1' });
+  applyConfig({ ...defaultTimes, kind: 'tcp-client', address: 'localhost:1' });
   const field = get('address');
   await field.events.beforeinput({ data: 'localhost:1\n2', cancelable: false, preventDefault() {} });
   get('tcpMode').value = 'tcp-server';
@@ -826,7 +832,7 @@ async function serialDraft(baud = 250001) {
   get('connectionForm').reportValidity = () => true;
   connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
   setDevices([a]);
-  applyConfig({ kind: 'serial', port: a.name, baud, dataBits: 8, parity: 'none', stopBits: '1' });
+  applyConfig({ ...defaultTimes, kind: 'serial', port: a.name, baud, dataBits: 8, parity: 'none', stopBits: '1' });
   await new Promise(setImmediate);
   get('ports').value = a.name;
   await get('ports').events.change();
@@ -1156,4 +1162,285 @@ test('canceling a multiline RTT paste reports the field before any submit and cl
     assert.equal(get('sendText').value, '');
     assert.equal(activeProfile(), undefined);
   }
+});
+
+const timerIds = ['reconnectMs', 'keepalive', 'idleTimeout'];
+async function timerDraft(overrides = {}) {
+  const { get, connectionStatus } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  const { prefs } = await import('../frontend/ui.js');
+  prefs.profiles = [];
+  get('profileDialog').close();
+  get('connectionForm').reportValidity = () => true;
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  applyConfig({ kind: 'tcp-client', address: '127.0.0.1:7100', reconnect: true,
+    reconnectMs: 1111, keepAliveSeconds: 17, idleTimeoutSeconds: 33, ...overrides });
+}
+async function timerCalls() {
+  const n = mock.configs.length;
+  await saveAndConnect('reconnectMs');
+  return mock.configs.slice(n).map((c, i) => {
+    const config = c.profiles?.[0].config ?? c;
+    return [mock.sent[n + i][0], config.reconnectMs, config.keepAliveSeconds, config.idleTimeoutSeconds];
+  });
+}
+const timerPair = (...values) => [['Terminal.SaveSettings', ...values], ['Terminal.Connect', ...values]];
+async function enterTime(id, raw, source = 'beforeinput') {
+  const field = mock.get(id);
+  const transfer = { getData: () => raw };
+  let blocked = false;
+  await field.events[source]?.({ data: raw, dataTransfer: transfer, clipboardData: transfer,
+    preventDefault() { blocked = true; } });
+  if (!blocked) {
+    field.value = raw.replace(/[\r\n]/g, '');
+    await field.events.input?.({ inputType: 'insertText', data: field.value });
+  }
+  await field.events.blur?.();
+}
+for (const [source, values] of [
+  ['paste', ['1\n500', '1\r\n5', '3\r0']],
+  ['drop', ['10\n0', '0\r\n0', '0\n0']],
+  ['beforeinput', ['1e3', '1e-400', '1e-400']],
+]) {
+  test('connection timers reject joined or underflowed values after blur: ' + source, async () => {
+    await timerDraft();
+    for (const [i, value] of values.entries()) await enterTime(timerIds[i], value, source);
+    assert.deepEqual(await timerCalls(), []);
+    for (const [i, value] of ['1500', '0', '0'].entries()) await enterTime(timerIds[i], value);
+    assert.deepEqual(await timerCalls(), timerPair(1500, 0, 0));
+  });
+}
+
+test('each active timer validates its own decimal digits and bounds before saving or connecting', async () => {
+  for (const [id, min, max] of [['reconnectMs', 100, 60000], ['keepalive', 0, 3600], ['idleTimeout', 0, 86400]]) {
+    for (const invalid of ['150.000000000000001', '1e-400', '1e3', '', ' 100', '0xFF', '+100', '000000', min - 1, max + 1]) {
+      await timerDraft();
+      mock.get(id).value = String(invalid);
+      assert.deepEqual(await timerCalls(), [], id + ' ' + invalid);
+    }
+  }
+});
+
+test('old timer settings cannot be normalized into a valid value on load', async () => {
+  for (const key of ['reconnectMs', 'keepAliveSeconds', 'idleTimeoutSeconds']) {
+    for (const raw of ['1\n00', '1e3', null, [100]]) {
+      await timerDraft({ [key]: raw });
+      for (const id of timerIds) mock.get(id).value = String(mock.get(id).value).replace(/[\r\n]/g, '');
+      assert.deepEqual(await timerCalls(), [], key);
+    }
+  }
+});
+
+test('timer limits, explicit zeros and disabled defaults follow the connection mode', async () => {
+  await timerDraft({ reconnect: false, reconnectMs: '1e3', keepAliveSeconds: '0000', idleTimeoutSeconds: '00000' });
+  assert.deepEqual(await timerCalls(), timerPair(1500, 0, 0));
+  mock.get('reconnect').checked = true;
+  await mock.get('reconnect').events.change();
+  assert.deepEqual(await timerCalls(), []);
+  await enterTime('reconnectMs', '00100');
+  assert.deepEqual(await timerCalls(), timerPair(100, 0, 0));
+  await timerDraft({ kind: 'tcp-server', reconnect: false, reconnectMs: 60000, keepAliveSeconds: 3600, idleTimeoutSeconds: 86400 });
+  assert.deepEqual(await timerCalls(), timerPair(60000, 3600, 86400));
+  await enterTime('reconnectMs', '1e3');
+  assert.deepEqual(await timerCalls(), []);
+  await timerDraft({ kind: 'rtt', rtt: { backend: 'socket' }, keepAliveSeconds: 0, idleTimeoutSeconds: 0 });
+  assert.deepEqual(await timerCalls(), timerPair(1111, 0, 0));
+  await enterTime('keepalive', '0e0');
+  assert.deepEqual(await timerCalls(), []);
+  await serialDraft();
+  assert.deepEqual(await timerCalls(), timerPair(1500, 0, 0));
+  await enterTime('idleTimeout', '1e-400');
+  assert.deepEqual(await timerCalls(), []);
+});
+
+test('a canceled timer paste reports immediately without discarding a command draft', async () => {
+  const { get } = mock;
+  await timerDraft();
+  get('sendText').value = 'unchanged';
+  get('notice').hidden = true;
+  get('options').open = false;
+  await enterTime('idleTimeout', '0\n0', 'paste');
+  assert.equal(get('notice').hidden, false);
+  assert.match(get('noticeText').textContent, /空闲超时.*换行/);
+  assert.deepEqual(await timerCalls(), []);
+  assert.equal(get('options').open, true);
+  assert.equal(get('sendText').value, 'unchanged');
+});
+
+test('timer fields detect native clipping and reject a stale IME continuation after reloading settings', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  for (const [id, max] of [['reconnectMs', '60000'], ['keepalive', '3600'], ['idleTimeout', '86400']]) {
+    const tag = html.match(new RegExp('<input[^>]+id="' + id + '"[^>]+>'))[0];
+    assert.doesNotMatch(tag, /type="number"/);
+    const cap = Number(tag.match(/maxlength="(\d+)"/)?.[1]);
+    assert.equal(cap, max.length + 2);
+    await timerDraft();
+    await enterTime(id, (max + '😀').slice(0, cap).replace(/[\ud800-\udbff]$/, ''));
+    assert.deepEqual(await timerCalls(), []);
+    const field = mock.get(id);
+    await field.events.compositionstart();
+    await field.events.compositionend({ data: '120' });
+    await timerDraft();
+    field.value = '120';
+    await field.events.input({ inputType: 'insertFromComposition', data: '120' });
+    assert.deepEqual(await timerCalls(), []);
+    await enterTime(id, max);
+    assert.equal((await timerCalls()).length, 2);
+  }
+});
+
+async function setRetry(enabled) {
+  mock.get('reconnect').checked = enabled;
+  await mock.get('reconnect').events.change();
+}
+function timerStatus(state) {
+  mock.connectionStatus({ state, at: new Date().toISOString(), endpoint: '127.0.0.1:7100', error: '' }, {}, true);
+}
+async function saveOnline() {
+  const { get, configs, sent } = mock;
+  await get('saveProfile').events.click();
+  assert.ok(get('profileDialog').open, 'online profile should open');
+  get('profileName').value = 'online';
+  await get('profileName').events.input();
+  await submitProfile();
+  assert.equal(sent.at(-1)[0], 'Terminal.SaveSettings');
+  return configs.at(-1).profiles[0].config;
+}
+for (const value of ['4321', '4\n321']) {
+  test('online retry ignores the ' + (value.includes('\n') ? 'rejected' : 'valid') + ' offline draft', async () => {
+    const { get, configs, sent } = mock;
+    await timerDraft();
+    await enterTime('reconnectMs', value, 'paste');
+    await setRetry(false);
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    assert.equal(sent.at(-1)[0], 'Terminal.Connect');
+    assert.equal(configs.at(-1).reconnectMs, 1500);
+    timerStatus('CONNECTED');
+    await setRetry(true);
+    assert.equal(sent.at(-1)[0], 'Terminal.Reconnect');
+    assert.equal(configs.at(-1), true);
+    const saved = await saveOnline();
+    assert.equal(saved.reconnectMs, 1500);
+    assert.equal(saved.reconnect, true);
+    timerStatus('DISCONNECTED');
+    assert.equal(get('reconnectMs').disabled, false);
+    assert.deepEqual(await timerCalls(), value === '4321' ? timerPair(4321, 17, 33) : []);
+  });
+}
+test('disabling retry online keeps the active interval through profile save', async () => {
+  await timerDraft();
+  await mock.get('connectionForm').events.submit({ preventDefault() {} });
+  timerStatus('CONNECTED');
+  await setRetry(false);
+  const saved = await saveOnline();
+  assert.equal(saved.reconnect, false);
+  assert.equal(saved.reconnectMs, 1111);
+});
+
+test('online timer controls stay outside native validation across all connection modes', async () => {
+  const { get, configs } = mock;
+  for (const kind of ['tcp-client', 'tcp-server', 'rtt', 'serial']) {
+    if (kind === 'serial') await serialDraft();
+    else await timerDraft({ kind, rtt: { backend: 'socket' } });
+    get('rttBackend').selectedOptions = [{ textContent: 'RTT' }];
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    const sent = configs.at(-1);
+    assert.equal(sent.kind, kind);
+    timerStatus('CONNECTED');
+    get('connectionForm').reportValidity = () => timerIds.every(id => get(id).disabled);
+    for (const id of timerIds) await enterTime(id, '1\n00', 'paste');
+    const saved = await saveOnline();
+    for (const key of ['reconnectMs', 'keepAliveSeconds', 'idleTimeoutSeconds'])
+      assert.equal(saved[key], sent[key], kind + ' ' + key);
+  }
+});
+
+test('remote link settings replace online timers even when retry starts off', async () => {
+  const { applyConfig } = await import('../frontend/connection.js');
+  await timerDraft();
+  timerStatus('CONNECTED');
+  const remote = { kind: 'tcp-client', address: '127.0.0.1:8100', reconnect: false,
+    reconnectMs: 2700, keepAliveSeconds: 0, idleTimeoutSeconds: 60 };
+  applyConfig(remote);
+  await setRetry(true);
+  const saved = await saveOnline();
+  assert.deepEqual([saved.reconnectMs, saved.keepAliveSeconds, saved.idleTimeoutSeconds], [2700, 0, 60]);
+  applyConfig({ ...remote, reconnectMs: '2\n700' });
+  await mock.get('saveProfile').events.click();
+  assert.equal(mock.get('profileDialog').open, false);
+});
+
+test('failed connection leaves the offline interval editable and validated', async () => {
+  const { get } = mock;
+  await timerDraft();
+  await setRetry(false);
+  const call = window.mygo.call;
+  try {
+    window.mygo.call = () => { throw new Error('connection failed'); };
+    await get('connectionForm').events.submit({ preventDefault() {} });
+  } finally {
+    window.mygo.call = call;
+  }
+  timerStatus('DISCONNECTED');
+  await setRetry(true);
+  assert.deepEqual(await timerCalls(), timerPair(1111, 17, 33));
+  await enterTime('reconnectMs', '11\n11');
+  assert.deepEqual(await timerCalls(), []);
+});
+
+test('MCP policy changes preserve valid and rejected offline drafts until the next link', async () => {
+  globalThis.ResizeObserver = class { observe() {} };
+  const { syncRemote } = await import('../frontend/mcp.js');
+  const { get, configs } = mock;
+  const remote = { mcp: { mode: 'control' }, link: 0, policy: 0, reset: 0 };
+  async function sync(config) {
+    const call = window.mygo.call;
+    try {
+      window.mygo.call = method => {
+        assert.equal(method, 'Terminal.LinkConfig');
+        return config;
+      };
+      return await syncRemote(remote);
+    } finally {
+      window.mygo.call = call;
+    }
+  }
+  for (const value of ['4321', '4\n321']) {
+    await timerDraft();
+    await enterTime('reconnectMs', value, 'paste');
+    await setRetry(false);
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    const active = configs.at(-1);
+    timerStatus('CONNECTED');
+    remote.policy++;
+    assert.equal(await sync({ ...active, reconnect: true }), false);
+    assert.equal(get('reconnect').checked, true);
+    assert.equal((await saveOnline()).reconnectMs, 1500);
+    timerStatus('DISCONNECTED');
+    assert.deepEqual(await timerCalls(), value === '4321' ? timerPair(4321, 17, 33) : []);
+  }
+  await serialDraft();
+  await setRetry(true);
+  await enterTime('reconnectMs', '4\n321', 'paste');
+  await setRetry(false);
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  const serial = configs.at(-1);
+  assert.equal(serial.kind, 'serial');
+  timerStatus('CONNECTED');
+  remote.policy++;
+  assert.equal(await sync({ ...serial, dtr: true, rts: false }), false);
+  const saved = await saveOnline();
+  assert.deepEqual([saved.dtr, saved.rts, saved.reconnectMs], [true, false, 1500]);
+  timerStatus('DISCONNECTED');
+  await setRetry(true);
+  assert.equal(get('reconnectMs').validity.customError, true);
+
+  remote.link++;
+  assert.equal(await sync({ ...defaultTimes, kind: 'tcp-client', address: 'localhost:7100',
+    reconnect: true, reconnectMs: 2700 }), true);
+  timerStatus('CONNECTED');
+  assert.equal((await saveOnline()).reconnectMs, 2700);
+  timerStatus('DISCONNECTED');
+  assert.deepEqual(await timerCalls(), timerPair(2700, 15, 0));
 });
