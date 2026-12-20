@@ -37,7 +37,7 @@ function crcLabel(opt) {
 function fill(c) {
   crc = c.crc;
   rejectedInput = c.rejectedInput || (c.mode !== 'hex' && lineBreaks.test(c.data) ? lineWarning : '');
-  resetCommandEdit?.();
+  resetCommandEdit?.(!!rejectedInput);
   input.value = rejectedInput ? '' : c.mode === 'hex' ? oneLineHex(c.data) : c.data;
   $('sendMode').value = c.mode;
   $('ending').value = c.ending;
@@ -429,53 +429,101 @@ async function exchange(useSteps = false) {
 }
 function bindSingleLine(id, mode, limit, tooLong, edit) {
   const input = $(id);
-  let noncancelableInsertion = false;
-  function rejectInsertion(message) {
+  let pending = '', rejected = false, stale = false, composing = false, committed;
+  function sources(e) {
+    return [e?.clipboardData?.getData('text/plain'), e?.dataTransfer?.getData('text/plain'), e?.data]
+      .filter(value => typeof value === 'string' && value);
+  }
+  function accept() {
+    rejected = stale = false;
+    committed = undefined;
+    edit('');
+  }
+  function reject(message = lineWarning) {
+    rejected = true;
+    composing = false;
+    committed = undefined;
     input.value = '';
     edit(message);
   }
-  function guardLines(e, data, drop = false) {
-    if (typeof data !== 'string' || !lineBreaks.test(data)) return;
-    e.preventDefault();
-    if (e.cancelable === false) {
-      noncancelableInsertion = true;
-      rejectInsertion('输入含换行，请重新输入');
-    } else if ($(mode).value !== 'hex') {
-      rejectInsertion(lineWarning);
-    } else if (drop) {
-      rejectInsertion('多行 HEX 请使用粘贴');
-    } else {
-      const start = input.selectionStart, end = input.selectionEnd;
-      if (input.value.length - (end - start) + data.length > limit) {
-        rejectInsertion(tooLong);
-        return;
-      }
-      // Native single-line inputs silently discard CR/LF. In HEX mode
-      // replace each by one ASCII space before insertion: decoded bytes
-      // and the original input-length accounting are both preserved.
-      const replacement = oneLineHex(data);
-      input.value = input.value.slice(0, start) + replacement + input.value.slice(end);
-      input.setSelectionRange(start + replacement.length, start + replacement.length);
-      edit('');
-    }
-  }
-  on(id, 'paste', e => guardLines(e, e.clipboardData?.getData('text/plain')));
-  on(id, 'drop', e => guardLines(e, e.dataTransfer?.getData('text/plain'), true));
-  on(id, 'beforeinput', e => {
-    // If an earlier noncancelable insertion produced no input event,
-    // this new edit is a separate attempt, not its sanitized result.
-    noncancelableInsertion = false;
-    guardLines(e, e.data ?? e.dataTransfer?.getData('text/plain'), e.inputType === 'insertFromDrop');
-  });
-  on(id, 'input', e => {
-    if (noncancelableInsertion || lineBreaks.test(e?.data ?? '') || lineBreaks.test(input.value)) {
-      noncancelableInsertion = false;
-      rejectInsertion('输入含换行，请重新输入');
+  function guardLines(e, type) {
+    // WebViews can report both the original transfer and a sanitized version.
+    const values = sources(e);
+    const data = values.find(value => lineBreaks.test(value));
+    // An unpreventable transfer or IME commit can be labeled insertText.
+    // A separate cancelable keystroke can start over after compositionend.
+    const continuation = !type && (pending === 'transfer' ||
+      (pending === 'composition' && (e.cancelable === false || e.isComposing || e.inputType?.includes('Composition'))));
+    pending = '';
+    if (!continuation && !data) {
+      if (type || (e.inputType === 'insertFromPaste' && values.length))
+        rejected = stale = false;
       return;
     }
-    edit('');
+    e.preventDefault();
+    if (continuation || e.cancelable === false) pending = type ? 'transfer' : 'input';
+    if (continuation || pending || $(mode).value !== 'hex') return reject();
+    if ((type || e.inputType) === 'insertFromDrop') return reject('多行 HEX 请使用粘贴');
+    const start = input.selectionStart, end = input.selectionEnd;
+    if (values.some(value => input.value.length - (end - start) + value.length > limit))
+      return reject(tooLong);
+    const digits = value => value.replace(/\p{White_Space}/gu, '').toLowerCase();
+    const expected = digits(data);
+    if (values.some(value => digits(value) !== expected)) return reject('换行前后的 HEX 内容不一致，请重新输入');
+    // Keep one space per CR/LF so the original input-length limit still applies.
+    const replacement = oneLineHex(data);
+    input.value = input.value.slice(0, start) + replacement + input.value.slice(end);
+    input.setSelectionRange(start + replacement.length, start + replacement.length);
+    accept();
+  }
+  on(id, 'paste', e => guardLines(e, 'insertFromPaste'));
+  on(id, 'drop', e => guardLines(e, 'insertFromDrop'));
+  on(id, 'beforeinput', e => guardLines(e));
+  on(id, 'compositionstart', () => {
+    pending = '';
+    composing = true;
+    stale = false;
+    committed = undefined;
   });
-  return () => { noncancelableInsertion = false; };
+  on(id, 'blur', () => {
+    if (composing && rejected) {
+      pending = 'composition';
+      reject();
+    }
+  });
+  on(id, 'compositionend', e => {
+    if (lineBreaks.test(e.data ?? '') || lineBreaks.test(input.value)) {
+      pending = 'composition';
+      return reject();
+    }
+    if (stale) return reject();
+    const started = composing;
+    composing = false;
+    if (!rejected) return;
+    if (!started || !e.data || e.data.length > limit) return reject();
+    // Rejection emptied the field. Some WebViews deliver the final value later.
+    if (input.value === e.data) accept();
+    else committed = e.data;
+  });
+  on(id, 'input', e => {
+    const trailing = pending;
+    pending = '';
+    if (trailing || lineBreaks.test(input.value) || sources(e).some(value => lineBreaks.test(value))) return reject();
+    if (rejected || stale) {
+      if (composing) return;
+      const late = e?.isComposing || e?.inputType?.includes('Composition') ||
+        ['insertFromDrop', 'insertFromPaste'].includes(e?.inputType) || (rejected && !input.value);
+      if (late && (committed === undefined || input.value !== committed)) return reject();
+    }
+    accept();
+  });
+  // Retain only a marker for unfinished events across a history/target change.
+  return (invalid = false) => {
+    stale ||= rejected || composing || !!pending;
+    rejected = invalid;
+    composing = false;
+    committed = undefined;
+  };
 }
 
 function bindCRCOffset(id) {
