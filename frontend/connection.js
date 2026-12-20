@@ -275,15 +275,17 @@ export function applyConfig(c) {
     $('keepalive').value = c.keepAliveSeconds;
     if (c.kind === 'rtt' && c.rtt.backend !== 'socket') {
       const r = c.rtt;
-      for (const id of ['searchAddress', 'searchSize', 'channel', 'probeSerial']) $(id).value = r[id];
+      for (const id of rttInputs(r.backend)) {
+        const value = r[id === 'openocd' ? 'executable' : id] ?? '';
+        if (lineBreak.test(value)) rejectLine(id);
+        else {
+          $(id).value = String(value);
+          if (id === 'probeSerial') $(id).setCustomValidity('');
+        }
+      }
       if (r.backend === 'jlink') {
         $('probe').value = r.probe;
-        $('speedKhz').value = r.speedKhz;
         $('rttTransport').value = r.transport;
-      } else {
-        $('openocd').value = r.executable;
-        $('interface').value = r.interface;
-        $('target').value = r.target;
       }
     }
   }
@@ -480,41 +482,72 @@ function singleEndpoint(value) {
   report('连接地址或串口名含换行，请重新输入单行内容。');
   return '';
 }
-function guardEndpoint(id) {
+const rttLabels = {
+  probeSerial: '探针序列号', searchAddress: '搜索起始地址', searchSize: '搜索长度', channel: 'RTT 通道',
+  speedKhz: '探针速度', openocd: 'OpenOCD 程序', interface: '探针配置', target: '芯片配置',
+};
+function rttInputs(driver) {
+  if (driver === 'socket') return [];
+  const specific = driver === 'jlink' ? ['speedKhz'] : ['openocd', 'interface', 'target'];
+  return ['probeSerial', 'searchAddress', 'searchSize', 'channel', ...specific];
+}
+function rejectLine(id) {
   const field = $(id);
-  let pending = false;
+  field.value = '';
+  const message = (rttLabels[id] || '连接地址或串口名') + '含换行，已清空，请重新输入单行内容。';
+  // Empty normally means any probe. Keep a rejected value invalid until an edit or profile load.
+  if (id === 'probeSerial') field.setCustomValidity(message);
+  report(message);
+}
+function guardConnectionInput(id) {
+  const field = $(id);
+  let pending = '';
   function reject() {
-    field.value = '';
     // A canceled paste won't bubble an input event to linkSettings.
     resetSendOptions();
-    report('连接地址或串口名含换行，已清空，请重新输入单行内容。');
+    rejectLine(id);
   }
-  function check(e, data) {
-    if (!lineBreak.test(data ?? '')) return;
+  function check(e, data, next) {
+    // A noncancelable transfer may be followed by an already sanitized beforeinput.
+    const continuation = pending && pending === e.inputType;
+    pending = '';
+    if (!continuation && !lineBreak.test(data ?? '')) return;
     e.preventDefault();
-    pending = e.cancelable === false;
+    if (e.cancelable === false) pending = next;
     reject();
   }
-  on(id, 'paste', e => check(e, e.clipboardData?.getData('text/plain')));
-  on(id, 'drop', e => check(e, e.dataTransfer?.getData('text/plain')));
-  on(id, 'beforeinput', e => {
-    pending = false;
-    check(e, e.data ?? e.dataTransfer?.getData('text/plain'));
-  });
+  on(id, 'paste', e => check(e, e.clipboardData?.getData('text/plain'), 'insertFromPaste'));
+  on(id, 'drop', e => check(e, e.dataTransfer?.getData('text/plain'), 'insertFromDrop'));
+  on(id, 'beforeinput', e => check(e, e.dataTransfer?.getData('text/plain') || e.data, 'input'));
   on(id, 'input', e => {
     if (pending || lineBreak.test(e?.data ?? '') || lineBreak.test(field.value)) reject();
-    pending = false;
+    else if (id === 'probeSerial') field.setCustomValidity('');
+    pending = '';
   });
 }
 function validEndpoint() {
   const field = kind() === 'serial' ? ($('ports').value === '@manual' ? $('port') : $('ports')) : $('address');
   if (field.value && !field.value.trim()) report('连接地址或串口名不能全为空白。');
-  return !!field.value.trim() && !lineBreak.test(field.value);
+  if (!field.value.trim() || lineBreak.test(field.value)) return false;
+  if (kind() !== 'rtt') return true;
+  for (const id of rttInputs(backend())) {
+    const input = $(id);
+    if (lineBreak.test(input.value)) rejectLine(id);
+    if (id === 'probeSerial' && input.validity.customError) {
+      report(input.validationMessage);
+      return false;
+    }
+    if (id === 'probeSerial' && !input.value) continue;
+    if (!input.value.trim()) {
+      report(rttLabels[id] + '不能为空白，请重新输入。');
+      return false;
+    }
+  }
+  return true;
 }
 
 export function initConnections(startup) {
-  guardEndpoint('port');
-  guardEndpoint('address');
+  for (const id of ['port', 'address', ...Object.keys(rttLabels)]) guardConnectionInput(id);
   bundled = startup.bundled;
   on('timedCapture', 'change', captureHint);
   captureHint();
