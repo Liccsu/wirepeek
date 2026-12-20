@@ -58,6 +58,7 @@ async function mockConnections() {
     replaceChildren(...items) { this.options = items; }
     append(el) { this.firstChild ??= el; this.lastChild = el; }
     focus() {}
+    select() {}
     setSelectionRange() {}
     showModal() { this.open = true; }
     close() { this.open = false; }
@@ -90,6 +91,9 @@ async function mockConnections() {
     },
   } });
   get('kind').value = 'serial';
+  get('baudPreset').options = ['9600', '115200', '250000', 'custom'].map(value => ({ value }));
+  get('baudPreset').value = get('baud').value = '115200';
+  get('baud').hidden = get('baud').disabled = true;
   const { initUI } = await import('../frontend/ui.js');
   const { initConnections, connectionStatus } = await import('../frontend/connection.js');
   initUI({ settings: { highlights: [], profiles: [] } });
@@ -811,4 +815,195 @@ test('composition-specific continuations stay blocked but an explicit new name e
   await submitProfile();
   assert.equal(configs.length, mark + 1);
   assert.equal(configs.at(-1).profiles[0].name, 'ABC');
+});
+
+async function serialDraft(baud = 250001) {
+  const { get, connectionStatus, setDevices } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  const { prefs } = await import('../frontend/ui.js');
+  prefs.profiles = [];
+  get('profileDialog').close();
+  get('connectionForm').reportValidity = () => true;
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  setDevices([a]);
+  applyConfig({ kind: 'serial', port: a.name, baud, dataBits: 8, parity: 'none', stopBits: '1' });
+  await new Promise(setImmediate);
+  get('ports').value = a.name;
+  await get('ports').events.change();
+  return get('baud');
+}
+
+async function selectBaud(value) {
+  mock.get('baudPreset').value = value;
+  await mock.get('baudPreset').events.change();
+}
+
+async function editBaud(value) {
+  const field = mock.get('baud');
+  const event = { inputType: 'insertText', data: value, preventDefault() {} };
+  await field.events.beforeinput?.(event);
+  field.value = value;
+  await field.events.input?.(event);
+}
+
+async function saveAndConnect() {
+  const { get, configs, sent } = mock;
+  const n = configs.length;
+  await get('saveProfile').events.click();
+  if (get('profileDialog').open) {
+    get('profileName').value = 'serial-test';
+    await get('profileName').events.input();
+    await submitProfile();
+  }
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  return configs.slice(n).map((c, i) => [sent[n + i][0], (c.profiles?.[0].config ?? c).baud]);
+}
+const baudCalls = value => [['Terminal.SaveSettings', value], ['Terminal.Connect', value]];
+
+test('multiline baud edits cannot change serial settings or a connection to joined digits', async () => {
+  for (const source of ['paste', 'drop', 'beforeinput']) {
+    const field = await serialDraft();
+    const raw = '115\r\n200';
+    let prevented = false;
+    const transfer = { getData: () => raw };
+    await field.events[source]?.({ data: raw, clipboardData: transfer, dataTransfer: transfer,
+      preventDefault() { prevented = true; } });
+    if (!prevented) field.value = raw.replace(/[\r\n]/g, '');
+    assert.deepEqual(await saveAndConnect(), [], source);
+    assert.equal(field.value, '');
+    assert.match(field.error, /换行/);
+    await editBaud('115200');
+    assert.deepEqual(await saveAndConnect(), baudCalls(115200));
+  }
+});
+
+test('only bounded decimal digits can reach a custom baud setting, even without native validation', async () => {
+  const field = await serialDraft();
+  for (const value of ['115200.000000000000001', '1.152e5', '0x2580', ' 9600', '+1', '-1', '９６００',
+    '0', '12000001', '000000001', '', '115\n200']) {
+    field.value = value;
+    assert.deepEqual(await saveAndConnect(), [], value);
+  }
+  for (const value of ['1', '00009600', '1234567', '12000000']) {
+    await editBaud(value);
+    assert.deepEqual(await saveAndConnect(), baudCalls(Number(value)));
+  }
+});
+
+test('switching through a preset preserves even an empty custom draft', async () => {
+  const field = await serialDraft();
+  await editBaud('');
+  await selectBaud('9600');
+  assert.deepEqual(await saveAndConnect(), baudCalls(9600));
+  await selectBaud('custom');
+  assert.equal(field.value, '');
+  assert.deepEqual(await saveAndConnect(), []);
+  await editBaud('12345');
+  await selectBaud('115200');
+  assert.deepEqual(await saveAndConnect(), baudCalls(115200));
+  await selectBaud('custom');
+  assert.equal(field.value, '12345');
+  assert.deepEqual(await saveAndConnect(), baudCalls(12345));
+});
+
+test('loading serial settings validates the raw baud before native line removal', async () => {
+  for (const value of ['115\n200', '1.152e5', '115200.000000000000001', 0, 12000001, null, [115200]]) {
+    const field = await serialDraft(value);
+    field.value = String(field.value).replace(/[\r\n]/g, '');
+    assert.deepEqual(await saveAndConnect(), [], String(value));
+  }
+  for (const value of [115200, '115200', 12345]) {
+    await serialDraft(value);
+    assert.equal(mock.get('baudPreset').value, value === 12345 ? 'custom' : '115200');
+    assert.deepEqual(await saveAndConnect(), baudCalls(Number(value)));
+  }
+});
+
+test('the custom baud field reserves enough room to detect a clipped number or surrogate pair', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const tag = html.match(/<input[^>]+id="baud"[^>]*>/)[0];
+  assert.doesNotMatch(tag, /type="number"/);
+  const cap = Number(tag.match(/maxlength="(\d+)"/)?.[1]);
+  assert.equal(cap, 10);
+  await serialDraft();
+  for (const raw of ['12000000😀', '12000000000000', '000000001']) {
+    await editBaud(raw.slice(0, cap).replace(/[\ud800-\udbff]$/, ''));
+    assert.deepEqual(await saveAndConnect(), []);
+  }
+  await editBaud('12000000');
+  assert.deepEqual(await saveAndConnect(), baudCalls(12000000));
+});
+
+test('a pending baud transfer cannot leak through a preset or replace the first edit after loading a profile', async () => {
+  const field = await serialDraft();
+  const event = { dataTransfer: { getData: () => '96\n00' }, cancelable: false, preventDefault() {} };
+  await field.events.drop(event);
+  await field.events.beforeinput({ data: '9600', inputType: 'insertFromDrop', cancelable: false, preventDefault() {} });
+  field.value = '9600';
+  await field.events.input({ inputType: 'insertFromDrop', data: '9600' });
+  await selectBaud('115200');
+  assert.deepEqual(await saveAndConnect(), baudCalls(115200));
+  await selectBaud('custom');
+  assert.deepEqual(await saveAndConnect(), []);
+  await field.events.beforeinput(event);
+  await serialDraft(310000);
+  assert.equal(field.value, '310000');
+  assert.equal(field.error, '');
+  field.value = '310001';
+  await field.events.input({ inputType: 'insertText', data: '1' });
+  assert.deepEqual(await saveAndConnect(), baudCalls(310001));
+});
+
+test('IME confirmation checks the whole baud change, including after a preset switch', async () => {
+  const field = await serialDraft();
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '4800' });
+  assert.deepEqual(await saveAndConnect(), []);
+  field.value = '480';
+  await field.events.input({ inputType: 'insertFromComposition', data: '4800' });
+  await selectBaud('9600');
+  assert.deepEqual(await saveAndConnect(), baudCalls(9600));
+  await selectBaud('custom');
+  assert.deepEqual(await saveAndConnect(), []);
+  field.value = '4800';
+  await field.events.input({ inputType: 'insertFromComposition', data: '4800' });
+  assert.deepEqual(await saveAndConnect(), baudCalls(4800));
+});
+
+test('an invalid custom baud is isolated from network modes and remains invalid on return', async () => {
+  const field = await serialDraft();
+  const { get, configs, connectionStatus } = mock;
+  await field.events.paste({ clipboardData: { getData: () => '11\n5200' }, preventDefault() {} });
+  get('kind').value = 'tcp-client';
+  await get('kind').events.change();
+  get('address').value = 'localhost:1';
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  assert.equal(configs.at(-1).kind, 'tcp-client');
+  assert.equal(configs.at(-1).baud, undefined);
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  get('kind').value = 'serial';
+  await get('kind').events.change();
+  await new Promise(setImmediate);
+  assert.deepEqual(await saveAndConnect(), []);
+  await editBaud('115200');
+  assert.deepEqual(await saveAndConnect(), baudCalls(115200));
+});
+
+test('a trailing rejected composition cannot overwrite a newly loaded custom baud', async () => {
+  const field = await serialDraft();
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '96\n00' });
+  assert.match(field.error, /换行/);
+  await serialDraft(250003);
+  assert.equal(field.value, '250003');
+  field.value = '9600';
+  await field.events.input({ inputType: 'insertFromComposition', data: '9600' });
+  assert.deepEqual(await saveAndConnect(), []);
+  await editBaud('9600');
+  assert.deepEqual(await saveAndConnect(), baudCalls(9600));
+  await serialDraft(250003);
+  field.value = '32000';
+  await field.events.input({ data: '32000' });
+  assert.deepEqual(await saveAndConnect(), baudCalls(32000));
 });

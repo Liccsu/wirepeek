@@ -258,14 +258,13 @@ func TestDesktop(t *testing.T) {
 	if got := eval(`(() => {
 			const kind = document.getElementById('kind'), preset = document.getElementById('baudPreset'), baud = document.getElementById('baud');
 			kind.value = 'serial'; kind.dispatchEvent(new Event('change'));
-			const initOk = preset.value === '115200' && baud.hidden && baud.value === '115200' &&
+			const initOk = preset.value === '115200' && baud.hidden && baud.disabled && baud.value === '123456' &&
 				['9600','74880','115200','230400','460800','921600','1000000','4000000'].every(
 					speed => Array.from(preset.options).some(o => o.value === speed));
 			preset.value = '921600'; preset.dispatchEvent(new Event('change'));
-			const presetOk = baud.hidden && baud.value === '921600';
+			const presetOk = preset.value === '921600' && baud.hidden && baud.disabled && baud.value === '123456';
 			preset.value = 'custom'; preset.dispatchEvent(new Event('change'));
-			baud.value = '123456';
-			const customOk = !baud.hidden && !baud.disabled && baud.value === '123456';
+			const customOk = preset.value === 'custom' && !baud.hidden && !baud.disabled && baud.value === '123456';
 			baud.value='0.5';
 			kind.value = 'rtt'; kind.dispatchEvent(new Event('change'));
 			const backend = document.getElementById('rttBackend');

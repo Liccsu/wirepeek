@@ -86,7 +86,7 @@
                   <option value="custom">自定义…</option>
                 </select>
               </label>
-              <input id="baud" type="number" min="1" max="12000000" step="1" value="115200" placeholder="1–12000000" aria-label="自定义波特率" required disabled hidden>
+              <input id="baud" inputmode="numeric" pattern="[0-9]{1,8}" maxlength="10" title="1–12000000，最多 8 位十进制数字" value="115200" placeholder="1–12000000" aria-label="自定义波特率" required disabled hidden>
               <div class="serial-frame">
                 <label>数据位<select id="dataBits"><option>8</option><option>7</option><option>6</option><option>5</option></select></label>
                 <label>校验位<select id="parity">

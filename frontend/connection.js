@@ -1,5 +1,6 @@
 import {
   $,
+  bindDecimalInput,
   bytes,
   call,
   clearNotice,
@@ -24,7 +25,7 @@ import { panel } from './panels.js';
 const names = { serial: '串口', rtt: 'RTT', 'tcp-client': 'TCP 客户端', 'tcp-server': 'TCP 服务端' };
 const addresses = new Map();
 let addressKey = '',
-  customBaud = '',
+  customBaud,
   bundled = false,
   busy = false,
   submitting = false;
@@ -42,14 +43,16 @@ const group = (id, visible) => {
   $(id).disabled = !visible;
 };
 
-function baudFields(focus = false) {
+function baudRate() {
   const preset = $('baudPreset').value;
-  const custom = preset === 'custom';
+  if (preset === 'custom') return customBaud.read();
+  return /^[0-9]{1,8}$/.test(preset) && +preset >= 1 && +preset <= 12000000 ? +preset : null;
+}
+function baudFields(focus = false) {
+  // Keep the custom draft in its own field, including rejected and empty edits.
+  const custom = $('baudPreset').value === 'custom';
   const input = $('baud');
-  if (!input.hidden) customBaud = input.value;
-  input.hidden = !custom;
-  input.disabled = !custom;
-  input.value = custom ? customBaud || input.value : preset;
+  input.hidden = input.disabled = !custom;
   if (custom && focus) {
     input.focus();
     input.select();
@@ -206,7 +209,7 @@ function config() {
       ...c,
       port,
       ...(serialBinding ? { serialBinding } : {}),
-      baud: +$('baud').value,
+      baud: baudRate(),
       dataBits: +$('dataBits').value,
       parity: $('parity').value,
       stopBits: $('stopBits').value,
@@ -268,10 +271,10 @@ export function applyConfig(c) {
     $('port').value = port;
     listPorts(port);
     for (const id of ['dtr', 'rts']) $(id).checked = c[id];
-    const matched = [...$('baudPreset').options].some((o) => o.value === String(c.baud));
-    $('baudPreset').value = matched ? c.baud : 'custom';
-    $('baud').value = c.baud;
-    customBaud = String(c.baud);
+    const baud = typeof c.baud === 'number' || typeof c.baud === 'string' ? String(c.baud) : '';
+    const matched = [...$('baudPreset').options].some((o) => o.value === baud);
+    $('baudPreset').value = matched ? baud : 'custom';
+    customBaud.load(baud);
     baudFields();
   } else {
     $('address').value = singleEndpoint(c.address);
@@ -518,6 +521,10 @@ function validEndpoint() {
   const field = kind() === 'serial' ? ($('ports').value === '@manual' ? $('port') : $('ports')) : $('address');
   if (field.value && !field.value.trim()) report('连接地址或串口名不能全为空白。');
   if (!field.value.trim() || lineBreak.test(field.value)) return false;
+  if (kind() === 'serial' && baudRate() === null) {
+    report($('baud').validationMessage || '请核对串口波特率。');
+    return false;
+  }
   if (kind() !== 'rtt') return true;
   for (const id of rttInputs(backend())) {
     const input = $(id);
@@ -639,6 +646,7 @@ export function initConnections(startup) {
   window.addEventListener('focus', () => {
     if (!busy && kind() === 'serial' && performance.now() - scannedAt > 2000) refreshPorts().catch(report);
   });
+  customBaud = bindDecimalInput('baud', '波特率', 1, 12000000);
   on('baudPreset', 'change', () => baudFields(true));
   on('reconnect', 'change', async () => {
     const enabled = $('reconnect').checked;
