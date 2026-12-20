@@ -260,8 +260,10 @@ export function applyConfig(c) {
   if (c.kind === 'rtt') $('rttBackend').value = c.rtt.backend;
   fields();
   if (c.kind === 'serial') {
-    for (const id of ['port', 'dataBits', 'parity', 'stopBits']) $(id).value = c[id];
-    listPorts(c.port);
+    for (const id of ['dataBits', 'parity', 'stopBits']) $(id).value = c[id];
+    const port = singleEndpoint(c.port);
+    $('port').value = port;
+    listPorts(port);
     for (const id of ['dtr', 'rts']) $(id).checked = c[id];
     const matched = [...$('baudPreset').options].some((o) => o.value === String(c.baud));
     $('baudPreset').value = matched ? c.baud : 'custom';
@@ -269,7 +271,7 @@ export function applyConfig(c) {
     customBaud = String(c.baud);
     baudFields();
   } else {
-    $('address').value = c.address;
+    $('address').value = singleEndpoint(c.address);
     $('keepalive').value = c.keepAliveSeconds;
     if (c.kind === 'rtt' && c.rtt.backend !== 'socket') {
       const r = c.rtt;
@@ -472,7 +474,47 @@ export function connectionStatus(s, recording, changed) {
   }
 }
 
+const lineBreak = /[\r\n]/;
+function singleEndpoint(value) {
+  if (!lineBreak.test(value)) return value;
+  report('连接地址或串口名含换行，请重新输入单行内容。');
+  return '';
+}
+function guardEndpoint(id) {
+  const field = $(id);
+  let pending = false;
+  function reject() {
+    field.value = '';
+    // A canceled paste won't bubble an input event to linkSettings.
+    resetSendOptions();
+    report('连接地址或串口名含换行，已清空，请重新输入单行内容。');
+  }
+  function check(e, data) {
+    if (!lineBreak.test(data ?? '')) return;
+    e.preventDefault();
+    pending = e.cancelable === false;
+    reject();
+  }
+  on(id, 'paste', e => check(e, e.clipboardData?.getData('text/plain')));
+  on(id, 'drop', e => check(e, e.dataTransfer?.getData('text/plain')));
+  on(id, 'beforeinput', e => {
+    pending = false;
+    check(e, e.data ?? e.dataTransfer?.getData('text/plain'));
+  });
+  on(id, 'input', e => {
+    if (pending || lineBreak.test(e?.data ?? '') || lineBreak.test(field.value)) reject();
+    pending = false;
+  });
+}
+function validEndpoint() {
+  const field = kind() === 'serial' ? ($('ports').value === '@manual' ? $('port') : $('ports')) : $('address');
+  if (field.value && !field.value.trim()) report('连接地址或串口名不能全为空白。');
+  return !!field.value.trim() && !lineBreak.test(field.value);
+}
+
 export function initConnections(startup) {
+  guardEndpoint('port');
+  guardEndpoint('address');
   bundled = startup.bundled;
   on('timedCapture', 'change', captureHint);
   captureHint();
@@ -531,7 +573,7 @@ export function initConnections(startup) {
   );
   on('connectionForm', 'submit', async (e) => {
     e.preventDefault();
-    if (busy || submitting) return;
+    if (busy || submitting || !validEndpoint()) return;
     if (kind() === 'serial' && serialBinding && serialBinding !== selectedBinding())
       throw new Error('未匹配绑定身份，请选择原设备后再连接。');
     if (kind() === 'serial' && $('ports').value !== '@manual') {
@@ -587,7 +629,7 @@ export function initConnections(startup) {
   });
   let draft;
   click('saveProfile', () => {
-    if (!$('connectionForm').reportValidity()) return;
+    if (!$('connectionForm').reportValidity() || !validEndpoint()) return;
     draft = { config: config(), mode: $('sendMode').value, ending: $('ending').value };
     text('profileSummary', describe(draft.config));
     $('profileName').value = '';

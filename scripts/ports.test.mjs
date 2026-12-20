@@ -318,3 +318,71 @@ test('passive macOS descriptions cannot authorize serial binding even without th
   assert.equal(scanPorts(first.ports, [{ ...item, serial: b.serial }], item.name).selected, '');
   assert.equal(scanPorts(first.ports, [{ name: item.name }], item.name).selected, '');
 });
+
+test('multiline endpoints never connect or enter a profile as a joined address or port', async () => {
+  const { get, configs, connectionStatus } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  get('connectionForm').reportValidity = () => true;
+  for (const kind of ['tcp-client', 'tcp-server', 'rtt', 'serial']) {
+    const serial = kind === 'serial';
+    applyConfig({ kind, address: 'localhost:1', port: 'COM7', baud: 115200, rtt: { backend: 'socket' } });
+    await new Promise(setImmediate);
+    if (serial) {
+      get('ports').value = '@manual';
+      await get('ports').events.change();
+    }
+    const field = get(serial ? 'port' : 'address');
+    const data = serial ? 'COM1\n2' : '127.0.0.1:71\r\n50';
+    for (const source of ['paste', 'drop', 'beforeinput']) {
+      field.value = serial ? 'COM7' : 'localhost:1';
+      get('sendText').value = 'old command';
+      const mark = configs.length;
+      let prevented = false;
+      await field.events[source]?.({ data, clipboardData: { getData: () => data },
+        dataTransfer: { getData: () => data }, preventDefault() { prevented = true; } });
+      if (!prevented) field.value = data.replace(/[\r\n]/g, '');
+      await get('connectionForm').events.submit({ preventDefault() {} });
+      await get('saveProfile').events.click();
+      assert.equal(configs.length, mark, kind + ' ' + source);
+      assert.ok(!get('profileDialog').open);
+      assert.equal(field.value, '');
+      assert.equal(get('sendText').value, '');
+      assert.match(get('noticeText').textContent, /换行/);
+    }
+    field.value = serial ? 'COM12' : '[::1]:7150';
+    await field.events.input?.();
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    assert.equal(configs.at(-1)[serial ? 'port' : 'address'], field.value);
+  }
+});
+
+test('a noncancelable address insertion cannot leak a sanitized destination through mode switches', async () => {
+  const { get, configs } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  applyConfig({ kind: 'tcp-client', address: 'localhost:1' });
+  const field = get('address'), mark = configs.length;
+  await field.events.beforeinput?.({ data: 'localhost:1\n2', cancelable: false, preventDefault() {} });
+  field.value = 'localhost:12';
+  await field.events.input?.({ data: 'localhost:12' });
+  for (const mode of ['tcp-server', 'tcp-client']) {
+    get('tcpMode').value = mode;
+    await get('tcpMode').events.change();
+  }
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  assert.equal(configs.length, mark);
+  assert.equal(field.value, '');
+});
+
+test('stored multiline endpoints cannot reappear joined in single-line fields', async () => {
+  const { get } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  applyConfig({ kind: 'tcp-client', address: 'localhost:1\n2' });
+  assert.equal(get('address').value, '');
+  applyConfig({ kind: 'rtt', address: '127.0.0.1:19\r021', rtt: { backend: 'jlink' } });
+  assert.equal(get('address').value, '');
+  applyConfig({ kind: 'serial', port: 'COM1\n2', baud: 115200 });
+  await new Promise(setImmediate);
+  assert.equal(get('port').value, '');
+  assert.equal(get('ports').value, '');
+});
