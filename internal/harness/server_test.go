@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -248,5 +249,45 @@ func TestWaitDiscardsLateSuccess(t *testing.T) {
 	})
 	if err != context.Canceled || got != nil {
 		t.Fatal(got, err)
+	}
+}
+
+func TestViewSearchSingleLine(t *testing.T) {
+	o := options(t)
+	var calls atomic.Int32
+	o.View = func(_ context.Context, r ViewRequest) (ViewState, error) {
+		calls.Add(1)
+		if r.Search == nil {
+			return ViewState{}, fmt.Errorf("missing search")
+		}
+		return ViewState{Format: r.Format, Filter: r.Search.Text}, nil
+	}
+	f := start(t, o)
+	f.call("open_example", nil)
+	f.call("wait_for_log", fields{"text": "5B\n69", "hex": true}) // "[i" in the example
+	for _, search := range []fields{
+		{"text": "Hard\nFault", "exclude": true},
+		{"text": "Hard\rFault"},
+		{"text": "^Hard\r\nFault$", "regex": true},
+		{"text": "0D\n0A", "hex": true},
+	} {
+		f.fail("set_view", fields{"search": search, "ending": "lf"}, "single line")
+		// Only the desktop's single-line control has this restriction.
+		f.call("search_logs", search)
+	}
+	f.fail("set_view", fields{"search": fields{"text": strings.Repeat("中", 171)}}, "512")
+	if calls.Load() != 0 {
+		t.Fatal("invalid search reached the desktop")
+	}
+	for _, search := range []fields{
+		{"text": `Hard\nFault`, "regex": true},
+		{"text": `  Hard\rFault  `},
+		{"text": "0D 0A", "hex": true},
+		{"text": strings.Repeat("中", 170) + "ab"},
+	} {
+		view := f.call("set_view", fields{"search": search})
+		if view["filter"] != search["text"] {
+			t.Fatal(view)
+		}
 	}
 }
