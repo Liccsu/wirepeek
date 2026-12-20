@@ -87,6 +87,90 @@ export function guardSingleLine(id, reject, edit) {
   });
   return (next = '') => { pending = next; };
 }
+// Read the complete decimal draft at each action, including after asynchronous validation.
+export function bindDecimalInput(id, label, min, max, update) {
+  const lineBreaks = /[\r\n]/;
+  const field = $(id), digits = String(max).length;
+  const multiline = label + '不能含换行，请重新输入。';
+  const staleCommit = label + '已重新载入，请重新输入。';
+  let rejected = '', composition, committed, loaded = false;
+  function read() {
+    const value = field.value;
+    // Check the original digits before Number can round a fraction to an integer.
+    const n = value.length <= digits && /^[0-9]+$/.test(value) ? Number(value) : 0;
+    let error = rejected;
+    if (composition) error = '请先完成输入。';
+    else if (!error && committed !== undefined && value !== committed) error = label + '输入尚未完成，请重新输入。';
+    else if (!error && (n < min || n > max)) error = `${label}须为 ${min}–${max}，最多 ${digits} 位十进制数字。`;
+    field.setCustomValidity(error);
+    return error ? null : n;
+  }
+  update ??= read;
+  function reject(message) {
+    rejected = message;
+    if (composition) composition.error = message;
+    field.value = '';
+    update();
+  }
+  const reset = guardSingleLine(id, e => {
+    if (e?.isComposing) composition ??= {};
+    reject(multiline);
+  }, e => {
+    if (e?.isComposing) composition ??= {};
+    if (lineBreaks.test(e?.dataTransfer?.getData('text/plain') ?? '')) return reject(multiline);
+    // An IME continuation from the previous draft cannot replace a loaded setting.
+    if (loaded && !composition && e?.inputType?.includes('Composition')) return reject(staleCommit);
+    loaded = false;
+    // A separate edit also recovers from a WebView that omitted compositionend.
+    if (!e?.isComposing && e?.inputType && !e.inputType.includes('Composition')) {
+      composition = committed = undefined;
+      rejected = '';
+    } else if (!composition && committed === undefined && !e?.inputType) rejected = '';
+    update();
+  });
+  on(id, 'compositionstart', () => {
+    reset();
+    loaded = false;
+    composition = {
+      original: field.value,
+      prefix: field.value.slice(0, field.selectionStart ?? 0),
+      suffix: field.value.slice(field.selectionEnd ?? field.value.length),
+    };
+    update();
+  });
+  on(id, 'compositionend', e => {
+    if (loaded) return reject(staleCommit);
+    const { original, prefix = '', suffix = '', error } = composition || {};
+    composition = undefined;
+    const data = e.data || '';
+    const canceledEdit = !data && original !== field.value;
+    if (error || canceledEdit || data.length > digits || /[^0-9]/.test(data)) {
+      reset('composition');
+      reject(error || (lineBreaks.test(data) ? multiline : label + '输入无效，请重新输入单行十进制数字。'));
+      return;
+    }
+    // Some WebViews commit after compositionend. Check the complete replacement,
+    // including any unchanged prefix/suffix, even after a trailing IME input.
+    if (data) {
+      rejected = '';
+      committed = prefix + data + suffix;
+    } else committed ??= original;
+    update();
+  });
+  return {
+    read,
+    load(value) {
+      reset();
+      loaded = true;
+      composition = committed = undefined;
+      rejected = '';
+      // Assigning a string to a single-line input removes CR/LF before the next read.
+      if (lineBreaks.test(value)) return reject(multiline);
+      field.value = value.length <= digits ? value : '';
+      update();
+    },
+  };
+}
 export const click = (id, fn) => on(id, 'click', fn);
 let timer;
 export function notify(message) {
