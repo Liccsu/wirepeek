@@ -12,6 +12,10 @@ let index = 0,
   previewBytes = 0,
   armed = false,
   connected = false;
+let rejectedInput = '', noncancelableInsertion = false;
+const lineBreaks = /[\r\n]/;
+const oneLineHex = data => data.replace(/[\r\n]/g, ' ');
+const lineWarning = '拒绝换行，请重新输入单行文本';
 function command() {
   return { data: input.value, mode: $('sendMode').value, ending: $('ending').value, crc };
 }
@@ -28,7 +32,9 @@ function crcLabel(opt) {
 }
 function fill(c) {
   crc = c.crc;
-  input.value = c.data;
+  rejectedInput = c.rejectedInput || (c.mode !== 'hex' && lineBreaks.test(c.data) ? lineWarning : '');
+  noncancelableInsertion = false;
+  input.value = rejectedInput ? '' : c.mode === 'hex' ? oneLineHex(c.data) : c.data;
   $('sendMode').value = c.mode;
   $('ending').value = c.ending;
   updateSize();
@@ -53,7 +59,7 @@ async function measure(c) {
 }
 function updateSize() {
   const c = command();
-  if (previewDraft && !same(c, previewDraft)) {
+  if (previewDraft && (rejectedInput || !same(c, previewDraft))) {
     previewDraft = null;
     armed = false;
     sendStatus(connected);
@@ -67,23 +73,26 @@ function updateSize() {
   const raw = binary ? c.data.replace(/\p{White_Space}/gu, '') : '';
   const legacy = c.mode === 'gbk' || c.mode === 'gb18030';
   if (!same(measured?.command, c)) measured = null;
-  const transcode = legacy && bytes <= 65536 && /[^\x00-\x7f]/.test(c.data);
+  const transcode = !rejectedInput && legacy && bytes <= 65536 && /[^\x00-\x7f]/.test(c.data);
   const pending = transcode && !measured;
   const length = transcode ? measured?.length : (binary ? raw.length / 2 : bytes) + { raw: 0, lf: 1, crlf: 2 }[c.ending];
   const end = crc?.end ?? length;
-  const error = c.data.length > 65536 ? '超过 64 KiB，输入可能已截断，请重新输入'
+  const error = rejectedInput || (c.data.length > 65536 ? '超过 64 KiB，输入可能已截断，请重新输入'
     : bytes > 65536 ? '超过 64 KiB'
     : measured?.error ? '编码失败'
     : binary && !/^(?:[a-f0-9]{2})*$/i.test(raw) ? 'HEX 格式错误'
       : length === 0 ? '内容为空'
-        : !pending && crc && (crc.start >= end || end > length) ? 'CRC 范围越界' : '';
+        : !pending && crc && (crc.start >= end || end > length) ? 'CRC 范围越界' : '');
   input.placeholder = binary ? '00 FF 41' : '发送内容';
-  text('sendSize', pending ? '计算中' : error || `${length + (crc ? 2 : 0)} B`);
+  text('sendSize', error || (pending ? '计算中' : `${length + (crc ? 2 : 0)} B`));
   $('crcButton').setAttribute('aria-pressed', String(!!crc));
   $('crcButton').title = crcLabel(crc) || '设置 CRC16-Modbus';
   text('crcHint', pending ? '正在计算编码后的字节数…' : measured?.error || (Number.isInteger(length) ? `当前帧校验前共 ${length} B。点击发送栏的字节数可预览结果。` : '请先核对 HEX 输入。'));
   $('sendSize').disabled = previewing || !!error;
-  input.setCustomValidity(measured?.error || error);
+  $('sendSize').title = error || '预览发送字节';
+  input.title = error || '';
+  input.setCustomValidity(error || measured?.error || '');
+  $('sendButton').disabled = sending || !connected || !!rejectedInput;
   if (pending && !measuring) void measure(c);
   return !error;
 }
@@ -156,6 +165,8 @@ export function resetSendOptions(name = '') {
   $('expectText').value = '';
   history.length = index = 0;
   input.value = '';
+  rejectedInput = '';
+  noncancelableInsertion = false;
   crc = draft = previewDraft = null;
   selectSendProfile(name);
   updateSize();
@@ -171,7 +182,7 @@ function showCommands() {
       element('span', `${modeLabel(item.mode)} · ${item.ending.toUpperCase()}${item.crc ? ' · ' + crcLabel(item.crc) : ''}`, 'muted')
     );
     entry.onclick = () => {
-      if (index === history.length) draft = command();
+      if (index === history.length) draft = { ...command(), rejectedInput };
       index = favorite ? history.length : history.length - i - 1;
       $('historyDialog').close();
       fill(item);
@@ -213,7 +224,7 @@ export function sendStatus(live, id = connectionId) {
   connected = live;
   $('exchangeButton').disabled = !armed || checking || sending || previewing || !connected;
   stepControls();
-  $('sendButton').disabled = sending || !connected;
+  $('sendButton').disabled = sending || !connected || !!rejectedInput;
   $('sendButton').title = live ? '发送  Enter' : '连接设备后发送';
 }
 function remember(c) {
@@ -429,7 +440,56 @@ export function initSend() {
     updateSize();
   });
   on('ending', 'change', updateSize);
-  on('sendText', 'input', () => {
+  function rejectInsertion(message) {
+    // An empty text draft with a line ending is itself sendable. Keep a
+    // rejection latched until a real edit or explicit history selection.
+    rejectedInput = message;
+    input.value = '';
+    if (index === history.length) draft = null;
+    updateSize();
+  }
+  function guardLines(e, data, drop = false) {
+    if (typeof data !== 'string' || !lineBreaks.test(data)) return;
+    e.preventDefault();
+    if (e.cancelable === false) {
+      noncancelableInsertion = true;
+      rejectInsertion('输入含换行，请重新输入');
+    } else if ($('sendMode').value !== 'hex') {
+      rejectInsertion(lineWarning);
+    } else if (drop) {
+      rejectInsertion('多行 HEX 请使用粘贴');
+    } else {
+      const start = input.selectionStart, end = input.selectionEnd;
+      if (input.value.length - (end - start) + data.length > 65536) {
+        rejectInsertion('超过 64 KiB，请重新输入');
+        return;
+      }
+      // Native single-line inputs silently discard CR/LF. In HEX mode
+      // replace each by one ASCII space before insertion: decoded bytes
+      // and the original input-length accounting are both preserved.
+      const replacement = oneLineHex(data);
+      input.value = input.value.slice(0, start) + replacement + input.value.slice(end);
+      input.setSelectionRange(start + replacement.length, start + replacement.length);
+      rejectedInput = '';
+      if (index === history.length) draft = null;
+      updateSize();
+    }
+  }
+  on('sendText', 'paste', e => guardLines(e, e.clipboardData?.getData('text/plain')));
+  on('sendText', 'drop', e => guardLines(e, e.dataTransfer?.getData('text/plain'), true));
+  on('sendText', 'beforeinput', e => {
+    // If an earlier noncancelable insertion produced no input event,
+    // this new edit is a separate attempt, not its sanitized result.
+    noncancelableInsertion = false;
+    guardLines(e, e.data ?? e.dataTransfer?.getData('text/plain'), e.inputType === 'insertFromDrop');
+  });
+  on('sendText', 'input', e => {
+    if (noncancelableInsertion || lineBreaks.test(e?.data ?? '') || lineBreaks.test(input.value)) {
+      noncancelableInsertion = false;
+      rejectInsertion('输入含换行，请重新输入');
+      return;
+    }
+    rejectedInput = '';
     if (index === history.length) draft = null;
     updateSize();
   });
@@ -456,7 +516,7 @@ export function initSend() {
   on('sendText', 'keydown', (e) => {
     if (e.isComposing || !history.length || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
     e.preventDefault();
-    if (index === history.length) draft = command();
+    if (index === history.length) draft = { ...command(), rejectedInput };
     index = Math.max(0, Math.min(history.length, index + (e.key === 'ArrowUp' ? -1 : 1)));
     fill(history[index] || draft);
   });

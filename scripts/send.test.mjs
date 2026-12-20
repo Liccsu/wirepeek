@@ -522,3 +522,158 @@ test('native input clipping cannot turn an oversized main draft into a sendable 
   assert.equal(size.textContent, '65536 B');
   assert.equal(calls.length, mark);
 });
+
+test('multiline text insertion cannot send a concatenated command or an unintended empty line', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  get('sendMode').value = 'ascii';
+  await get('sendMode').events.change();
+  get('ending').value = 'lf';
+  sendStatus(true, 102);
+  const submit = () => get('sendForm').events.submit({ preventDefault() {} });
+  for (const source of ['paste', 'beforeinput', 'drop']) {
+    input.value = 'old';
+    await input.events.input();
+    let prevented = false;
+    const data = 'first\r\nsecond';
+    await input.events[source]?.({
+      data, clipboardData: { getData: () => data }, dataTransfer: { getData: () => data },
+      preventDefault() { prevented = true; }
+    });
+    assert.equal(prevented, true, source);
+    assert.match(input.error, /换行/);
+    const mark = calls.length;
+    await submit();
+    await size.events.click();
+    assert.equal(calls.length, mark);
+    get('ending').value = 'crlf';
+    await get('ending').events.change();
+    await submit();
+    assert.equal(calls.length, mark, 'format changes must not clear rejected insertion');
+  }
+  input.value = 'valid';
+  await input.events.input();
+  const mark = calls.length;
+  await submit();
+  assert.equal(calls.length, mark + 1);
+  assert.deepEqual(calls.at(-1), ['Terminal.Send', 'valid', 'ascii', 'crlf']);
+});
+
+test('multiline HEX paste treats CR and LF as whitespace, preserving byte order and the length cap', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  get('sendMode').value = 'hex';
+  await get('sendMode').events.change();
+  sendStatus(true, 103);
+  input.value = '01 FF';
+  input.selectionStart = 3;
+  input.selectionEnd = 5;
+  let prevented = false;
+  await input.events.paste?.({
+    clipboardData: { getData: () => '02\r\n03' },
+    preventDefault() { prevented = true; }
+  });
+  assert.ok(prevented);
+  assert.equal(input.value, '01 02  03');
+  assert.equal(size.textContent, '3 B');
+  const mark = calls.length;
+  await input.events.paste?.({
+    clipboardData: { getData: () => '00\n'.repeat(24000) },
+    preventDefault() {}
+  });
+  assert.ok(input.error && size.disabled);
+  await get('sendForm').events.submit({ preventDefault() {} });
+  assert.equal(calls.length, mark);
+});
+
+test('noncancelable sanitized input stays rejected until an actual edit', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  get('sendMode').value = 'gbk';
+  await get('sendMode').events.change();
+  get('ending').value = 'lf';
+  sendStatus(true, 104);
+  await input.events.beforeinput({ data: 'A\nB', cancelable: false, preventDefault() {} });
+  input.value = 'AB'; // the browser discarded LF despite preventDefault
+  await input.events.input({ data: 'AB' });
+  assert.equal(input.value, '');
+  assert.match(input.error, /换行/);
+  assert.equal(get('sendButton').disabled, true);
+  assert.equal(size.title, input.error);
+  const mark = calls.length;
+  sendStatus(true, 104);
+  get('sendMode').value = 'ascii';
+  await get('sendMode').events.change();
+  await get('sendForm').events.submit({ preventDefault() {} });
+  assert.equal(calls.length, mark);
+  input.value = 'AB';
+  await input.events.input({ data: 'B' });
+  assert.equal(input.error, '');
+  assert.equal(get('sendButton').disabled, false);
+  await get('sendForm').events.submit({ preventDefault() {} });
+  assert.equal(calls.length, mark + 1);
+});
+
+test('history navigation cannot restore a rejected empty draft as a line-ending send', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  get('sendMode').value = 'ascii';
+  await get('sendMode').events.change();
+  get('ending').value = 'lf';
+  sendStatus(true, 105);
+  input.value = 'previous';
+  await input.events.input();
+  await get('sendForm').events.submit({ preventDefault() {} });
+  await input.events.paste({
+    clipboardData: { getData: () => 'A\nB' }, preventDefault() {}
+  });
+  await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+  assert.equal(input.value, 'previous');
+  assert.equal(input.error, '');
+  await input.events.keydown({ key: 'ArrowDown', preventDefault() {} });
+  assert.equal(input.value, '');
+  assert.match(input.error, /换行/);
+  const mark = calls.length;
+  await get('sendForm').events.submit({ preventDefault() {} });
+  assert.equal(calls.length, mark);
+});
+
+test('multiline rejection invalidates an in-flight preview even when its empty draft is unchanged', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  get('sendMode').value = 'ascii';
+  await get('sendMode').events.change();
+  get('ending').value = 'lf';
+  sendStatus(true, 106);
+  assert.equal(input.value, '');
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const preview = size.events.click();
+  const mark = calls.length;
+  await input.events.paste({
+    clipboardData: { getData: () => 'A\nB' }, preventDefault() {}
+  });
+  pending.resolve({ bytes: 1, hex: '0A' });
+  await preview;
+  assert.equal(get('previewHex').textContent, '');
+  assert.equal(get('exchangeButton').disabled, true);
+  await get('exchangeButton').events.click();
+  await get('sendForm').events.submit({ preventDefault() {} });
+  assert.equal(calls.length, mark);
+  get('previewDialog').close();
+});
+
+test('a new beforeinput is a fresh edit if a rejected event did not produce input', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  get('sendMode').value = 'ascii';
+  await get('sendMode').events.change();
+  sendStatus(true, 107);
+  await input.events.beforeinput({ data: 'A\nB', cancelable: false, preventDefault() {} });
+  assert.match(input.error, /换行/);
+  await input.events.beforeinput({ data: 'C', preventDefault() {} });
+  input.value = 'C';
+  await input.events.input({ data: 'C' });
+  assert.equal(input.error, '');
+  assert.equal(get('sendButton').disabled, false);
+});
