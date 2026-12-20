@@ -1,4 +1,4 @@
-import { $, call, clearNotice, click, element, on, prefs, report, save, text } from './ui.js';
+import { $, call, clearNotice, click, element, guardSingleLine, on, prefs, report, save, text } from './ui.js';
 
 const input = $('sendText');
 const history = [];
@@ -471,14 +471,82 @@ function bindSingleLine(id, mode, limit, tooLong, edit) {
   return () => { noncancelableInsertion = false; };
 }
 
+function bindCRCOffset(id) {
+  const field = $(id), optional = id === 'crcEnd';
+  const label = optional ? '终点' : '起点';
+  let rejected = '', composing = false, compositionError = '';
+  function validate(value) {
+    if (lineBreaks.test(value)) return label + '不能含换行，请重新输入。';
+    // Native clipping can drop an entire surrogate pair. Reserve two extra UTF-16 units.
+    if (value.length > 5) return label + '最多 5 位数字，请重新输入。';
+    if (!/^[0-9]*$/.test(value) || (!optional && !value)) return label + '请输入十进制数字。';
+    return '';
+  }
+  function reject(message, clear = true) {
+    if (composing) compositionError = message;
+    rejected = message;
+    if (clear) field.value = '';
+    field.setCustomValidity(message);
+    report(message);
+  }
+  function edit(e) {
+    if (e?.isComposing) composing = true;
+    if (composing) return;
+    const error = validate(field.value);
+    // Keep invalid digits visible so appending another digit cannot create a valid suffix.
+    if (error) return reject(error, false);
+    rejected = '';
+    field.setCustomValidity('');
+    const other = $(optional ? 'crcStart' : 'crcEnd');
+    if (other.validationMessage) report(other.validationMessage);
+    else document.querySelector('#crcDialog .dialog-error')?.remove();
+  }
+  const reset = guardSingleLine(id, e => {
+    if (e?.isComposing) composing = true;
+    reject(label + '不能含换行，请重新输入。');
+  }, edit);
+  on(id, 'compositionstart', () => {
+    reset();
+    composing = true;
+    compositionError = '';
+  });
+  on(id, 'compositionend', e => {
+    composing = false;
+    // A canceled IME session cannot turn a rejected end into the optional empty default.
+    const error = compositionError || (e.data ? validate(e.data) : rejected) || validate(field.value);
+    compositionError = '';
+    if (error) {
+      reset('composition');
+      reject(error);
+    } else if (e.data && !field.value) reject(label + '输入尚未完成，请重新输入。');
+    else edit();
+  });
+  return {
+    load(value) {
+      reset();
+      composing = false;
+      compositionError = rejected = '';
+      field.setCustomValidity('');
+      field.value = String(value);
+    },
+    read() {
+      if (composing) throw new Error('请先完成输入。');
+      const error = rejected || validate(field.value);
+      if (error) throw new Error(error);
+      return field.value === '' ? null : Number(field.value);
+    },
+  };
+}
+
 export function initSend() {
   $('history').disabled = true;
   click('sendSize', preview);
+  const crcStart = bindCRCOffset('crcStart'), crcEnd = bindCRCOffset('crcEnd');
   click('crcButton', () => {
     $('crcEnabled').checked = !!crc;
     $('crcFields').disabled = !crc;
-    $('crcStart').value = String(crc?.start ?? 0);
-    $('crcEnd').value = String(crc?.end ?? '');
+    crcStart.load(crc?.start ?? 0);
+    crcEnd.load(crc?.end ?? '');
     $('crcOrder').value = crc?.order ?? 'little';
     $('crcDialog').showModal();
   });
@@ -486,11 +554,12 @@ export function initSend() {
   on('crcForm', 'submit', (e) => {
     e.preventDefault();
     if (!$('crcDialog').open) return;
-    const start = Number($('crcStart').value);
-    const end = $('crcEnd').value === '' ? null : Number($('crcEnd').value);
-    if ($('crcEnabled').checked && (start >= 65538 || (end !== null && (start >= end || end > 65538))))
-      throw new Error('起点须小于终点，终点最多为 65538。');
-    crc = $('crcEnabled').checked ? { start, end, order: $('crcOrder').value } : null;
+    if ($('crcEnabled').checked) {
+      const start = crcStart.read(), end = crcEnd.read();
+      if (start >= 65538 || (end !== null && (start >= end || end > 65538)))
+        throw new Error('起点须小于终点，终点最多为 65538。');
+      crc = { start, end, order: $('crcOrder').value };
+    } else crc = null;
     $('crcDialog').close();
     updateSize();
   });

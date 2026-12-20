@@ -488,8 +488,8 @@
       <label class="switch">追加校验值<input id="crcEnabled" type="checkbox" role="switch"></label>
       <p class="hint">从 0 开始按编码后的字节计数，包含行尾。校验值追加在整帧末尾。</p>
       <fieldset id="crcFields">
-        <label>起点（含）<input id="crcStart" inputmode="numeric" pattern="[0-9]+" maxlength="5" required></label>
-        <label>终点（不含）<input id="crcEnd" inputmode="numeric" pattern="[0-9]+" maxlength="5" placeholder="留空覆盖到末尾"></label>
+        <label>起点（含）<input id="crcStart" inputmode="numeric" pattern="[0-9]{1,5}" maxlength="7" required></label>
+        <label>终点（不含）<input id="crcEnd" inputmode="numeric" pattern="[0-9]{1,5}" maxlength="7" placeholder="留空覆盖到末尾"></label>
         <label>字节序<select id="crcOrder"><option value="little">低字节在前（标准）</option><option value="big">高字节在前</option></select></label>
       </fieldset>
       <p class="hint" id="crcHint"></p>

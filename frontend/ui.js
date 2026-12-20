@@ -59,6 +59,34 @@ export function on(id, event, fn) {
     }
   });
 }
+// A native insertion belongs to the current draft only. Drop it on programmatic replacement.
+export function guardSingleLine(id, reject, edit) {
+  const lineBreak = /[\r\n]/;
+  const field = $(id);
+  let pending = '';
+  function check(e, data, next) {
+    // A noncancelable transfer may be followed by an already sanitized beforeinput.
+    const continuation = pending && (pending === e.inputType ||
+      pending === 'composition' && ['insertFromComposition', 'insertCompositionText'].includes(e.inputType));
+    pending = '';
+    if (!continuation && !lineBreak.test(data ?? '') && !lineBreak.test(e.data ?? '')) return;
+    e.preventDefault();
+    if (e.cancelable === false) pending = next;
+    if (continuation) field.value = '';
+    else reject(e);
+  }
+  on(id, 'paste', e => check(e, e.clipboardData?.getData('text/plain'), 'insertFromPaste'));
+  on(id, 'drop', e => check(e, e.dataTransfer?.getData('text/plain'), 'insertFromDrop'));
+  on(id, 'beforeinput', e => check(e, e.dataTransfer?.getData('text/plain') || e.data, 'input'));
+  on(id, 'input', e => {
+    // Preserve the original rejection and its reason through the trailing native edit.
+    if (pending && !(pending === 'composition' && e?.isComposing)) field.value = '';
+    else if (lineBreak.test(e?.data ?? '') || lineBreak.test(field.value)) reject(e);
+    else edit(e);
+    pending = '';
+  });
+  return (next = '') => { pending = next; };
+}
 export const click = (id, fn) => on(id, 'click', fn);
 let timer;
 export function notify(message) {
