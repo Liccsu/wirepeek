@@ -1,0 +1,66 @@
+import { $, call, report, syncSettings, text } from './ui.js';
+import { applyCommand, syncRemote } from './mcp.js';
+import { connectionStatus } from './connection.js';
+import { pollRequest, updateEmpty, updateFrame, updateRecorder, viewGuard } from './terminal.js';
+import { updateCaptures } from './captures.js';
+import { sendStatus } from './send.js';
+
+// Only rebase around synchronous automatic updates. An edit can also arrive
+// between an inner promise resolving and its caller resuming.
+function watchView() {
+  let check = viewGuard(), conflict;
+  return {
+    check() {
+      try {
+        check();
+      } catch (err) {
+        conflict = err;
+      }
+      return conflict;
+    },
+    rebase() { check = viewGuard(); },
+  };
+}
+
+export function createPoll(throughput) {
+  // IDs belong to this desktop instance. A lost IPC receipt can leave the
+  // same command in subsequent polls until the backend times it out.
+  let handled;
+  return async function poll() {
+    const request = pollRequest();
+    let delay = 100, command;
+    try {
+      const { status, recording, frame, revision, remote, connectionId } = await call('Poll', ...request.args);
+      if (remote.command?.id !== handled) command = remote.command;
+      handled = remote.command?.id;
+      const guard = command && Object.keys(command.request).length ? watchView() : null;
+      await syncSettings(revision, guard);
+      const changed = await syncRemote(remote, guard);
+      const conflict = guard?.check();
+      connectionStatus(status, recording, changed);
+      sendStatus(status.state === 'CONNECTED', connectionId);
+      updateRecorder(recording);
+      throughput(frame?.stats, status.state === 'CONNECTED');
+      if (frame) {
+        updateFrame(frame, request);
+        updateCaptures(frame.captures);
+      } else if (!$('empty').hidden) updateEmpty();
+      if (command) {
+        const pending = command;
+        command = undefined;
+        await applyCommand(pending, conflict);
+      }
+    } catch (err) {
+      if (command) {
+        // Keep local IPC details out of the remote error.
+        await applyCommand(command, Error('桌面同步失败。')).catch(() => {});
+      }
+      sendStatus(false, 0);
+      text('status', 'IPC ERROR');
+      $('status').parentElement.dataset.state = 'DISCONNECTED';
+      report(err);
+      delay = 1000;
+    }
+    setTimeout(poll, delay);
+  };
+}

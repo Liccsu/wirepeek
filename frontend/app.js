@@ -1,11 +1,12 @@
 import { initChannels } from './channels.js';
-import { $, bytes, call, initUI, report, syncSettings, text } from './ui.js';
-import { applyCommand, initMCP, syncRemote } from './mcp.js';
+import { $, bytes, call, initUI, report, text } from './ui.js';
+import { initMCP } from './mcp.js';
+import { createPoll } from './poll.js';
 import { initPanels } from './panels.js';
-import { connectionStatus, initConnections, toggleConnection } from './connection.js';
-import { initTerminal, pollRequest, resume, updateEmpty, updateFrame, updateRecorder } from './terminal.js';
-import { initCaptures, updateCaptures } from './captures.js';
-import { initSend, sendStatus, stopQueries } from './send.js';
+import { initConnections, toggleConnection } from './connection.js';
+import { initTerminal, resume } from './terminal.js';
+import { initCaptures } from './captures.js';
+import { initSend, stopQueries } from './send.js';
 import { initPalette } from './palette.js';
 
 const samples = [];
@@ -55,31 +56,7 @@ function throughput(stats, live) {
   text('peakRate', `峰值 ${bytes(peak)}/s`);
 }
 
-async function poll() {
-  const request = pollRequest();
-  let delay = 100;
-  try {
-    const { status, recording, frame, revision, remote, connectionId } = await call('Poll', ...request.args);
-    await syncSettings(revision);
-    const changed = await syncRemote(remote);
-    connectionStatus(status, recording, changed);
-    sendStatus(status.state === 'CONNECTED', connectionId);
-    updateRecorder(recording);
-    throughput(frame?.stats, status.state === 'CONNECTED');
-    if (frame) {
-      updateFrame(frame, request);
-      updateCaptures(frame.captures);
-    } else if (!$('empty').hidden) updateEmpty();
-    if (remote.command) await applyCommand(remote.command);
-  } catch (err) {
-    sendStatus(false, 0);
-    text('status', 'IPC ERROR');
-    $('status').parentElement.dataset.state = 'DISCONNECTED';
-    report(err);
-    delay = 1000;
-  }
-  setTimeout(poll, delay);
-}
+const poll = createPoll(throughput);
 
 function focusSearch() {
   if ($('filter').disabled) resume();

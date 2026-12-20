@@ -289,17 +289,19 @@ export function save(change) {
   return task;
 }
 
-export async function syncSettings(latest) {
+export async function syncSettings(latest, guard) {
   if (latest <= revision) return;
   await writing;
   if (latest <= revision) return;
   const data = await call('Startup');
   if (data.revision <= revision) return;
+  guard?.check();
   revision = data.revision;
   prefs = data.settings;
   display();
   document.dispatchEvent(new Event('settingschange'));
   document.dispatchEvent(new Event('viewchange'));
+  guard?.rebase();
 }
 
 const root = document.documentElement;
