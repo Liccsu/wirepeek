@@ -3,8 +3,8 @@ import { $, call, click, on, pressed, text } from './ui.js';
 import { resetSendOptions } from './send.js';
 import { panel } from './panels.js';
 import { applyConfig, applyPolicy } from './connection.js';
-import { applyView, resetView, resume, terminalState } from './terminal.js';
-import { openCapture } from './captures.js';
+import { commitView, viewGuard, resetView, resume, terminalState } from './terminal.js';
+import { prepareCapture } from './captures.js';
 
 const modes = { off: '未共享', 'read-only': '只读', control: '完全控制' };
 let current,
@@ -119,18 +119,32 @@ export async function syncRemote(remote) {
   return changed;
 }
 
+export async function applyView(request) {
+  const { captureId, search, lineId } = request;
+  let open, result;
+  if (captureId || search || lineId) {
+    const check = viewGuard();
+    if (captureId) open = await prepareCapture(captureId);
+    else result = await call('Search', search || { around: lineId });
+    check();
+  }
+  // No further awaits between accepting the reply and applying all options.
+  open?.();
+  commitView(request, result);
+  if (request.sendMode) $('sendMode').value = request.sendMode;
+  if (request.ending) $('ending').value = request.ending;
+  if (request.sendMode || request.ending) $('ending').dispatchEvent(new Event('change'));
+  if (request.connections !== undefined) panel('left', request.connections);
+  if (request.inspector !== undefined) panel('right', request.inspector);
+}
+
 export async function applyCommand({ id, request }) {
   let error = '';
   try {
-    if (request.captureId) await openCapture(request.captureId);
     await applyView(request);
-    if (request.sendMode) $('sendMode').value = request.sendMode;
-    if (request.ending) $('ending').value = request.ending;
-    if (request.sendMode || request.ending) $('ending').dispatchEvent(new Event('change'));
-    if (request.connections !== undefined) panel('left', request.connections);
-    if (request.inspector !== undefined) panel('right', request.inspector);
   } catch (err) {
-    error = String(err.message || err);
+    error = String(err?.message ?? err ?? '');
+    if (!error.trim()) error = '视图请求失败。';
   }
   await call(
     'ViewApplied',

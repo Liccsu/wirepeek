@@ -4,7 +4,7 @@ import { capturePage, capturePageIndex } from './capture-page.js';
 import { $, call, click, element, bindSingleLineDraft, notify, on, prefs, pressed, report, save, text } from './ui.js';
 import { panel } from './panels.js';
 import { readingPosition } from './reading.js';
-import { inspectCapture, refreshCapture } from './terminal.js';
+import { inspectCapture, refreshCapture, viewChanged } from './terminal.js';
 
 let detailPage = 0;
 let selected = 0,
@@ -180,6 +180,7 @@ function showRegisters(c, isNew, firmware) {
       if (detail !== c || selected !== c.id) return;
       const index = c.lines.findIndex(line => line.id === lineId);
       if (index < 0) return;
+      viewChanged();
       detailPage = capturePageIndex(c, index);
       renderPage(true);
       const row = $('snapshot').querySelector(`[data-line="${lineId}"]`);
@@ -212,7 +213,10 @@ function showRegisters(c, isNew, firmware) {
 let deviceCheck;
 function bindDeviceInput() {
   const field = $('expectedDevice');
-  const draft = bindSingleLineDraft('expectedDevice', '预期 DEVICE_ID', refresh, () => !field.disabled);
+  const draft = bindSingleLineDraft('expectedDevice', '预期 DEVICE_ID', () => {
+    viewChanged();
+    refresh();
+  }, () => !field.disabled);
   function refresh() {
     if (field.disabled || detail?.id !== selected || !detail?.triggerDeviceId)
       return text('deviceComparison', '');
@@ -302,6 +306,7 @@ function renderPage(reset) {
   }
 }
 function movePage(step) {
+  viewChanged();
   detailPage += step;
   renderPage(true);
   const list = $('snapshot');
@@ -340,10 +345,24 @@ async function choose(id) {
   select(id);
   return true;
 }
-export async function openCapture(id) {
-  if (!(await choose(id)) || selected !== id) throw new Error(`快照 #${id} 已切换`);
-  inspectCapture(detail);
-  panel('right', true);
+// A remote read must not change the selection, action buttons or device
+// draft until the terminal and the capture list both accept the result.
+export async function prepareCapture(id) {
+  const summary = current.find(c => c.id === id);
+  if (!summary) throw new Error(`快照 #${id} 已移出列表`);
+  const token = request;
+  const key = JSON.stringify(summary);
+  const c = selectedKey === key ? detail : await call('Capture', id);
+  return () => {
+    if (token !== request || c.id !== id) throw new Error(`快照 #${id} 已切换`);
+    ++request;
+    select(id);
+    if (c !== detail) show(c);
+    selectedKey = key;
+    select(id);
+    inspectCapture(c);
+    panel('right', true);
+  };
 }
 export function updateCaptures(captures) {
   const next = JSON.stringify(captures);
@@ -408,16 +427,21 @@ export function initCaptures(defaults) {
     displayRules();
     notify(rules.length ? `已启用 ${rules.length} 条触发规则` : '已关闭捕获');
   });
-  on('captureList', 'change', () => choose(+$('captureList').value));
+  on('captureList', 'change', () => {
+    viewChanged();
+    return choose(+$('captureList').value);
+  });
   click('rows', async (e) => {
     const id = e.target.dataset.capture;
     if (!id) return;
+    viewChanged();
     panel('right', true);
     if (await choose(+id)) $('locate').click();
   });
   click('captureOlder', () => movePage(-1));
   click('captureNewer', () => movePage(1));
   click('locate', () => {
+    viewChanged();
     if (detailPage) {
       detailPage = 0;
       renderPage(true);
