@@ -3313,3 +3313,189 @@ for (const search of [
     assert.deepEqual(searches.map(c => c.arguments[1].text), [search.text, search.text]);
   });
 }
+
+let pollPolicy = 0, pollReset = 0, pollLink = 0;
+async function delayedPoll(t, stage, request, options = {}) {
+  const { reset, link, throughput, frame, loseReply, backfill } = options;
+  const { createPoll } = await import('../frontend/poll.js');
+  const view = await remoteView(t);
+  const settings = { rules: [], highlights: [] };
+  initUI({ settings, revision: 1 });
+  document.dispatchEvent = event => document.events[event.type]?.(event);
+  t.after(() => { delete document.dispatchEvent; });
+  const revision = stage === 'Startup' ? 2 : 1;
+  if (stage === 'LinkConfig') pollPolicy++;
+  if (reset) pollReset++;
+  if (link) pollLink++;
+  const gate = Promise.withResolvers();
+  const remote = { mcp: { mode: 'control' }, link: pollLink, policy: pollPolicy, reset: pollReset,
+    command: { id: 52, request } };
+  const methods = [];
+  $('status').parentElement = new Element();
+  $('kind').value = 'tcp-client';
+  window.mygo.call.mock.mockImplementation((method, ...args) => {
+    methods.push(method);
+    if (method === 'Terminal.Poll') return {
+      status: { state: 'DISCONNECTED' }, recording: { active: false, path: '', bytes: 0 },
+      revision, remote, frame,
+    };
+    if (method === 'Terminal.' + stage) return gate.promise;
+    if (method === 'Terminal.Search') return backfill?.promise || bufferResult(22, 2);
+    if (method === 'Terminal.Capture') return captures.get(args[0]);
+    if (method === 'Terminal.ViewApplied') {
+      view.replies.push(args);
+      if (loseReply) throw Error('lost receipt');
+      return;
+    }
+    if (method === 'Terminal.PermitView') return true;
+    assert.fail(method);
+  });
+  if (backfill) {
+    await enterFilter('new');
+    await view.flush();
+    assert.deepEqual(methods.splice(0), ['Terminal.Search']);
+  }
+  if (frame) {
+    const { panel } = await import('../frontend/panels.js');
+    $('inspector').contains = () => false;
+    panel('right', false);
+    t.after(() => { delete $('inspector').contains; });
+  }
+  const run = createPoll(throughput || (() => {}));
+  const pending = run();
+  await nextTurn();
+  assert.deepEqual(methods, ['Terminal.Poll', 'Terminal.' + stage]);
+  return { ...view, methods, id: remote.command.id, run, remote,
+    fail(error) {
+      if (stage === 'LinkConfig') pollPolicy--;
+      gate.reject(error);
+      return pending;
+    },
+    finish(edit) {
+      gate.resolve(stage === 'Startup' ? { settings, revision } : { kind: link ? '' : 'tcp-client' });
+      if (edit) queueMicrotask(edit);
+      return pending;
+    },
+  };
+}
+
+for (const stage of ['Startup', 'LinkConfig']) {
+  test('poll preserves newer local search during ' + stage, async t => {
+    const { flush, state, finish, replies, methods, changes, id } =
+      await delayedPoll(t, stage, { follow: true, sendMode: 'hex', ending: 'raw' });
+    await enterFilter('new');
+    await flush();
+    const before = state();
+    assert.equal(before.matches, 2);
+    await finish();
+    assert.deepEqual(state(), before);
+    assert.equal(changes(), 0);
+    assert.deepEqual(methods, ['Terminal.Poll', 'Terminal.' + stage, 'Terminal.Search', 'Terminal.ViewApplied']);
+    assert.equal(replies.length, 1);
+    assert.deepEqual(replies[0].slice(0, 2), [id, before]);
+    assert.match(replies[0][2], /变化/);
+  });
+}
+
+for (const stage of ['Startup', 'LinkConfig', 'frame']) {
+  test('poll acknowledges preprocessing failure once during ' + stage, async t => {
+    const failure = Error('private device detail');
+    const { fail, finish, state, methods, replies, id } = await delayedPoll(t,
+      stage === 'frame' ? 'Startup' : stage, { follow: false }, {
+        throughput() { if (stage === 'frame') throw failure; },
+      });
+    await (stage === 'frame' ? finish() : fail(failure));
+    assert.equal($('noticeText').textContent, failure.message);
+    assert.equal(replies.length, 1);
+    assert.deepEqual(replies[0].slice(0, 2), [id, state()]);
+    assert.match(replies[0][2], /失败/);
+    assert.ok(!methods.includes('Terminal.PermitView'));
+  });
+}
+
+for (const stage of ['Startup', 'LinkConfig']) {
+  test('poll checks edits queued just after ' + stage + ' returns', async t => {
+    const { finish, state, replies, inspectCapture, methods, id } =
+      await delayedPoll(t, stage, { follow: true });
+    await finish(() => inspectCapture(capture(199)));
+    assert.equal(state().captureId, 199);
+    assert.deepEqual(replies[0].slice(0, 2), [id, state()]);
+    assert.match(replies[0][2], /变化/);
+    assert.ok(!methods.includes('Terminal.PermitView'));
+  });
+}
+
+test('poll does not replay a command after losing its receipt', async t => {
+  const { finish, run, changes, methods, replies, remote } =
+    await delayedPoll(t, 'Startup', { ending: 'raw' }, { loseReply: true });
+  await finish();
+  assert.equal($('noticeText').textContent, 'lost receipt');
+  await run();
+  assert.equal(changes(), 1);
+  assert.equal(replies.length, 1);
+  assert.equal(methods.filter(m => m === 'Terminal.PermitView').length, 1);
+  remote.command.id++;
+  await run();
+  assert.equal(changes(), 2);
+  assert.equal(replies.length, 2);
+});
+
+for (const [change, edit] of [['reset', true], ['reset', false], ['link', true], ['link', false]]) {
+  test('poll applies backend ' + change + (edit ? ' with a local edit' : ' without edits'), async t => {
+    const { finish, state, replies, methods, id } =
+      await delayedPoll(t, 'LinkConfig', { follow: false }, { [change]: true });
+    if (edit) await enterFilter('new');
+    await finish();
+    assert.equal(state().filter, '');
+    assert.equal(state().follow, edit);
+    assert.equal(methods.includes('Terminal.PermitView'), !edit);
+    assert.deepEqual(replies[0].slice(0, 2), [id, state()]);
+    assert.match(replies[0][2], edit ? /变化/ : /^$/);
+  });
+}
+
+test('poll get_view reports edits made while loading settings', async t => {
+  const { finish, flush, state, replies, methods, id } = await delayedPoll(t, 'Startup', {});
+  await enterFilter('new');
+  await flush();
+  await finish();
+  assert.equal(state().matches, 2);
+  assert.deepEqual(replies, [[id, state(), '']]);
+  assert.ok(!methods.includes('Terminal.PermitView'));
+});
+
+test('poll keeps the original IPC error if even the error receipt is lost', async t => {
+  const { fail, run, replies, methods } =
+    await delayedPoll(t, 'Startup', { follow: false }, { loseReply: true });
+  await fail(Error('first failure'));
+  assert.equal($('noticeText').textContent, 'first failure');
+  await run();
+  assert.equal(replies.length, 1);
+  assert.ok(!methods.includes('Terminal.PermitView'));
+});
+
+test('poll accepts a previously started search filling in its results', async t => {
+  const backfill = Promise.withResolvers();
+  const { finish, state, id, replies } = await delayedPoll(t, 'Startup', { follow: true }, { backfill });
+  backfill.resolve(bufferResult(22, 2));
+  await nextTurn();
+  assert.equal(state().matches, 2);
+  await finish();
+  assert.equal(state().follow, true);
+  assert.deepEqual(replies, [[id, state(), '']]);
+});
+
+test('poll accepts the first capture automatically opening the inspector', async t => {
+  updateCaptures([]);
+  const item = capture(211);
+  captures.set(item.id, item);
+  const frame = { version: 3, epoch: 1, lastId: 1, partial: '', partialHex: '',
+    stats: { rx: 0, tx: 0, memory: 0, lines: 1, evicted: 0, droppedBytes: 0 },
+    lines: [{ id: 1, text: 'latest', hex: '41' }], captures: [{ ...item, at: 0 }] };
+  const { finish, state, id, replies } = await delayedPoll(t, 'Startup', { follow: false }, { frame });
+  assert.equal(state().inspector, false);
+  await finish();
+  assert.equal(state().inspector, true);
+  assert.equal(state().follow, false);
+  assert.deepEqual(replies, [[id, state(), '']]);
+});

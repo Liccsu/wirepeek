@@ -95,12 +95,13 @@ export function initMCP() {
 
 // Only touch the connection form after a remote operation. Polling must not
 // overwrite a port or address the user is editing while disconnected.
-export async function syncRemote(remote) {
+export async function syncRemote(remote, guard) {
   if (!switching) status(remote.mcp);
   const changed = remote.link !== link;
   if (changed) closeLivePlot();
   if (changed || remote.policy !== policy) {
     const config = await call('LinkConfig');
+    guard?.check();
     if (config.kind) {
       if (changed) applyConfig(config);
       else applyPolicy(config);
@@ -110,11 +111,14 @@ export async function syncRemote(remote) {
     if (changed) {
       resetSendOptions();
       resume();
+      guard?.rebase();
     }
   }
   if (remote.reset !== reset) {
+    guard?.check();
     reset = remote.reset;
     resetView();
+    guard?.rebase();
   }
   return changed;
 }
@@ -139,9 +143,10 @@ export async function applyView(request, id) {
   if (request.inspector !== undefined) panel('right', request.inspector);
 }
 
-export async function applyCommand({ id, request }) {
+export async function applyCommand({ id, request }, conflict) {
   let error = '';
   try {
+    if (conflict) throw conflict;
     await applyView(request, id);
   } catch (err) {
     error = String(err?.message ?? err ?? '');
