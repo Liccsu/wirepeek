@@ -4,6 +4,7 @@ import { initRawSearch } from './raw-search.js';
 import { capturePage, capturePageIndex } from './capture-page.js';
 import {
   $,
+  bindDecimalInput,
   bytes,
   call,
   clearNotice,
@@ -504,6 +505,7 @@ function inspectMatch(e) {
 const bookmarks = new Set();
 let bookmarkRequest = 0;
 function markLine(id, remove) {
+  if (!Number.isSafeInteger(id) || id < 1) return '行号超出有效范围，无法添加书签。';
   if (remove) bookmarks.delete(id);
   else {
     if (!lines.some(line => line.id === id)) return '请输入当前页中显示的行号。';
@@ -619,15 +621,19 @@ export function initTerminal() {
     if (paused) plotPage();
     else openLivePlot(() => paused ? null : version ? lines : [], findSample);
   });
+  const bookmarkLine = bindDecimalInput('bookmarkLine', '书签行号', 1, Number.MAX_SAFE_INTEGER, {
+    onReject: message => text('bookmarkMessage', message),
+  });
   click('bookmarks', () => {
     bookmarkRequest++;
-    $('bookmarkLine').value = $('rows').querySelector('.anchor')?.dataset.line || '';
+    bookmarkLine.load($('rows').querySelector('.anchor')?.dataset.line || '');
     text('bookmarkMessage', bookmarks.size ? '点击行号定位。' : '还没有书签。');
     $('bookmarkDialog').showModal();
   });
   on('bookmarkForm', 'submit', e => {
     e.preventDefault();
-    text('bookmarkMessage', markLine(Number($('bookmarkLine').value), false));
+    const id = bookmarkLine.read();
+    text('bookmarkMessage', id === null ? $('bookmarkLine').validationMessage : markLine(id, false));
   });
   $('rows').addEventListener('click', e => {
     if (!e.altKey) return;

@@ -11,7 +11,9 @@ class Element {
   classList = { toggle() {}, add() {}, remove() {} };
   events = {};
   get childElementCount() { return this.children.length; }
-  addEventListener(type, fn) { this.events[type] = fn; }
+  captureEvents = {};
+  addEventListener(type, fn, capture) { (capture === true ? this.captureEvents : this.events)[type] = fn; }
+  setCustomValidity(message) { this.validationMessage = message; }
   setAttribute(k, v) { this[k] = String(v); }
   getAttribute(k) { return this[k]; }
   removeAttribute(k) { delete this[k]; }
@@ -433,7 +435,7 @@ test('a bookmarked snapshot line can be revisited across pages without live sear
   await $('expandCapture').click();
   const row = $('rows').firstChild;
   await $('bookmarks').click();
-  $('bookmarkLine').value = row.dataset.line;
+  $('bookmarkLine').value = String(row.dataset.line);
   await $('bookmarkForm').events.submit({ preventDefault() {} });
   $('bookmarkDialog').close();
   await $('newer').click();
@@ -1795,4 +1797,116 @@ test('secondary targets and commands cannot submit a silently clipped prefix', a
     await $('addChannel').click();
     assert.deepEqual(seen, [['Terminal.PreviewSend',exact],['Terminal.AddChannel','127.0.0.1:12345']]);
   } finally { $('channelDialog').close(); }
+});
+
+async function bookmarkPage(ids) {
+  const { resetView } = await import('../frontend/terminal.js');
+  resetView();
+  updateFrame({
+    stats: { rx: 0, tx: 0, memory: 0, lines: ids.length, evicted: 0, droppedBytes: 0 },
+    version: 1, lastId: ids.at(-1), epoch: 5, partial: '', partialHex: '',
+    lines: ids.map(id => ({ id, text: 'test', time: '', hex: '41' })),
+  }, pollRequest());
+  await $('bookmarks').click();
+  return $('bookmarkLine');
+}
+const submitBookmark = () => $('bookmarkForm').events.submit({ preventDefault() {} });
+for (const [type, raw] of [['paste', '1\n2'], ['drop', '1\r\n2'], ['beforeinput', '1\r2']]) {
+  test('bookmark input refuses joined line numbers after ' + type, async () => {
+    const field = await bookmarkPage([11, 12, 13]);
+    field.value = '11';
+    const transfer = { getData: () => raw };
+    let blocked = false;
+    await field.events[type]?.({ data: raw, dataTransfer: transfer, clipboardData: transfer,
+      preventDefault() { blocked = true; } });
+    if (!blocked) {
+      field.value = raw.replace(/[\r\n]/g, '');
+      await field.events.input?.({ inputType: 'insertText', data: field.value });
+    }
+    await field.events.blur?.();
+    await submitBookmark();
+    assert.equal($('bookmarkList').childElementCount, 0);
+    assert.match($('bookmarkMessage').textContent, /换行/);
+    field.value = '0012';
+    await field.events.input({ inputType: 'insertText', data: '0012' });
+    await submitBookmark();
+    assert.equal($('bookmarkList').firstChild.firstChild.textContent, '第 12 行');
+  });
+}
+test('bookmark input checks the original digits before conversion even without native validity', async () => {
+  const field = await bookmarkPage([9, 10, 11]);
+  for (const raw of ['9.99999999999999999', '10.0000000000000001', '1e1', '0xa', '+10', ' 10', '10 ', '0', '12']) {
+    field.value = raw;
+    await submitBookmark();
+    assert.equal($('bookmarkList').childElementCount, 0, raw);
+  }
+  field.value = '0000000000000010';
+  await submitBookmark();
+  assert.equal($('bookmarkList').firstChild.firstChild.textContent, '第 10 行');
+});
+test('unsafe row numbers cannot be bookmarked by typing or Alt-click', async t => {
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  const field = await bookmarkPage([Number.MAX_SAFE_INTEGER, 2 ** 53]);
+  field.value = '9007199254740993';
+  await submitBookmark();
+  assert.equal($('bookmarkList').childElementCount, 0);
+  $('bookmarkDialog').close();
+  function altClick(row) {
+    let stopped = false;
+    $('rows').captureEvents.click({
+      altKey: true, target: { closest: selector => selector === '[data-line]' ? row : null },
+      stopImmediatePropagation() { stopped = true; },
+    });
+    assert.equal(stopped, true);
+  }
+  altClick($('rows').children[0]);
+  assert.equal($('bookmarkList').firstChild.firstChild.textContent, '第 9007199254740991 行');
+  altClick($('rows').children[0]);
+  assert.equal($('bookmarkList').childElementCount, 0);
+  altClick($('rows').children[1]);
+  assert.equal($('bookmarkList').childElementCount, 0);
+  assert.match($('toast').textContent, /范围/);
+  await $('bookmarks').click();
+  field.value = String(Number.MAX_SAFE_INTEGER);
+  await submitBookmark();
+  assert.equal($('bookmarkList').firstChild.firstChild.textContent, '第 9007199254740991 行');
+});
+
+test('clipped bookmark suffix cannot leave a valid 16-digit prefix', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const input = html.match(/<input[^>]*id="bookmarkLine"[^>]*>/)[0];
+  assert.match(input, /inputmode="numeric"/);
+  const cap = Number(input.match(/maxlength="(\d+)"/)[1]);
+  const field = await bookmarkPage([Number.MAX_SAFE_INTEGER]);
+  for (const suffix of ['0', '😀']) {
+    field.value = (String(Number.MAX_SAFE_INTEGER) + suffix).slice(0, cap).replace(/[\ud800-\udbff]$/, '');
+    await submitBookmark();
+    assert.equal($('bookmarkList').childElementCount, 0);
+  }
+});
+
+test('native drop continuation and stale composition cannot replace a reloaded bookmark anchor', async t => {
+  const field = await bookmarkPage([12, 13]);
+  await field.events.drop({ dataTransfer: { getData: () => '1\n2' }, cancelable: false, preventDefault() {} });
+  await field.events.beforeinput({ inputType: 'insertFromDrop', data: '12', cancelable: false, preventDefault() {} });
+  field.value = '12';
+  await field.events.input({ inputType: 'insertFromDrop', data: '12' });
+  await submitBookmark();
+  assert.equal($('bookmarkList').childElementCount, 0);
+  await field.events.compositionstart();
+  $('bookmarkDialog').close();
+  t.mock.method($('rows'), 'querySelector', selector => selector === '.anchor' ? $('rows').children[1] : null);
+  await $('bookmarks').click();
+  assert.equal(field.value, '13');
+  assert.equal(field.validationMessage, '');
+  await field.events.compositionend({ data: '12' });
+  field.value = '12';
+  await field.events.input({ inputType: 'insertFromComposition', data: '12' });
+  await submitBookmark();
+  assert.equal($('bookmarkList').childElementCount, 0);
+  $('bookmarkDialog').close();
+  await $('bookmarks').click();
+  await submitBookmark();
+  assert.equal($('bookmarkList').firstChild.firstChild.textContent, '第 13 行');
 });
