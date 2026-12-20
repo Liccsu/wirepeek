@@ -2335,3 +2335,268 @@ test('a new composition invalidates the RAW job even when its first value is unc
   assert.equal($('rawHits').textContent, '');
   assert.equal($('rawStatus').textContent, '');
 });
+
+const bufferResult = (id, count = 1) => ({
+  lines: [{ id, text: 'row' + id, hex: '41' }], count, offset: 0, scanned: 30, until: 30,
+});
+async function bufferSearch(t, reply = () => bufferResult(1)) {
+  const { resetView, terminalState } = await import('../frontend/terminal.js');
+  resetView();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const jobs = [];
+  t.mock.method(window.mygo, 'call', (method, q) => {
+    assert.equal(method, 'Terminal.Search');
+    jobs.push(q);
+    return reply(q);
+  });
+  for (const name of ['case', 'regex', 'exclude']) $(name).setAttribute('aria-pressed', false);
+  t.after(resetView);
+  return { jobs, terminalState, async flush() { t.mock.timers.tick(180); await nextTurn(); } };
+}
+async function enterFilter(value, type = 'paste') {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const limit = Number(html.match(/id="filter"[^>]*maxlength="(\d+)"/)[1]);
+  const field = $('filter'), transfer = { getData: () => value };
+  let blocked = false;
+  await field.events[type]?.({ data: value, dataTransfer: transfer, clipboardData: transfer,
+    preventDefault() { blocked = true; } });
+  if (!blocked) {
+    field.value = value.replace(/[\r\n]/g, '').slice(0, limit).replace(/[\ud800-\udbff]$/, '');
+    await field.events.input({ data: field.value, inputType: 'insertText' });
+  }
+  await field.events.blur?.();
+}
+for (const [type, raw, exclude, regex] of [
+  ['paste', 'Hard\nFault', false, false], ['drop', 'DE\r\nBUG', true, false], ['beforeinput', '^DE\rBUG$', true, true],
+]) {
+  test('buffer search blocks a joined condition after ' + type, async t => {
+    const { jobs, flush } = await bufferSearch(t);
+    $('exclude').setAttribute('aria-pressed', exclude);
+    $('regex').setAttribute('aria-pressed', regex);
+    await enterFilter(raw, type);
+    await flush();
+    assert.deepEqual(jobs, []);
+    assert.equal($('filter').getAttribute('aria-invalid'), 'true');
+    assert.match($('reviewText').textContent, /换行/);
+    await enterFilter('DEBUG');
+    await flush();
+    assert.equal(jobs.length, 1);
+    assert.deepEqual([jobs[0].text, jobs[0].exclude, jobs[0].regex], ['DEBUG', exclude, regex]);
+  });
+}
+test('buffer exclusion cannot silently lose an end anchor or overflow 512 UTF-8 bytes', async t => {
+  const { jobs, flush } = await bufferSearch(t);
+  await $('regex').click();
+  await $('exclude').click();
+  for (const raw of ['^' + 'A'.repeat(511) + '$', '中'.repeat(171), 'A'.repeat(512) + '😀', 'A\udc00Z']) {
+    await enterFilter(raw);
+    await flush();
+    assert.deepEqual(jobs, []);
+  }
+  await enterFilter('^' + '中'.repeat(170) + '$');
+  await flush();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].exclude, true);
+});
+test('a pending local search cannot report the old retained count for the new condition', async t => {
+  const { terminalState, flush } = await bufferSearch(t, () => bufferResult(11, 11));
+  await $('exclude').click();
+  await enterFilter('old');
+  await flush();
+  assert.equal(terminalState().matches, 11);
+  await enterFilter('new');
+  assert.equal(terminalState().matches, 0);
+  assert.doesNotMatch($('pageStatus').textContent, /保留|匹配/);
+});
+test('a buffer reply for a silently changed condition cannot replace visible evidence', async t => {
+  const slow = Promise.withResolvers();
+  const { terminalState, flush } = await bufferSearch(t, q => q.text === 'old' ? slow.promise : bufferResult(8));
+  await enterFilter('base');
+  await flush();
+  await enterFilter('old');
+  await flush();
+  $('filter').value = 'changed';
+  slow.resolve(bufferResult(11, 11));
+  await nextTurn();
+  assert.equal($('rows').firstChild.dataset.line, 8);
+  assert.equal(terminalState().matches, 0);
+});
+
+function mockBufferMode(t) {
+  const group = { querySelectorAll: () => [$('ascii'), $('hex')], querySelector: () => $('thumb') };
+  $('ascii').parentElement = $('hex').parentElement = group;
+  $('root').classList.contains = () => true;
+  globalThis.cancelAnimationFrame = () => {};
+  t.after(async () => {
+    resume();
+    await $('ascii').click();
+    delete globalThis.cancelAnimationFrame;
+    delete $('root').classList.contains;
+  });
+}
+
+test('buffer HEX enforces the source byte limit and a mode change cannot revive a rejected draft', async t => {
+  const { jobs, flush } = await bufferSearch(t);
+  mockBufferMode(t);
+  await enterFilter('4\n1');
+  await $('hex').click();
+  assert.equal($('exclude').hidden, true);
+  await $('filter').events.keydown({ key: 'Enter' });
+  await flush();
+  await enterFilter('41'.repeat(256) + '42');
+  await flush();
+  assert.deepEqual(jobs, []);
+  const exact = '41'.repeat(256);
+  await enterFilter(exact);
+  await flush();
+  assert.deepEqual(jobs, [{ text: exact, hex: true, regex: false, case: false, exclude: false }]);
+  await enterFilter('41 0A 42');
+  await flush();
+  assert.equal(jobs.at(-1).text, '41 0A 42');
+});
+
+test('buffer search rechecks the controls at dispatch and on failure', async t => {
+  const slow = Promise.withResolvers();
+  const { jobs, flush } = await bufferSearch(t, () => slow.promise);
+  await enterFilter('initial');
+  $('filter').value = 'replacement';
+  await flush();
+  assert.deepEqual(jobs, []);
+  await enterFilter('active');
+  await flush();
+  $('case').setAttribute('aria-pressed', true);
+  slow.reject(new Error('obsolete regex'));
+  await nextTurn();
+  assert.notEqual($('filter').getAttribute('aria-invalid'), 'true');
+  assert.doesNotMatch($('reviewText').textContent, /失败/);
+  assert.notEqual($('noticeText').textContent, 'obsolete regex');
+});
+
+test('empty excluded page and previous totals do not describe a pending, invalid or cleared filter', async t => {
+  const { flush, terminalState } = await bufferSearch(t, q =>
+    q.text === 'all' ? { lines: [], count: 0, scanned: 10, offset: 0 } : bufferResult(7, 5));
+  await $('exclude').click();
+  await enterFilter('all');
+  await flush();
+  assert.match($('emptyTitle').textContent, /排除后/);
+  await enterFilter('x');
+  assert.doesNotMatch($('emptyTitle').textContent, /排除后|无匹配/);
+  await flush();
+  assert.equal(terminalState().matches, 5);
+  await enterFilter('x\ny');
+  assert.equal(terminalState().matches, 0);
+  assert.equal($('newer').disabled, true);
+  assert.equal($('rows').firstChild.dataset.line, 7);
+  await enterFilter('x');
+  await flush();
+  await enterFilter('');
+  assert.equal(terminalState().follow, true);
+  assert.doesNotMatch($('pageStatus').textContent, /保留|匹配/);
+});
+
+test('noncancelable drop, composition and delayed input after reset cannot search partial text', async t => {
+  const { flush, jobs } = await bufferSearch(t);
+  const field = $('filter');
+  await field.events.drop({ dataTransfer: { getData: () => 'A\nB' }, cancelable: false, preventDefault() {} });
+  await field.events.beforeinput({ data: 'AB', inputType: 'insertFromDrop', cancelable: false, preventDefault() {} });
+  field.value = 'AB';
+  await field.events.input({ data: 'AB', inputType: 'insertFromDrop' });
+  await flush();
+  field.selectionStart = field.selectionEnd = 0;
+  await field.events.compositionstart();
+  field.value = 'AB';
+  await field.events.input({ isComposing: true, inputType: 'insertCompositionText', data: 'AB' });
+  await flush();
+  await field.events.compositionend({ data: '中文' });
+  await flush();
+  assert.deepEqual(jobs, []);
+  resume();
+  field.value = '中文';
+  await field.events.input({ data: '中文' });
+  await flush();
+  assert.deepEqual(jobs, []);
+  await enterFilter('  中文  ');
+  await flush();
+  assert.equal(jobs[0].text, '  中文  ');
+});
+
+test('buffer paging cannot combine a new condition with the previous cursor', async t => {
+  const { flush, jobs } = await bufferSearch(t, () => bufferResult(10, 99));
+  await enterFilter('first');
+  await flush();
+  assert.equal($('newer').disabled, false);
+  $('filter').value = 'second';
+  await $('newer').click();
+  await flush();
+  assert.equal(jobs.length, 1);
+  assert.equal($('newer').disabled, true);
+  assert.doesNotMatch($('pageStatus').textContent, /99/);
+});
+
+test('resuming live updates removes retained totals and both page buttons before the next frame', async t => {
+  const { flush } = await bufferSearch(t, () => bufferResult(10, 99));
+  await $('exclude').click();
+  await enterFilter('first');
+  await flush();
+  assert.equal($('newer').disabled, false);
+  resume();
+  assert.equal($('newer').disabled, true);
+  assert.equal($('older').disabled, true);
+  assert.equal($('pageStatus').textContent, '');
+});
+
+test('a format redraw cannot reenable live history paging after a rejected search', async t => {
+  await bufferSearch(t);
+  mockBufferMode(t);
+  updateFrame({
+    version: 8, epoch: 1, lastId: 200, partial: '', partialHex: '',
+    stats: { rx: 0, tx: 0, memory: 0, lines: 200, evicted: 0, droppedBytes: 0 },
+    lines: bufferResult(200).lines,
+  }, pollRequest());
+  assert.equal($('older').disabled, false);
+  await enterFilter('4\n1');
+  assert.equal($('older').disabled, true);
+  await $('hex').click();
+  assert.equal($('older').disabled, true);
+  assert.equal($('pageStatus').textContent, '');
+});
+
+test('unfiltered history paging survives a format change during the search', async t => {
+  const slow = Promise.withResolvers();
+  const { flush, jobs } = await bufferSearch(t, () => slow.promise);
+  mockBufferMode(t);
+  updateFrame({
+    version: 8, epoch: 1, lastId: 201, partial: '', partialHex: '',
+    stats: { rx: 0, tx: 0, memory: 0, lines: 201, evicted: 0, droppedBytes: 0 },
+    lines: bufferResult(201).lines,
+  }, pollRequest());
+  await $('older').click();
+  await flush();
+  assert.equal(jobs[0].before, 201);
+  await $('case').click();
+  await $('hex').click();
+  slow.resolve(bufferResult(100));
+  await nextTurn();
+  assert.equal($('rows').firstChild.dataset.line, 100);
+});
+
+test('a queued replacement search wins without a stale cursor, then pages within its own limit', async t => {
+  const slow = Promise.withResolvers();
+  const { jobs, flush, terminalState } = await bufferSearch(t, q =>
+    q.text === 'old' ? slow.promise : bufferResult(q.after ? 13 : 12, 20));
+  await enterFilter('old');
+  await flush();
+  await enterFilter('new');
+  await flush();
+  assert.equal(jobs.length, 1);
+  slow.resolve(bufferResult(11, 11));
+  await nextTurn();
+  assert.equal($('rows').firstChild.dataset.line, 12);
+  assert.equal(terminalState().matches, 20);
+  assert.equal(jobs[1].after, undefined);
+  await $('newer').click();
+  await flush();
+  assert.equal($('rows').firstChild.dataset.line, 13);
+  assert.deepEqual([jobs[2].text, jobs[2].after, jobs[2].until], ['new', 12, 30]);
+});
