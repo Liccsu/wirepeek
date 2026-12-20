@@ -542,7 +542,7 @@
     <div class="between"><h2 id="bookmarkHeading">本次书签</h2><button data-close data-icon="x" class="icon" aria-label="关闭"></button></div>
     <p class="hint">按住 Alt 点击日志行，或输入当前页的行号。只保留行号，清空日志或打开文件时清除。</p>
     <form class="row" id="bookmarkForm">
-      <input type="number" id="bookmarkLine" min="1" step="1" placeholder="当前页行号" aria-label="当前页行号" required autofocus>
+      <input id="bookmarkLine" inputmode="numeric" pattern="[0-9]{1,16}" maxlength="18" title="1–9007199254740991，最多 16 位十进制数字" placeholder="当前页行号" aria-label="当前页行号" required autofocus>
       <button class="primary">添加书签</button>
     </form>
     <p class="hint" id="bookmarkMessage" role="status"></p>
