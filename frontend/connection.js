@@ -130,14 +130,26 @@ async function refreshPorts() {
   }
 }
 
-function policyFields() {
+const timers = {};
+// Reconnect changes only the flag. Keep the timers sent to the engine or
+// received from LinkConfig separate from drafts for the next connection.
+let linkTimers;
+function readTimers(useDefaultInterval = false) {
+  return {
+    reconnectMs: useDefaultInterval ? 1500 : timers.reconnectMs.read(),
+    keepAliveSeconds: kind() === 'serial' ? 0 : timers.keepalive.read(),
+    idleTimeoutSeconds: timers.idleTimeout.read(),
+  };
+}
+function policyFields(live = current.state === 'CONNECTED') {
   const server = kind() === 'tcp-server',
     serial = kind() === 'serial';
   $('autoRetry').hidden = server;
   $('intervalLabel').hidden = !server && !$('reconnect').checked;
-  $('reconnectMs').disabled = $('intervalLabel').hidden;
+  $('reconnectMs').disabled = live || $('intervalLabel').hidden;
   $('keepAliveLabel').hidden = serial;
-  $('keepalive').disabled = serial;
+  $('keepalive').disabled = live || serial;
+  $('idleTimeout').disabled = live;
   text(
     'policyHint',
     server
@@ -189,7 +201,7 @@ function fields() {
   document.dispatchEvent(new Event('transport'));
 }
 
-function config() {
+function config(live = current.state === 'CONNECTED') {
   const k = kind(),
     serial = k === 'serial',
     rtt = k === 'rtt',
@@ -199,9 +211,7 @@ function config() {
     receiveEncoding: $('receiveEncoding').value || 'utf-8',
     timedCapture: $('timedCapture').checked,
     reconnect: !server && $('reconnect').checked,
-    reconnectMs: $('reconnectMs').disabled ? 1500 : +$('reconnectMs').value,
-    keepAliveSeconds: serial ? 0 : +$('keepalive').value,
-    idleTimeoutSeconds: +$('idleTimeout').value,
+    ...(live ? linkTimers : readTimers(!server && !$('reconnect').checked)),
   };
   if (serial) {
     const port = $('ports').value === '@manual' ? $('port').value.trim() : $('ports').value;
@@ -270,7 +280,6 @@ export function applyConfig(c) {
     const port = singleEndpoint(c.port);
     $('port').value = port;
     listPorts(port);
-    for (const id of ['dtr', 'rts']) $(id).checked = c[id];
     const baud = typeof c.baud === 'number' || typeof c.baud === 'string' ? String(c.baud) : '';
     const matched = [...$('baudPreset').options].some((o) => o.value === baud);
     $('baudPreset').value = matched ? baud : 'custom';
@@ -278,7 +287,7 @@ export function applyConfig(c) {
     baudFields();
   } else {
     $('address').value = singleEndpoint(c.address);
-    $('keepalive').value = c.keepAliveSeconds;
+    timers.keepalive.load(c.keepAliveSeconds);
     if (c.kind === 'rtt' && c.rtt.backend !== 'socket') {
       const r = c.rtt;
       for (const id of rttInputs(r.backend)) {
@@ -297,9 +306,18 @@ export function applyConfig(c) {
       }
     }
   }
+  timers.reconnectMs.load(c.reconnectMs);
+  timers.idleTimeout.load(c.idleTimeoutSeconds);
+  linkTimers = readTimers();
+  applyPolicy(c);
+}
+// MCP set_reconnect and set_signals never replace the link or its timers.
+export function applyPolicy(c) {
+  if (c.kind !== kind()) return;
+  if (c.kind === 'serial') {
+    for (const id of ['dtr', 'rts']) $(id).checked = c[id];
+  }
   $('reconnect').checked = c.reconnect;
-  $('reconnectMs').value = c.reconnectMs;
-  $('idleTimeout').value = c.idleTimeoutSeconds;
   policyFields();
 }
 function restore(profile) {
@@ -349,7 +367,7 @@ function profiles() {
 }
 
 function linkSummary(s) {
-  const c = config(),
+  const c = config(true),
     fields = [];
   text('activeKind', names[c.kind]);
   text('activeEndpoint', s.endpoint);
@@ -398,6 +416,7 @@ export function connectionStatus(s, recording, changed) {
   }
   if (!submitting && $('linkSettings').disabled !== active) lockTarget(active);
   if (changed || current.state !== s.state || current.peer !== s.peer) {
+    policyFields(live);
     $('linkSettings').hidden = $('options').hidden = live;
     $('activeLink').hidden = !live;
     $('policy').disabled = active && !live;
@@ -520,6 +539,16 @@ function guardConnectionInput(id) {
   resetConnectionInput.set(id, reset);
 }
 function validEndpoint() {
+  if (current.state === 'CONNECTED' && (!linkTimers || Object.values(linkTimers).includes(null))) {
+    report('当前连接的计时设置无效，无法保存方案。');
+    return false;
+  }
+  for (const [id, timer] of Object.entries(timers)) {
+    if ($(id).disabled || timer.read() !== null) continue;
+    $('options').open = true;
+    report($(id).validationMessage);
+    return false;
+  }
   const field = kind() === 'serial' ? ($('ports').value === '@manual' ? $('port') : $('ports')) : $('address');
   if (field.value && !field.value.trim()) report('连接地址或串口名不能全为空白。');
   if (!field.value.trim() || lineBreak.test(field.value)) return false;
@@ -621,6 +650,9 @@ function bindProfileName() {
 }
 
 export function initConnections(startup) {
+  timers.reconnectMs = bindDecimalInput('reconnectMs', '重连间隔', 100, 60000, { onReject: report });
+  timers.keepalive = bindDecimalInput('keepalive', 'TCP 保活', 0, 3600, { onReject: report });
+  timers.idleTimeout = bindDecimalInput('idleTimeout', '接收空闲超时', 0, 86400, { onReject: report });
   for (const [id, min, max] of [['speedKhz', 100, 100000], ['searchSize', 16, 67108864], ['channel', 0, 255]]) {
     // A canceled paste does not bubble an input event to linkSettings.
     rttNumbers[id] = bindDecimalInput(id, rttLabels[id], min, max, {
@@ -704,8 +736,11 @@ export function initConnections(startup) {
     $('connect').disabled = true;
     lockTarget(true);
     try {
-      if (canResume()) await call('ResumeSerial', config(), current.at);
-      else await call('Connect', config());
+      const request = config();
+      const { reconnectMs, keepAliveSeconds, idleTimeoutSeconds } = request;
+      linkTimers = { reconnectMs, keepAliveSeconds, idleTimeoutSeconds };
+      if (canResume()) await call('ResumeSerial', request, current.at);
+      else await call('Connect', request);
       document.dispatchEvent(new Event('connected-request'));
     } finally {
       submitting = false;

@@ -149,9 +149,9 @@
             <label class="switch" id="autoRetry">断线重连<input id="reconnect" type="checkbox" role="switch"></label>
             <details id="options">
               <summary><i data-icon="chevron-right"></i>高级设置</summary>
-              <label id="intervalLabel">重连间隔 (ms)<input id="reconnectMs" type="number" min="100" max="60000" value="1500" required></label>
-              <label id="keepAliveLabel">TCP 保活 (秒)<input id="keepalive" type="number" min="0" max="3600" value="15" required></label>
-              <label>接收空闲超时 (秒)<input id="idleTimeout" type="number" min="0" max="86400" value="0" required></label>
+              <label id="intervalLabel">重连间隔 (ms)<input id="reconnectMs" inputmode="numeric" pattern="[0-9]{1,5}" maxlength="7" title="100–60000，最多 5 位十进制数字" value="1500" required></label>
+              <label id="keepAliveLabel">TCP 保活 (秒)<input id="keepalive" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="6" title="0–3600，最多 4 位十进制数字" value="15" required></label>
+              <label>接收空闲超时 (秒)<input id="idleTimeout" inputmode="numeric" pattern="[0-9]{1,5}" maxlength="7" title="0–86400，最多 5 位十进制数字" value="0" required></label>
               <p class="hint" id="policyHint">设为 0 关闭保活或超时。</p>
             </details>
           </fieldset>

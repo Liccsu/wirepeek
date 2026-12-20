@@ -2,7 +2,7 @@ import { closeLivePlot } from './plot.js';
 import { $, call, click, on, pressed, text } from './ui.js';
 import { resetSendOptions } from './send.js';
 import { panel } from './panels.js';
-import { applyConfig } from './connection.js';
+import { applyConfig, applyPolicy } from './connection.js';
 import { applyView, resetView, resume, terminalState } from './terminal.js';
 import { openCapture } from './captures.js';
 
@@ -101,7 +101,10 @@ export async function syncRemote(remote) {
   if (changed) closeLivePlot();
   if (changed || remote.policy !== policy) {
     const config = await call('LinkConfig');
-    if (config.kind) applyConfig(config);
+    if (config.kind) {
+      if (changed) applyConfig(config);
+      else applyPolicy(config);
+    }
     link = remote.link;
     policy = remote.policy;
     if (changed) {
