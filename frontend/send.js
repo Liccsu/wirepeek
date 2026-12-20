@@ -573,7 +573,7 @@ export function initSend() {
   on('exchangeForm', 'submit', (e) => e.preventDefault());
   on('periodic', 'change', periodFields);
   readTimeout = bindDecimalInput('expectTimeout', '超时', 1, 120000).read;
-  readCount = bindDecimalInput('periodCount', '总次数', 2, 1000, periodFields).read;
+  readCount = bindDecimalInput('periodCount', '总次数', 2, 1000, { update: periodFields }).read;
   readDelay = bindDecimalInput('periodDelay', '间隔', 100, 60000).read;
   on('exchange', 'toggle', () => { if (!$('exchange').open) stopQueries(); });
   click('stopQueries', stopQueries);

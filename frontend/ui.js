@@ -88,7 +88,7 @@ export function guardSingleLine(id, reject, edit) {
   return (next = '') => { pending = next; };
 }
 // Read the complete decimal draft at each action, including after asynchronous validation.
-export function bindDecimalInput(id, label, min, max, update) {
+export function bindDecimalInput(id, label, min, max, { update, onReject } = {}) {
   const lineBreaks = /[\r\n]/;
   const field = $(id), digits = String(max).length;
   const multiline = label + '不能含换行，请重新输入。';
@@ -97,11 +97,11 @@ export function bindDecimalInput(id, label, min, max, update) {
   function read() {
     const value = field.value;
     // Check the original digits before Number can round a fraction to an integer.
-    const n = value.length <= digits && /^[0-9]+$/.test(value) ? Number(value) : 0;
+    const n = value.length <= digits && /^[0-9]+$/.test(value) ? Number(value) : null;
     let error = rejected;
     if (composition) error = '请先完成输入。';
     else if (!error && committed !== undefined && value !== committed) error = label + '输入尚未完成，请重新输入。';
-    else if (!error && (n < min || n > max)) error = `${label}须为 ${min}–${max}，最多 ${digits} 位十进制数字。`;
+    else if (!error && (n === null || n < min || n > max)) error = `${label}须为 ${min}–${max}，最多 ${digits} 位十进制数字。`;
     field.setCustomValidity(error);
     return error ? null : n;
   }
@@ -111,6 +111,7 @@ export function bindDecimalInput(id, label, min, max, update) {
     if (composition) composition.error = message;
     field.value = '';
     update();
+    onReject?.(message);
   }
   const reset = guardSingleLine(id, e => {
     if (e?.isComposing) composition ??= {};
@@ -163,10 +164,10 @@ export function bindDecimalInput(id, label, min, max, update) {
       reset();
       loaded = true;
       composition = committed = undefined;
-      rejected = '';
       // Assigning a string to a single-line input removes CR/LF before the next read.
-      if (lineBreaks.test(value)) return reject(multiline);
-      field.value = value.length <= digits ? value : '';
+      const raw = typeof value === 'number' || typeof value === 'string' ? String(value) : '';
+      rejected = lineBreaks.test(raw) ? multiline : '';
+      field.value = !rejected && raw.length <= digits ? raw : '';
       update();
     },
   };
