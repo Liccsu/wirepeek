@@ -53,6 +53,8 @@ async function mockConnections() {
     querySelectorAll() { return []; }
     setAttribute() {}
     setCustomValidity(message) { this.error = message; }
+    get validity() { return { customError: !!this.error }; }
+    get validationMessage() { return this.error; }
     replaceChildren(...items) { this.options = items; }
     append(el) { this.firstChild ??= el; this.lastChild = el; }
     focus() {}
@@ -385,4 +387,128 @@ test('stored multiline endpoints cannot reappear joined in single-line fields', 
   await new Promise(setImmediate);
   assert.equal(get('port').value, '');
   assert.equal(get('ports').value, '');
+});
+
+const rttConfig = (backend, overrides = {}) => ({
+  kind: 'rtt', address: '127.0.0.1:19021', rtt: {
+    backend, probe: 'jlink', transport: 'swd', speedKhz: 4000, channel: 0,
+    searchAddress: '0x20000000', searchSize: 65536, probeSerial: '987654',
+    executable: 'openocd', interface: 'interface/jlink.cfg', target: 'target/stm32f4x.cfg',
+    ...overrides,
+  },
+});
+
+async function expectBlockedRTT(id) {
+  const { get, configs } = mock;
+  const mark = configs.length;
+  get('connectionForm').reportValidity = () => true;
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  await get('saveProfile').events.click();
+  assert.equal(configs.length, mark, id);
+  assert.ok(!get('profileDialog').open, id);
+}
+
+for (const data of ['123\n456', '\r\n']) {
+  test('multiline probe serial must not select a joined or unspecified probe: ' + JSON.stringify(data), async () => {
+    const { get, configs, connectionStatus } = mock;
+    const { applyConfig } = await import('../frontend/connection.js');
+    connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+    applyConfig(rttConfig('jlink'));
+    const field = get('probeSerial');
+    let prevented = false;
+    await field.events.paste?.({ clipboardData: { getData: () => data }, preventDefault() { prevented = true; } });
+    if (!prevented) field.value = data.replace(/[\r\n]/g, '');
+    await expectBlockedRTT('invalid serial reached the connection interface');
+    const mark = configs.length;
+    field.value = '654321';
+    await field.events.input?.({ data: '654321' });
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    assert.equal(configs.length, mark + 1);
+    assert.equal(configs.at(-1).rtt.probeSerial, '654321');
+  });
+}
+
+test('rejected serial survives backend changes but does not affect socket or intentional edits', async () => {
+  const { get, configs, connectionStatus } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  applyConfig(rttConfig('openocd'));
+  const field = get('probeSerial');
+  get('sendText').value = 'old command';
+  await field.events.drop?.({ dataTransfer: { getData: () => 'A\rB' }, preventDefault() {} });
+  await expectBlockedRTT('openocd');
+  assert.equal(field.value, '');
+  assert.equal(get('sendText').value, '');
+  assert.match(get('noticeText').textContent, /序列号.*换行/);
+  get('rttBackend').value = 'socket';
+  await get('rttBackend').events.change();
+  get('address').value = '127.0.0.1:19022';
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  assert.deepEqual(configs.at(-1).rtt, { backend: 'socket' });
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  get('speedKhz').value = '4000'; // Markup default for the inactive direct backend.
+  get('rttBackend').value = 'jlink';
+  await get('rttBackend').events.change();
+  get('address').value = '127.0.0.1:19021';
+  await expectBlockedRTT('jlink');
+  field.value = 'AB';
+  await field.events.input({ data: 'AB' });
+  field.value = '';
+  await field.events.input({ inputType: 'deleteContentBackward', data: null });
+  await get('saveProfile').events.click();
+  assert.ok(get('profileDialog').open);
+  get('profileDialog').close();
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  assert.equal(configs.at(-1).rtt.probeSerial, '');
+});
+
+test('noncancelable input, invalid stored serial and clean profile replacement', async () => {
+  const { get, configs, connectionStatus } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  applyConfig(rttConfig('openocd'));
+  const field = get('probeSerial');
+  await field.events.beforeinput?.({ data: '12\n3', cancelable: false, preventDefault() {} });
+  field.value = '123';
+  await field.events.input?.({ data: '123' });
+  await expectBlockedRTT('noncancelable');
+  assert.equal(field.value, '');
+  applyConfig(rttConfig('openocd', { probeSerial: '12\n3' }));
+  assert.equal(field.value, '');
+  await expectBlockedRTT('stored');
+  applyConfig(rttConfig('openocd', { probeSerial: 'SN-34' }));
+  await get('connectionForm').events.submit({ preventDefault() {} });
+  assert.equal(configs.at(-1).rtt.probeSerial, 'SN-34');
+});
+
+test('multiline RTT search, channel, speed and external OpenOCD settings never reach connect or save', async () => {
+  const { get, connectionStatus } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  for (const id of ['openocd', 'interface', 'target', 'searchAddress', 'searchSize', 'channel', 'speedKhz']) {
+    const backend = id === 'speedKhz' ? 'jlink' : 'openocd';
+    applyConfig(rttConfig(backend));
+    const field = get(id);
+    const data = '1\n2';
+    await field.events.paste?.({ clipboardData: { getData: () => data }, preventDefault() {} });
+    await expectBlockedRTT(id);
+    assert.equal(field.value, '', id);
+    applyConfig(rttConfig(backend, { [id === 'openocd' ? 'executable' : id]: data }));
+    assert.equal(field.value, '', id);
+    await expectBlockedRTT(id);
+  }
+});
+
+test('uncancelable drop cannot be reclassified as a new edit by a sanitized beforeinput', async () => {
+  const { get, connectionStatus } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+  applyConfig(rttConfig('jlink'));
+  const field = get('probeSerial');
+  await field.events.drop({ dataTransfer: { getData: () => 'A\nB' }, cancelable: false, preventDefault() {} });
+  await field.events.beforeinput({ inputType: 'insertFromDrop', data: 'AB', cancelable: false, preventDefault() {} });
+  field.value = 'AB';
+  await field.events.input({ inputType: 'insertFromDrop', data: 'AB' });
+  await expectBlockedRTT('sanitized drop');
+  assert.equal(field.value, '');
 });
