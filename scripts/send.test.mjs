@@ -257,6 +257,7 @@ async function beginSeries() {
   get('exchange').open = true;
   get('periodic').checked = true;
   await get('periodic').events.change();
+  get('expectTimeout').value = '1000';
   get('periodCount').value = '3';
   get('periodDelay').value = '100';
   get('expectText').value = '^READY$';
@@ -1028,4 +1029,333 @@ test('a CRC commit whose value is still missing never selects the empty end defa
   await field.events.input({ data: '9' });
   await submitCRC();
   assert.match(get('crcButton').title, /\[0, 9\)/);
+});
+
+async function editNumber(id, value) {
+  const field = get(id);
+  await field.events.beforeinput?.({ inputType: 'insertText', data: value, preventDefault() {} });
+  field.value = value;
+  await field.events.input?.({ inputType: 'insertText', data: value });
+}
+
+async function queryPreview(periodic = true) {
+  const { resetSendOptions } = await import('../frontend/send.js');
+  resetSendOptions();
+  const n = await beginSeries();
+  await editNumber('periodCount', '2');
+  await editNumber('periodDelay', '100');
+  await editNumber('expectTimeout', '500');
+  get('periodic').checked = periodic;
+  await get('periodic').events.change();
+  result = success;
+  return n;
+}
+
+async function insertNumber(id, source, data) {
+  const field = get(id);
+  let prevented = false;
+  const transfer = { getData: () => data };
+  await field.events[source]?.({ clipboardData: transfer, dataTransfer: transfer, data,
+    preventDefault() { prevented = true; } });
+  if (!prevented) {
+    field.value = data.replace(/[\r\n]/g, '');
+    await field.events.input?.({ data: field.value });
+  }
+}
+
+test('pasting three multiline numbers must not issue 23 queries at 100 ms with a 120 ms timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const n = await queryPreview();
+  await insertNumber('periodCount', 'paste', '2\n3');
+  await insertNumber('periodDelay', 'paste', '10\r\n0');
+  await insertNumber('expectTimeout', 'paste', '1\r20');
+  const run = get('exchangeButton').events.click();
+  await turn();
+  for (let i = 0; i < 22; i++) {
+    t.mock.timers.tick(100);
+    await turn();
+  }
+  await run;
+  assert.deepEqual(calls.slice(n).map(([, req]) => req.timeoutMs), []);
+});
+
+test('each multiline query field blocks writes independently until explicitly edited', async () => {
+  for (const [id, data] of [['periodCount', '2\n3'], ['periodDelay', '10\r0'], ['expectTimeout', '1\r\n20']]) {
+    for (const source of ['paste', 'drop', 'beforeinput']) {
+      const n = await queryPreview();
+      await insertNumber(id, source, data);
+      result = null;
+      await get('exchangeButton').events.click();
+      assert.equal(calls.length, n, id + ' ' + source);
+      assert.match(get(id).error, /换行/);
+      assert.equal(get(id).value, '');
+      await editNumber(id, data.replace(/[\r\n]/g, ''));
+      await get('exchangeButton').events.click();
+      assert.equal(calls.length, n + 1);
+    }
+  }
+});
+
+test('single requests and step validation reject a multiline timeout even across previews', async () => {
+  for (const action of ['addStep', 'exchangeButton']) {
+    await queryPreview(false);
+    await insertNumber('expectTimeout', 'paste', '1\r20');
+    get('previewDialog').close();
+    result = { bytes: 8, hex: '73 74 61 74 75 73 0D 0A' };
+    await size.events.click();
+    get('exchange').open = true;
+    const n = calls.length;
+    result = success;
+    await get(action).events.click();
+    assert.equal(calls.length, n, action);
+    await editNumber('expectTimeout', '120');
+    await get(action).events.click();
+    assert.equal(calls.length, n + 1);
+    assert.equal(calls.at(-1)[1].timeoutMs, 120);
+    await get('clearSteps').events.click();
+  }
+});
+
+test('query numbers require decimal digits in range before numeric conversion or IPC', async () => {
+  for (const [id, inputs] of [
+    ['periodCount', ['2.0000000000000001', '2e1', '0x10', ' 2', '０２']],
+    ['periodDelay', ['100.000000000000001', '1e2', '+100', '100\t']],
+    ['expectTimeout', ['1.0000000000000001', '1e2', '0', '120001', '', 'NaN', '-1', '1\n2']]
+  ]) {
+    for (const value of inputs) {
+      const n = await queryPreview(id !== 'expectTimeout');
+      get(id).value = value;
+      result = null;
+      await get('addStep').events.click();
+      await get('exchangeButton').events.click();
+      assert.equal(calls.length, n, id + ' ' + value);
+    }
+  }
+});
+
+test('a late step check rejects a changed timeout even if Number rounds to the original value', async () => {
+  await queryPreview(false);
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const add = get('addStep').events.click();
+  assert.equal(calls.at(-1)[0], 'Terminal.ValidateExchange');
+  get('expectTimeout').value = '500.000000000000001';
+  pending.resolve();
+  await add;
+  assert.equal(get('stepList').textContent, '');
+  assert.equal(get('runSteps').disabled, true);
+});
+
+test('period settings are ignored for single requests but remain rejected on switching back', async () => {
+  const n = await queryPreview();
+  await insertNumber('periodCount', 'drop', '2\r3');
+  await insertNumber('periodDelay', 'paste', '10\n0');
+  const toggle = async enabled => {
+    get('periodic').checked = enabled;
+    await get('periodic').events.change();
+  };
+  await toggle(false);
+  await get('addStep').events.click();
+  assert.equal(calls.at(-1)[0], 'Terminal.ValidateExchange');
+  await toggle(true);
+  assert.doesNotMatch(get('exchangeButton').textContent, /23/);
+  result = null;
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, n + 1);
+  await toggle(false);
+  await insertNumber('expectTimeout', 'paste', '50\n0');
+  await get('runSteps').events.click();
+  assert.equal(calls.length, n + 2);
+  assert.equal(calls.at(-1)[0], 'Terminal.Exchange');
+  assert.equal(calls.at(-1)[1].timeoutMs, 500);
+});
+
+test('noncancelable numeric transfers block even a sanitized native continuation', async () => {
+  const n = await queryPreview(false);
+  const field = get('expectTimeout');
+  const raw = { dataTransfer: { getData: () => '1\n20' }, cancelable: false, preventDefault() {} };
+  await field.events.drop(raw);
+  await field.events.beforeinput({ data: '120', inputType: 'insertFromDrop', cancelable: false, preventDefault() {} });
+  field.value = '120';
+  await field.events.input({ data: '120', inputType: 'insertFromDrop' });
+  await get('addStep').events.click();
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, n);
+  assert.match(field.error, /换行/);
+  await field.events.beforeinput(raw);
+  // No input followed the rejected edit. A new beforeinput starts a separate attempt.
+  await editNumber('expectTimeout', '1');
+  await get('exchangeButton').events.click();
+  assert.equal(calls.at(-1)[1].timeoutMs, 1);
+});
+
+test('a composing or rejected timeout cannot stage an old value or a sanitized IME result', async () => {
+  const n = await queryPreview(false);
+  const field = get('expectTimeout');
+  await field.events.compositionstart();
+  await get('addStep').events.click();
+  field.value = '120';
+  await field.events.compositionend({ data: '1\r20' });
+  field.value = '120';
+  await field.events.input({ data: '120', inputType: 'insertFromComposition' });
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '' });
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, n);
+  field.value = '300';
+  await field.events.input({ data: '300', isComposing: true });
+  await get('addStep').events.click();
+  assert.equal(calls.length, n);
+  await field.events.compositionend({ data: '300' });
+  await get('addStep').events.click();
+  assert.equal(calls.at(-1)[1].timeoutMs, 300);
+});
+
+test('compositionend before the DOM commit cannot send with the old period count', async () => {
+  const n = await queryPreview();
+  const field = get('periodCount');
+  field.selectionStart = 1;
+  field.selectionEnd = 1;
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '2' });
+  result = null;
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, n);
+  field.value = '22';
+  await field.events.input({ data: '2', inputType: 'insertFromComposition' });
+  assert.match(get('exchangeButton').textContent, /× 22/);
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, n + 1);
+  delete field.selectionStart;
+  delete field.selectionEnd;
+});
+
+test('numeric fields preserve extra space to recognize clipping and reject overlong zero prefixes', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  for (const [id, exact] of [['periodCount', '1000'], ['periodDelay', '60000'], ['expectTimeout', '120000']]) {
+    const tag = html.match(new RegExp('<input[^>]+id="' + id + '"[^>]+>'))[0];
+    assert.doesNotMatch(tag, /type="number"/);
+    const cap = Number(tag.match(/maxlength="(\d+)"/)?.[1]);
+    assert.equal(cap, exact.length + 2);
+    const n = await queryPreview();
+    result = null;
+    for (const raw of [exact + '😀', '0' + exact, exact + '0000000000']) {
+      await editNumber(id, raw.slice(0, cap).replace(/[\ud800-\udbff]$/, ''));
+      await get('exchangeButton').events.click();
+      assert.equal(calls.length, n, id);
+    }
+    await editNumber(id, exact);
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, n + 1, id);
+  }
+});
+
+test('valid zero-padded settings use the displayed count, interval and timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const n = await queryPreview();
+  await editNumber('periodCount', '0002');
+  await editNumber('periodDelay', '60000');
+  await editNumber('expectTimeout', '120000');
+  assert.match(get('exchangeButton').textContent, /× 2$/);
+  const run = get('exchangeButton').events.click();
+  await turn();
+  t.mock.timers.tick(59999);
+  await turn();
+  assert.equal(calls.length, n + 1);
+  t.mock.timers.tick(1);
+  await run;
+  assert.deepEqual(calls.slice(n).map(([, req]) => req.timeoutMs), [120000, 120000]);
+});
+
+test('trailing IME events cannot confirm a stale or partial timeout', async () => {
+  const field = get('expectTimeout');
+  for (const stale of ['500', '23']) {
+    const n = await queryPreview(false);
+    field.selectionStart = 0;
+    field.selectionEnd = 3;
+    await field.events.compositionstart();
+    await field.events.compositionend({ data: '230' });
+    const event = { inputType: 'insertFromComposition', data: '230', isComposing: false };
+    await field.events.beforeinput(event);
+    field.value = stale;
+    await field.events.input(event);
+    await get('addStep').events.click();
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, n);
+    if (stale === '500') {
+      field.value = '230';
+      await field.events.input(event);
+    } else await editNumber('expectTimeout', '42');
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, n + 1);
+    assert.equal(calls.at(-1)[1].timeoutMs, stale === '500' ? 230 : 42);
+  }
+  delete field.selectionStart;
+  delete field.selectionEnd;
+});
+
+test('canceled IME input can retain the original timeout but not an intermediate number', async () => {
+  for (const restore of [false, true]) {
+    const n = await queryPreview(false);
+    const field = get('expectTimeout');
+    await field.events.compositionstart();
+    field.value = '23';
+    await field.events.input({ data: '23', isComposing: true });
+    if (restore) field.value = '500';
+    await field.events.compositionend({ data: '' });
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, n + Number(restore));
+    if (restore) assert.equal(calls.at(-1)[1].timeoutMs, 500);
+  }
+});
+
+test('input-only transfers cannot conceal a newline behind visible timeout digits', async () => {
+  const n = await queryPreview(false);
+  const field = get('expectTimeout');
+  field.value = '120';
+  await field.events.input({ inputType: 'insertFromDrop', data: '120',
+    dataTransfer: { getData: () => '1\n20' } });
+  await get('addStep').events.click();
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, n);
+  assert.match(field.error, /换行/);
+});
+
+test('an interrupted composition stays blocked across previews until a separate edit', async () => {
+  for (const trailing of [false, true]) {
+    await queryPreview(false);
+    const field = get('expectTimeout');
+    await field.events.compositionstart();
+    field.value = '23';
+    if (trailing) await field.events.compositionend({ data: '23' });
+    await field.events.input({ data: '23', isComposing: true, inputType: 'insertCompositionText' });
+    get('previewDialog').close();
+    result = { bytes: 8, hex: '73 74 61 74 75 73 0D 0A' };
+    await size.events.click();
+    get('exchange').open = true;
+    const n = calls.length;
+    result = success;
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, n);
+    await editNumber('expectTimeout', '240');
+    await get('exchangeButton').events.click();
+    assert.equal(calls.length, n + 1);
+    assert.equal(calls.at(-1)[1].timeoutMs, 240);
+  }
+});
+
+test('a late composition input cannot replace a canceled timeout after restoration', async () => {
+  const n = await queryPreview(false);
+  const field = get('expectTimeout');
+  await field.events.compositionstart();
+  await field.events.compositionend({ data: '' });
+  field.value = '230';
+  await field.events.input({ inputType: 'insertFromComposition', data: '230' });
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, n);
+  await editNumber('expectTimeout', '230');
+  await get('exchangeButton').events.click();
+  assert.equal(calls.length, n + 1);
+  assert.equal(calls.at(-1)[1].timeoutMs, 230);
 });
