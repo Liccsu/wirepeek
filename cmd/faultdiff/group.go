@@ -25,11 +25,16 @@ type groupReport struct {
 	Singletons   []int         `json:"singletons"`
 	Insufficient []int         `json:"insufficient"`
 	Reviews      []groupReview `json:"reviews"`
+
+	Disagreements [][2]int        `json:"reviewDisagreements"`
+	Conflicts     [][]int         `json:"reviewConflicts"`
+	Applied       *appliedReviews `json:"appliedReviews,omitempty"`
 }
 
 func runGroup(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("faultdiff group", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	apply := flags.Bool("apply-reviews", false, "")
 	var paths []string
 	flags.Func("review", "", func(path string) error {
 		if path == "" || len(paths) >= maxCases*(maxCases-1)/2 {
@@ -39,7 +44,10 @@ func runGroup(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	})
 	if flags.Parse(args) != nil || flags.NArg() < 4 || flags.NArg() > 2*maxCases || flags.NArg()%2 != 0 {
-		return errors.New("用法 faultdiff group [-review note.json]... -- a.json a.elf b.json b.axf ...（2 至 16 对）")
+		return errors.New("用法 faultdiff group [-review note.json]... [-apply-reviews] -- a.json a.elf b.json b.axf ...（2 至 16 对）")
+	}
+	if *apply && len(paths) == 0 {
+		return errors.New("-apply-reviews 至少需要一份 -review 复核记录")
 	}
 	var report groupReport
 	positions := make(map[reviewKey]int)
@@ -63,8 +71,7 @@ func runGroup(ctx context.Context, args []string, out io.Writer) error {
 	}
 	report.classify()
 
-	// Preserve each direct decision, including disagreements with automatic
-	// candidates. Never infer a third decision via a shared endpoint.
+	// Keep direct decisions in input order, separate from derived groups.
 	report.Reviews = []groupReview{}
 	reviewed := make(map[[2]int]bool)
 	for i, path := range paths {
@@ -80,6 +87,7 @@ func runGroup(ctx context.Context, args []string, out io.Writer) error {
 		reviewed[pair] = true
 		report.Reviews = append(report.Reviews, groupReview{a, b, r.Decision})
 	}
+	report.resolveReviews(*apply)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
