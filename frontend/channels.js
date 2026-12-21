@@ -251,10 +251,12 @@ export function initChannels() {
   async function poll() {
     if (!dialog.open || polling) return;
     polling = true;
-    const request = epoch;
+    // Cancel and re-arm can keep both the same tab and the same next ID.
+    // Only the exact wait that issued this poll may consume its result.
+    const request = epoch, wait = armed;
     try {
       const r = await call('PollChannels', selected, frames.get('main')?.version ?? 0, frames.get('extra')?.version ?? 0);
-      if (request !== epoch || !dialog.open || r.id !== selected) return;
+      if (request !== epoch || !dialog.open || r.id !== selected || wait !== armed) return;
       const peer = r.secondary;
       target(selected && peer?.status.state === 'CONNECTED' ? peer.connectionId || 0 : 0);
       text('channelError', '');
@@ -263,8 +265,10 @@ export function initChannels() {
       await observe();
     } catch (e) {
       if (request === epoch && dialog.open) {
-        if (armed) text('channelActionError', '刷新失败，联合等待已取消，请重新选择触发通道');
-        armed = null;
+        if (armed && wait === armed) {
+          text('channelActionError', '刷新失败，联合等待已取消，请重新选择触发通道');
+          armed = null;
+        }
         target(0);
         controls();
         text('channelError', '分栏刷新失败 · ' + e.message);
