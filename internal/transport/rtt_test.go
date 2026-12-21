@@ -2,13 +2,16 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -71,7 +74,17 @@ func TestMain(m *testing.M) {
 		if _, err = c.Read(command[:]); err != nil {
 			os.Exit(6)
 		}
+		if command[0] == 'k' {
+			// End just the TCP stream. The backend must be stopped by Close.
+			c.Close()
+			l.Accept()
+			os.Exit(8)
+		}
 		fmt.Fprintln(os.Stderr, "Error: target reset; probe disconnected")
+		if command[0] == 'n' {
+			// Leave the socket to the OS so EOF follows the start of process exit.
+			os.Exit(7)
+		}
 		c.Close()
 		l.Close()
 		os.Exit(7)
@@ -79,6 +92,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 func TestManagedRTTProcess(t *testing.T) {
+	for _, mode := range []string{"exited", "draining", "live", "natural"} {
+		t.Run(mode, func(t *testing.T) { testManagedRTT(t, mode) })
+	}
+}
+
+func testManagedRTT(t *testing.T, mode string) {
+	drain := mode == "draining"
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +116,16 @@ func TestManagedRTTProcess(t *testing.T) {
 	defer cancel()
 	status := make(chan Status, 16)
 	c := Config{Kind: "rtt", Address: address, ReconnectMS: 100, RTT: RTTConfig{Backend: RTTBackendOpenOCD, Executable: exe, Interface: "interface/jlink.cfg", Target: "target/stm32f4x.cfg", SearchAddress: "0x20000000", SearchSize: 65536, Channel: 2}}
+	release := make(chan struct{})
 	link, err := Open(ctx, c, func(s Status) {
+		if drain && strings.Contains(s.Target, "probe disconnected") {
+			// Hold cmd.Wait in its diagnostic copy until Close starts.
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+
 		select {
 		case status <- s:
 		default:
@@ -106,8 +135,25 @@ func TestManagedRTTProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer link.Close()
-	buf := make([]byte, 64)
-	n, err := link.Read(buf)
+	r := link.(*rttLink)
+	wait := func() {
+		select {
+		case <-r.process.done:
+		case <-ctx.Done():
+			t.Fatal("OpenOCD helper did not exit")
+		}
+	}
+	if drain {
+		stop := r.cancel
+		r.cancel = func() {
+			defer stop()
+			close(release)
+			// Model cancellation losing to an already exited process.
+			wait()
+		}
+	}
+	buf := make([]byte, len("RTT channel 2\n"))
+	n, err := io.ReadFull(link, buf)
 	if err != nil || string(buf[:n]) != "RTT channel 2\n" {
 		t.Fatalf("RTT read %s %v", buf[:n], err)
 	}
@@ -119,11 +165,101 @@ func TestManagedRTTProcess(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("diagnostics missing")
 	}
-	if _, err = link.Write([]byte{'x'}); err != nil {
+	command := byte('x')
+	if mode == "natural" {
+		command = 'n'
+	}
+	if mode == "live" {
+		command = 'k'
+	}
+	if _, err = link.Write([]byte{command}); err != nil {
 		t.Fatal(err)
 	}
+	if mode == "exited" {
+		wait()
+	}
 	_, err = link.Read(buf)
-	if err == nil || !strings.Contains(err.Error(), "exit status 7") {
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("missing EOF: %v", err)
+	}
+	var exit *exec.ExitError
+	if mode == "live" {
+		if errors.As(err, &exit) {
+			t.Fatalf("unexpected backend exit: %v", err)
+		}
+		if err := link.Close(); err != nil || !r.process.stopped() {
+			t.Fatalf("expected intentional termination: close=%v process=%v", err, r.process.err)
+		}
+		return
+	}
+	if drain || mode == "natural" {
+		if drain && errors.As(err, &exit) {
+			t.Fatalf("premature exit: %v", err)
+		}
+		err = errors.Join(err, link.Close())
+	}
+	if !errors.As(err, &exit) || exit.ExitCode() != 7 || strings.Count(err.Error(), "exit status 7") != 1 ||
+		!strings.Contains(err.Error(), "Error: target reset; probe disconnected") {
 		t.Fatalf("probe exit not surfaced: %v", err)
+	}
+	if strings.Count(err.Error(), "probe disconnected") != 1 {
+		t.Fatalf("replayed diagnostic: %v", err)
+	}
+	if (&backendProcess{killSent: true, err: exit}).stopped() {
+		t.Fatal("Kill raced exit 7")
+	}
+}
+
+func TestRTTExitWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, peer := net.Pipe()
+		defer c.Close()
+		p := &backendProcess{done: make(chan struct{})}
+		r := &rttLink{Link: c, process: p, diag: &diagnosticWriter{}}
+		start := time.Now()
+		go func() { peer.Write([]byte{'x'}); peer.Close() }()
+		var b [1]byte
+		if n, err := r.Read(b[:]); err != nil || n != 1 || b[0] != 'x' || time.Since(start) != 0 {
+			t.Fatalf("data read: %d %q %v at %v", n, b, err, time.Since(start))
+		}
+		failure := errors.New("backend failure")
+		time.AfterFunc(50*time.Millisecond, func() { p.err = failure; close(p.done) })
+		if _, err := r.Read(b[:]); !errors.Is(err, io.EOF) || !errors.Is(err, failure) || time.Since(start) != 50*time.Millisecond {
+			t.Fatalf("exit inside window: %v at %v", err, time.Since(start))
+		}
+	})
+}
+
+func TestRTTLateDiagnostic(t *testing.T) {
+	for _, tc := range []struct{ name, early, late, want string }{
+		{"append", "early\n", "Error: late diagnostic\n", "Error: late diagnostic\n"},
+		{"rollover", strings.Repeat("e", 8192), "Error: new\n", "Error: new\n"},
+		{"repeated", strings.Repeat("e", 8192), "e", "e"},
+		{"bounded", "early\n", strings.Repeat("e", 10000), strings.Repeat("e", 8192)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, peer := net.Pipe()
+				peer.Close()
+				failure := errors.New("late backend failure")
+				p := &backendProcess{done: make(chan struct{})}
+				diag := &diagnosticWriter{tail: tc.early, report: func(Status) {}}
+				r := &rttLink{Link: c, process: p, diag: diag, cancel: func() {
+					io.WriteString(diag, tc.late)
+					p.err = failure
+					close(p.done)
+				}}
+				start := time.Now()
+				_, err := r.Read(make([]byte, 1))
+				if time.Since(start) != 100*time.Millisecond || !errors.Is(err, io.EOF) || errors.Is(err, failure) || !strings.Contains(err.Error(), tc.early) {
+					t.Fatalf("EOF before exit: %v at %v", err, time.Since(start))
+				}
+				for range 2 {
+					if err := r.Close(); !errors.Is(err, failure) || err.Error() != "OpenOCD exited: late backend failure\nRTT late diagnostics: "+tc.want {
+						t.Fatalf("missing final evidence: %v", err)
+					}
+				}
+			})
+		})
 	}
 }
