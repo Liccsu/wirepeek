@@ -51,3 +51,31 @@ func TestBuildIDMalformed(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentityWithoutSymbols(t *testing.T) {
+	b := buildImage(t)
+	path := filepath.Join(t.TempDir(), "target.axf")
+	// Remove the symbol table without changing the separate note.
+	sections, _, err := imageSections(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := int(binary.LittleEndian.Uint32(b[32:]))
+	for i, section := range sections {
+		if section.Type == uint32(elf.SHT_SYMTAB) {
+			binary.LittleEndian.PutUint32(b[start+40*i+4:], 0)
+		}
+	}
+	var last Result
+	for _, prefix := range []byte{1, 0xab} {
+		b[464] = prefix
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := FileIdentity(t.Context(), path)
+		if err != nil || len(got.BuildID) != 40 || got.BuildID == last.BuildID || got.SHA256 == last.SHA256 || len(got.Matches) != 0 {
+			t.Fatal(got, err)
+		}
+		last = got
+	}
+}

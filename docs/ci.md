@@ -14,6 +14,8 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 其中 `test_faultdiff_cli.py` 在临时目录内通过 MCP 导入三份日志并导出完整快照。仅核对导出和原始 HEX 时可运行 `python -B -m unittest discover -s scripts -p 'test_faultdiff_cli.py' -k test_export -v`。完整测试还需要仓库指定版本的 Go，在临时目录生成 faultdiff，核对人工拆分矛盾、替换复核记录后的结果和固件指纹变化。同一测试还用带冲突的分组报告按编号回查第 1、3 份档案，核对触发前事件的原始字节摘要、独有行及共同事件顺序，检查交换文件、仅改快照空白或固件填充时标准输出为空。设置了 `WIREPEEK_EXE` 后，构建失败会让整套测试失败。CI 继续运行完整测试，不上传快照、合成固件、复核记录或测试用 faultdiff。
 
+[离线目标核对](../README.md#离线核对设备和固件)可用 `go test ./cmd/faultdiff ./internal/firmware -run 'TestTarget|TestIdentityWithoutSymbols'` 复跑。设置 `WIREPEEK_EXE` 后用 `python -B -m unittest discover -s scripts -p 'test_faultdiff_cli.py' -k TargetCLI -v` 从两次无 PC 的 MCP 导出开始，核对 RX、设备标识、固件换版与 Build ID 缺失。单独运行 `-k test_export_without_pc` 只验导出，完整命令行测试须用 Go 在临时目录编译 faultdiff。使用合成 ELF，不接设备。
+
 多步计划可在源码目录设置 `WIREPEEK_EXE` 后用 `python -B -m unittest discover -s scripts -p 'test_mcp_plan.py' -v` 单独复跑。检查整份计划预检、16 步上限、字面量匹配、超时即停、迟到回包、意外额外写入及报告冲突。三平台使用同一套回环断言。非普通文件检查在 Windows 覆盖目录，在 Unix 另测符号链接及 FIFO。计划和证据只留在临时目录。
 
 用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -v` 核对离线多步证据。设置 `WIREPEEK_EXE` 后另用实际回环生成通过、迟到回复及立即回复不匹配三种报告。离线反例覆盖替换计划、缺记录、改一个字节、重复写入、超时后继续发送、伪造行号与重算摘要。

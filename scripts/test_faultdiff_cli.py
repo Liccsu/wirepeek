@@ -165,3 +165,67 @@ class FaultDiffCLI(unittest.TestCase):
         cli(*lookup[:-1], changed, reject=True, message="指纹")
         for path, expected in original.items():
             self.assertEqual(digest(path), expected)
+
+
+@unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "set WIREPEEK_EXE to a local build")
+class TargetCLI(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        call, self.root = stack.enter_context(client(Path(os.environ["WIREPEEK_EXE"]).resolve(strict=True)))
+        self.inputs = []
+        for index, build in enumerate((b"abcdefgh", b"newbuild")):
+            trigger = f"HardFault DEVICE_ID=ABCD1234 GNU_BUILD_ID={build.hex().upper()}\r\n".encode()
+            raw = b"\x00\xff\n" + b"boot\n" * 99 + trigger + b"ok\n" * 30
+            log = self.root / f"private{index}.raw"
+            log.write_bytes(raw)
+            snapshot = log.with_suffix(".json")
+            firmware = log.with_suffix(".elf")
+            firmware.write_bytes(thumb_image(0x1000, build))
+            baseline = call("list_captures")["lastId"]
+            call("open_log", name=log.name, replace=True)
+            hit = call("wait_for_capture", afterId=baseline, requireComplete=True)
+            call("export_capture", id=hit["id"], name=snapshot.name)
+            lines = json.loads(snapshot.read_bytes())["lines"]
+            self.assertEqual(lines[100]["hex"], trigger.hex())
+            self.assertEqual("".join(line["hex"] for line in lines), raw.hex())
+            self.inputs.append((snapshot, log, firmware))
+
+    def test_export_without_pc(self):
+        self.assertNotEqual(digest(self.inputs[0][2]), digest(self.inputs[1][2]))
+
+    def test_check_target(self):
+        exe = self.root / ("faultdiff.exe" if os.name == "nt" else "faultdiff")
+        subprocess.run(["go", "build", "-o", exe, "./cmd/faultdiff"],
+                       cwd=Path(__file__).resolve().parents[1], check=True, timeout=180)
+
+        def check(files, outcome, device="abcd1234"):
+            before = [digest(path) for path in files]
+            proc = subprocess.run([exe, "check-target", "-device-id", device, "--", *files],
+                                  cwd=self.root, capture_output=True, timeout=40)
+            self.assertEqual(proc.returncode, 0 if outcome == "consistent" else 1, proc.stderr)
+            for secret in (b"private", b"abcd1234", b"hardfault", b"gnu_build_id"):
+                self.assertNotIn(secret, (proc.stdout + proc.stderr).lower())
+            result = json.loads(proc.stdout)
+            self.assertEqual(result["outcome"], outcome)
+            self.assertIs(result["authenticated"], False)
+            self.assertEqual([result[k] for k in ("snapshotSha256", "rxSha256", "firmwareSha256")], before)
+            self.assertEqual([digest(path) for path in files], before)
+            return result
+
+        a, b = self.inputs
+        for files in self.inputs:
+            report = check(files, "consistent")
+            for key in ("deviceIdComparison", "rxComparison", "buildIdComparison"):
+                self.assertEqual(report[key], "equal")
+        self.assertEqual(check(a, "conflict", "1234abcd")["deviceIdComparison"], "different")
+        self.assertEqual(check((*a[:2], b[2]), "conflict")["buildIdComparison"], "different")
+        self.assertEqual(check((a[0], b[1], a[2]), "conflict")["rxComparison"], "different")
+        self.assertEqual(check((a[0], a[1], self.without_id(a[2])), "insufficient")["buildIdComparison"], "unknown")
+
+    def without_id(self, image):
+        output = self.root / "stripped.elf"
+        data = bytearray(image.read_bytes())
+        data[416:424] = bytes(8)
+        output.write_bytes(data)
+        return output
