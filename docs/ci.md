@@ -61,6 +61,8 @@ node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 
 用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -k archive -v` 复跑多步失败归档和回读。检查拒绝覆盖、路径别名、写入失败、空与缺失、部分记录容量上限、伪造完整性、清单字段、重算摘要后的错误字节、重复成员、压缩或超限输入、本地头与目录不一致和命令行输出。设置 `WIREPEEK_EXE` 后运行完整 Python 套件，还会回读迟到、立即不匹配和额外写入的实际回环失败包，确认通过报告不能归档。测试包只留在临时目录。固定回环包的核验与比较仍在 `test_verify_evidence.py` 单独复跑。
 
+多步失败包比较可用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -k test_compare_plan_archives -v` 单跑。检查首步变化、仅失败阶段变化、计划空白变动、不完整与损坏包顺序互换、命令行输出和原包不变。此项使用合成记录，无需启动程序。
+
 ## 正式版本
 
 1. 在 `dev` 完成验证和审阅，确认硬件与桌面验收记录。将 `mygo.json` 中版本更新为三段式数字。

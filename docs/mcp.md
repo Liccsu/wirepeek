@@ -147,6 +147,18 @@ python -B scripts/verify_plan_archive.py failure.zip
 
 脚本只接受 `wirepeek.plan-archive.v1` 的未压缩 ZIP，按上节各成员上限读取，另给清单 64 KiB、ZIP 结构 1 KiB。它在内存中核对成员、长度和摘要，要求报告的 `artifacts` 已清空。完整报告按计划重建收发字节，逐一对照包中实际存在的方向。部分报告只核对相应方向的 `partial` 摘要，空文件仍须核对。脚本重新计算完整性并与清单对照，不解压到磁盘、不执行计划、不访问包内路径，不输出原始内容。核验不能证明证据来源或设备身份。固定回环的 `evidence.zip` 仍用 [verify_evidence.py](../scripts/verify_evidence.py)。
 
+### 比较两个多步回环失败包
+
+```sh
+python -B scripts/verify_plan_archive.py old/failure.zip --compare new/failure.zip
+```
+
+第一个包是基线。脚本分别在内存中核验两份失败包。任一包无效返回 2 和 `invalid_evidence`，另一包不完整也不会掩盖矛盾。两包均有效时退出码为 1，依次按以下条件判断。
+
+- 任一包证据不足，只返回 `insufficient`。
+- 两包完整但计划原始字节摘要不同，只返回 `different_plan`。
+- 两包完整且计划相同，返回 `both_failed` 以及下节的 `sameExecutable`、`firstChangedStep`、`stages`。例如仅失败阶段改变时，步骤差异为 `null`。两次都失败不代表发生回归，也不表示故障原因相同。
+
 ### 比较两次多步回环
 
 在源码目录运行 [compare_plans.py](../scripts/compare_plans.py)。前四个文件是基线，后四个是待核对记录。每组依次提供原计划、报告、对端实收、WirePeek 录制。两个版本使用同一份计划时，可以重复指定这个计划文件。

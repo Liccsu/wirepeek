@@ -10,7 +10,11 @@ from verify_plan import verify
 
 def compare(baseline, candidate):
     # A missing stream on one side must not hide corrupt evidence on the other.
-    left, right = verify(*baseline), verify(*candidate)
+    return compare_verified(verify(*baseline), verify(*candidate))
+
+
+def compare_verified(left, right):
+    """Compare validated reports, using None for incomplete evidence."""
     if left is None or right is None:
         return {"outcome": "insufficient"}
     if left["planSha256"] != right["planSha256"]:
