@@ -3545,3 +3545,70 @@ for (const mode of ['failure', 'success', 'cancel']) {
     }
   });
 }
+
+test('late manual freeze releases only its own ID before reopening the channel dialog', async t => {
+  const late = Promise.withResolvers(), release = Promise.withResolvers();
+  const oldSave = Promise.withResolvers(), newSave = Promise.withResolvers();
+  const calls = [], tabs = [{id:13,kind:'tcp',address:'localhost:1'}];
+  const snapshot = id => ({
+    id, tabs,
+    sample: {
+      Channels: [{}, {Lines:[{id, text:'ok', hex:'6f6b0a'}], Received:['2026-12-21T01:02:03Z']}],
+      Order: [{Channel:1,Row:0}],
+    },
+  });
+  let seq = 40;
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ChannelList') return tabs;
+    if (method === 'Terminal.PollChannels') return {id:args[0],primary:{status:{}},secondary:{status:{}}};
+    calls.push([method,...args]);
+    if (method === 'Terminal.ChannelTimeline') return ++seq === 42 ? late.promise : snapshot(seq);
+    if (method === 'Terminal.ReleaseTimeline') return args[0] === 42 ? release.promise : undefined;
+    if (method === 'Terminal.ExportTimeline') return args[0] === 41 ? oldSave.promise : newSave.promise;
+    throw Error(method);
+  });
+  const dialog = $('channelDialog'), timeline = $('timelineDialog');
+  await $('openChannels').click();
+  try {
+    await $('freezeChannels').click();
+    const exporting = $('timelineExport').click();
+    timeline.close();
+    const freezing = $('freezeChannels').click();
+    dialog.close();
+    // One backend archive slot. Neither a pending freeze nor its release may race a new freeze.
+    await $('openChannels').click();
+    assert.equal(dialog.open, false);
+    late.resolve(snapshot(42));
+    await nextTurn();
+    assert.deepEqual(calls.at(-1), ['Terminal.ReleaseTimeline',42]);
+    assert.ok(!timeline.open);
+    await $('openChannels').click();
+    assert.equal(dialog.open, false);
+    release.resolve();
+    await freezing;
+    assert.ok(!timeline.open);
+    assert.equal($('timelineRows').textContent, '');
+
+    await $('openChannels').click();
+    await $('freezeChannels').click();
+    const current = $('timelineExport').click();
+    oldSave.reject(Error('old export canceled'));
+    await exporting;
+    assert.ok(timeline.open);
+    assert.match($('timelineRows').textContent, /#13.*行 43/);
+    assert.equal($('timelineExport').disabled, true);
+    assert.equal($('timelineMessage').textContent, '正在选择保存位置…');
+    newSave.resolve('/saved');
+    await current;
+    assert.equal($('timelineExport').disabled, false);
+    assert.equal($('timelineMessage').textContent, '联合记录已保存');
+  } finally {
+    timeline.close();
+    dialog.close();
+  }
+  assert.deepEqual(calls, [
+    ['Terminal.ChannelTimeline'], ['Terminal.ExportTimeline',41], ['Terminal.ReleaseTimeline',41],
+    ['Terminal.ChannelTimeline'], ['Terminal.ReleaseTimeline',42],
+    ['Terminal.ChannelTimeline'], ['Terminal.ExportTimeline',43], ['Terminal.ReleaseTimeline',43],
+  ]);
+});
