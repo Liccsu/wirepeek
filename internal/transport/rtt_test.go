@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -179,8 +181,8 @@ func testManagedRTT(t *testing.T, mode string) {
 		wait()
 	}
 	_, err = link.Read(buf)
-	if !errors.Is(err, io.EOF) {
-		t.Fatalf("missing EOF: %v", err)
+	if !managedRTTReadEnd(mode, runtime.GOOS, err) {
+		t.Fatalf("unexpected socket error: %v", err)
 	}
 	var exit *exec.ExitError
 	if mode == "live" {
@@ -207,6 +209,38 @@ func testManagedRTT(t *testing.T, mode string) {
 	}
 	if (&backendProcess{killSent: true, err: exit}).stopped() {
 		t.Fatal("Kill raced exit 7")
+	}
+}
+
+func managedRTTReadEnd(mode, goos string, err error) bool {
+	// On Windows, process teardown may reset the socket left open by
+	// natural. All helpers that explicitly close the socket must send FIN.
+	const wsaConnReset = syscall.Errno(10054)
+	var op *net.OpError
+	return errors.Is(err, io.EOF) || (goos == "windows" && mode == "natural" &&
+		errors.As(err, &op) && op.Op == "read" && errors.Is(op.Err, wsaConnReset))
+}
+
+func TestManagedRTTReadEnd(t *testing.T) {
+	reset := fmt.Errorf("RTT: %w", &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("wsarecv", syscall.Errno(10054))})
+	for _, osName := range []string{"windows", "linux", "darwin"} {
+		for _, mode := range []string{"exited", "draining", "live", "natural"} {
+			if !managedRTTReadEnd(mode, osName, fmt.Errorf("RTT: %w", io.EOF)) {
+				t.Errorf("%s/%s rejected EOF", osName, mode)
+			}
+			if got := managedRTTReadEnd(mode, osName, reset); got != (osName == "windows" && mode == "natural") {
+				t.Errorf("%s/%s accepted reset = %v", osName, mode, got)
+			}
+			for _, err := range []error{
+				nil, net.ErrClosed, syscall.Errno(10054), errors.New(reset.Error()),
+				&net.OpError{Op: "read", Net: "tcp", Err: syscall.Errno(10053)},
+				&net.OpError{Op: "write", Net: "tcp", Err: syscall.Errno(10054)},
+			} {
+				if managedRTTReadEnd(mode, osName, err) {
+					t.Errorf("%s/%s accepted %v", osName, mode, err)
+				}
+			}
+		}
 	}
 }
 
