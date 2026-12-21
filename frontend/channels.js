@@ -6,6 +6,62 @@ export function initChannels() {
   let tabs = [], selected = 0, epoch = 0, busy = false, hex = false, timer, polling = false;
   const showTimeline = initTimeline();
   let armed = null;
+  let recording, picker, recordRevision = 0;
+
+  function describeRecording(id, r) {
+    const state = r.active ? '录制中' : !r.finished ? '收尾中' : r.error || r.dropped ? '录制异常' : '已停止';
+    const safe = value => value.replace(/[\p{Cc}\p{Cf}]/gu, '�');
+    return ['#' + id, state, safe(r.path), r.bytes + ' B', '丢失 ' + r.dropped + ' B',
+      r.index ? '索引 ' + safe(r.index) : '无索引', r.error && safe(r.error)].filter(Boolean).join(' · ');
+  }
+
+  function labelTab(button, ch, state) {
+    const mark = {active:'录制中', draining:'收尾中', error:'录制异常'}[state];
+    const label = '#' + ch.id + (mark ? ' · ' + mark : '') + '  ' + ch.kind.toUpperCase() + ' · ' + ch.address;
+    if (button.textContent !== label) {
+      button.textContent = label;
+      button.title = label + ' · ' + (ch.encoding || 'utf-8');
+    }
+    button.classList.toggle('record-error', state === 'error');
+  }
+
+  function showRecording(r) {
+    recording = r?.id ? r : null;
+    text('extraRecording', recording ? describeRecording(selected, r) : '');
+    $('extraRecording').classList.toggle('record-error', !!(r?.error || r?.dropped));
+  }
+
+  click('startExtraRecord', () => change(async () => {
+    if (!dialog.open || armed || !selected || !connection || (recording && !recording.finished)) return;
+    const request = epoch;
+    invalidate();
+    picker = new AbortController();
+    try {
+      const r = await window.mygo.callWith('Terminal.RecordChannel',
+        [selected, connection, recording?.id ?? 0], { signal: picker.signal });
+      // Polling can already have observed a write failure for this ID.
+      if (request === epoch && dialog.open && r?.id && r.id > (recording?.id ?? 0)) {
+        recordRevision++;
+        showRecording(r);
+      }
+    } catch (error) {
+      if (!picker.signal.aborted) throw error;
+    } finally {
+      picker = null;
+    }
+  }, 'extraRecordingError'));
+
+  click('stopExtraRecord', () => change(async () => {
+    if (!dialog.open || armed || !selected || !recording?.active) return;
+    const request = epoch;
+    invalidate();
+    const r = await call('StopChannelRecording', selected, recording.id);
+    if (request === epoch && dialog.open) {
+      recordRevision++;
+      showRecording(r);
+    }
+  }, 'extraRecordingError'));
+
   const frames = new Map();
 
   const input = $('extraInput'), mode = $('extraMode'), ending = $('extraEnding'), sender = $('extraTX');
@@ -253,12 +309,20 @@ export function initChannels() {
     polling = true;
     // Cancel and re-arm can keep both the same tab and the same next ID.
     // Only the exact wait that issued this poll may consume its result.
-    const request = epoch, wait = armed;
+    const request = epoch, wait = armed, recordingAtPoll = recordRevision;
     try {
       const r = await call('PollChannels', selected, frames.get('main')?.version ?? 0, frames.get('extra')?.version ?? 0);
       if (request !== epoch || !dialog.open || r.id !== selected || wait !== armed) return;
       const peer = r.secondary;
       target(selected && peer?.status.state === 'CONNECTED' ? peer.connectionId || 0 : 0);
+      // A poll started before start/stop may finish after its receipt.
+      if (selected && recordingAtPoll === recordRevision) {
+        showRecording(peer?.recording);
+        controls();
+      }
+      tabs.forEach((ch, i) => {
+        if (ch.id !== selected) labelTab($('channelTabs').children[i], ch, r.recordingStates?.[ch.id]);
+      });
       text('channelError', '');
       update('main', r.primary);
       if (selected && r.secondary) update('extra', r.secondary);
@@ -284,6 +348,8 @@ export function initChannels() {
 
   function controls() {
     const locked = busy || !!armed;
+    $('startExtraRecord').disabled = locked || !selected || !connection || !!(recording && !recording.finished);
+    $('stopExtraRecord').disabled = locked || !selected || !recording?.active;
     $('armMain').disabled = locked || !tabs.length;
     $('armExtra').disabled = locked || !selected;
     $('cancelArm').hidden = !armed;
@@ -302,9 +368,16 @@ export function initChannels() {
     text('channelCount', tabs.length);
   }
 
+  function clearRecordingDetails() {
+    showRecording(null);
+    text('extraRecordingError', '');
+    text('removedRecording', '');
+  }
+
   function select(id) {
     target(0);
     selected = id;
+    clearRecordingDetails();
     epoch++;
     clearTimeout(timer);
     frames.delete('extra');
@@ -312,9 +385,8 @@ export function initChannels() {
     text('extraStatus', id ? '正在读取…' : tabs.length ? '选择一个附加通道' : '添加附加通道后在此显示');
     text('extraName', id ? '附加 #' + id : '附加通道');
     $('channelTabs').replaceChildren(...tabs.map(ch => {
-      const label = '#' + ch.id + '  ' + ch.kind.toUpperCase() + ' · ' + ch.address;
-      const button = element('button', label);
-      button.title = label + ' · ' + (ch.encoding || 'utf-8');
+      const button = element('button');
+      labelTab(button, ch);
       button.setAttribute('aria-pressed', ch.id === selected);
       button.onclick = () => { if (!busy && !armed && selected !== ch.id) select(ch.id); };
       return button;
@@ -323,14 +395,14 @@ export function initChannels() {
     poll();
   }
 
-  async function change(fn) {
+  async function change(fn, errorField = 'channelActionError') {
     if (busy) return;
     busy = true;
     controls();
-    text('channelActionError', '');
+    text(errorField, '');
     try { await fn(); }
     catch (e) {
-      if (dialog.open) text('channelActionError', e.message || String(e));
+      if (dialog.open) text(errorField, e.message || String(e));
       else report(e);
     }
     finally { busy = false; controls(); }
@@ -354,9 +426,16 @@ export function initChannels() {
   click('removeChannel', () => change(async () => {
     if (!dialog.open || !selected) return;
     const id = selected;
-    await call('RemoveChannel', id);
+    const final = await call('RemoveChannel', id);
     tabs = tabs.filter(t => t.id !== id);
     if (dialog.open) select(0); // A repeated click must not remove another channel.
+    if (final?.id) {
+      const failed = !!(final.error || final.dropped);
+      if (dialog.open) {
+        text('removedRecording', '已移除 · ' + describeRecording(id, final));
+        $('removedRecording').classList.toggle('record-error', failed);
+      } else if (failed) report(Error('附加 #' + id + ' 已移除，录制异常，丢失 ' + final.dropped + ' B'));
+    }
   }));
   click('openTimeline', () => change(async () => {
     if (!dialog.open || armed) return;
@@ -382,6 +461,8 @@ export function initChannels() {
   on('channelDialog', 'close', () => {
     if (dialog.open) return;
     armed = null;
+    picker?.abort();
+    clearRecordingDetails();
     epoch++;
     clearTimeout(timer);
     target(0);

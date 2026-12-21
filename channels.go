@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/Liccsu/wirepeek/internal/engine"
 	"github.com/Liccsu/wirepeek/internal/transport"
+	"github.com/egoist/mygo"
 )
 
 type channelInfo struct {
@@ -20,9 +23,10 @@ type channelInfo struct {
 }
 
 type channelMonitor struct {
-	mu    sync.Mutex
-	list  []channelInfo
-	extra engine.ExtraChannels
+	mu     sync.Mutex
+	picker sync.Mutex
+	list   []channelInfo
+	extra  engine.ExtraChannels
 }
 
 func (m *channelMonitor) Close() {
@@ -66,39 +70,78 @@ func (t *Terminal) ChannelList() []channelInfo {
 	return slices.Clone(m.list)
 }
 
-func (t *Terminal) RemoveChannel(id uint64) error {
+func (t *Terminal) RemoveChannel(id uint64) (engine.ChannelRecording, error) {
 	m := &t.channels
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.extra.Remove(id); err != nil {
-		return err
+	r, err := m.extra.RemoveWithRecording(id)
+	if err != nil {
+		return engine.ChannelRecording{}, err
 	}
 	m.list = slices.DeleteFunc(m.list, func(ch channelInfo) bool { return ch.ID == id })
-	return nil
+	return r, nil
+}
+
+func (t *Terminal) RecordChannel(ctx context.Context, id, connection, previous uint64) (engine.ChannelRecording, error) {
+	target := engine.ChannelTarget{Channel: id, Connection: connection}
+	return t.recordChannel(ctx, target, previous, func() (string, error) {
+		return mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:      mygo.CallerWindow(ctx),
+			Title:       fmt.Sprintf("录制附加通道 #%d 的接收字节", id),
+			DefaultPath: fmt.Sprintf("wirepeek-channel-%d-%s.raw", id, time.Now().Format("20060102-150405")),
+		})
+	})
+}
+
+func (t *Terminal) recordChannel(ctx context.Context, target engine.ChannelTarget, previous uint64, choose func() (string, error)) (engine.ChannelRecording, error) {
+	m := &t.channels
+	if !m.picker.TryLock() {
+		return engine.ChannelRecording{}, errors.New("附加通道录制选择尚未结束")
+	}
+	defer m.picker.Unlock()
+	if err := m.extra.CheckRecording(target, previous); err != nil {
+		return engine.ChannelRecording{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return engine.ChannelRecording{}, err
+	}
+	path, err := choose()
+	if err != nil || path == "" {
+		return engine.ChannelRecording{}, err
+	}
+	return m.extra.StartRecording(ctx, target, previous, path)
+}
+
+func (t *Terminal) StopChannelRecording(id, generation uint64) (engine.ChannelRecording, error) {
+	return t.channels.extra.StopRecording(id, generation)
 }
 
 type monitorPane struct {
-	ConnectionID uint64           `json:"connectionId,omitempty"`
-	Status       transport.Status `json:"status"`
-	Frame        *engine.Frame    `json:"frame"`
+	Recording    engine.ChannelRecording `json:"recording"`
+	ConnectionID uint64                  `json:"connectionId,omitempty"`
+	Status       transport.Status        `json:"status"`
+	Frame        *engine.Frame           `json:"frame"`
 }
 
 type channelPair struct {
-	ID        uint64       `json:"id"`
-	Primary   monitorPane  `json:"primary"`
-	Secondary *monitorPane `json:"secondary,omitempty"`
+	ID              uint64            `json:"id"`
+	Primary         monitorPane       `json:"primary"`
+	Secondary       *monitorPane      `json:"secondary,omitempty"`
+	RecordingStates map[uint64]string `json:"recordingStates,omitempty"`
 }
 
 // Only read published frames. Never change the primary's view, pause state,
 // connection, recorder or MCP permissions when selecting a tab.
 func (t *Terminal) PollChannels(id, mainVersion, otherVersion uint64) (channelPair, error) {
 	var pair channelPair
+	recording, states := t.channels.extra.Recordings(id)
+	pair.RecordingStates = states
 	if id != 0 {
 		v, err := t.channels.extra.Poll(id, otherVersion)
 		if err != nil {
 			return channelPair{}, err
 		}
-		pair.Secondary = &monitorPane{ConnectionID: v.Status.ConnectionID, Status: v.Status, Frame: v.Frame}
+		pair.Secondary = &monitorPane{ConnectionID: v.Status.ConnectionID, Status: v.Status, Frame: v.Frame, Recording: recording}
 	}
 	v := t.core.Poll(mainVersion)
 	pair.Primary = monitorPane{Status: v.Status, Frame: v.Frame}

@@ -3721,3 +3721,201 @@ for (const stage of ['confirmed preview', 'pending preview', 'pending write', 'f
     ]);
   });
 }
+
+test('secondary RAW recording targets the selected tab and stops after disconnection', async t => {
+  const late = Promise.withResolvers(), actions = [];
+  let refresh, polls = 0;
+  const recording = {id:9, path:'a.raw', active:true, bytes:0, dropped:0};
+  const result = (id, r, connected = true) => ({id, primary:{status:{}}, secondary:{
+    status:{state:connected ? 'CONNECTED' : 'DISCONNECTED'}, connectionId:connected ? 1 : 0, recording:r,
+  }});
+  t.mock.method(globalThis, 'setTimeout', fn => { refresh = fn; });
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ChannelList') return [81,82].map(id => ({id,kind:'tcp',address:'127.0.0.1:71'}));
+    if (method === 'Terminal.PollChannels') {
+      if (++polls === 2) return late.promise;
+      if (args[0] === 82 || polls === 1) return result(args[0]);
+      return result(81, {...recording, bytes:1234}, false);
+    }
+    actions.push([method,...args]);
+    if (method === 'Terminal.RecordChannel') return recording;
+    if (method === 'Terminal.StopChannelRecording') return {...recording,active:false,finished:true,
+      bytes:1277, dropped:3, error:'RAW_CLOSE', index:'a.raw.wpidx'};
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  await nextTurn();
+  const start = $('startExtraRecord'), stop = $('stopExtraRecord'), status = $('extraRecording');
+  assert.equal(start.disabled, false);
+  assert.equal(stop.disabled, true);
+  const old = refresh();
+  await start.click();
+  late.resolve(result(81));
+  await old;
+  assert.match(status.textContent, /录制中.*a\.raw/);
+  assert.equal(start.disabled, true);
+  assert.equal(stop.disabled, false);
+  $('channelTabs').children[1].onclick();
+  await nextTurn();
+  assert.doesNotMatch(status.textContent, /a\.raw/);
+  await stop.events.click();
+  $('channelTabs').children[0].onclick();
+  await nextTurn();
+  assert.match(status.textContent, /1234 B/);
+  assert.equal(stop.disabled, false);
+  await stop.click();
+  assert.match(status.textContent, /1277 B.*丢失 3 B.*a\.raw\.wpidx.*RAW_CLOSE/);
+  assert.equal(start.disabled, true);
+  assert.equal(stop.disabled, true);
+  assert.deepEqual(actions, [['Terminal.RecordChannel',81,1,0],['Terminal.StopChannelRecording',81,9]]);
+});
+
+test('secondary RAW recording preserves the last result on cancel and reports removal errors', async t => {
+  const seen = [];
+  let r = {id:16, path:'old.raw', bytes:41, dropped:0, finished:true};
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ChannelList') return [{id:19, kind:'rtt', address:'127.0.0.1:72'}];
+    if (method === 'Terminal.PollChannels') return {id:19,primary:{status:{}},
+      secondary:{connectionId:1,status:{state:'CONNECTED'},recording:r}};
+    seen.push([method,...args]);
+    if (method === 'Terminal.RecordChannel') {
+      if (seen.length === 1) return {id:0};
+      return r = {id:17,path:'new.raw',active:true,bytes:0,dropped:0};
+    }
+    if (method === 'Terminal.RemoveChannel') return {...r,active:false,finished:true,error:'RAW_WRITE',dropped:6};
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  await nextTurn();
+  await $('startExtraRecord').click();
+  assert.match($('extraRecording').textContent, /old\.raw.*41 B/);
+  await $('startExtraRecord').click();
+  assert.match($('extraRecording').textContent, /new\.raw/);
+  await $('removeChannel').click();
+  assert.match($('removedRecording').textContent, /#19.*new\.raw.*丢失 6 B.*RAW_WRITE/);
+  assert.equal($('stopExtraRecord').disabled, true);
+  assert.deepEqual(seen,[['Terminal.RecordChannel',19,1,16],['Terminal.RecordChannel',19,1,16],
+    ['Terminal.RemoveChannel',19]]);
+});
+
+test('secondary RAW recording aborts pending selection when the dialog closes', async t => {
+  const late = Promise.withResolvers();
+  let signal;
+  t.mock.method(window.mygo, 'call', async (method, id) => {
+    if (method === 'Terminal.ChannelList') return [{id:22, kind:'tcp', address:'127.0.0.1:71'}];
+    if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{connectionId:2,status:{state:'CONNECTED'}}};
+    throw Error(method);
+  });
+  t.mock.method(window.mygo, 'callWith', async (method, args, opts) => {
+    assert.equal(method, 'Terminal.RecordChannel');
+    assert.deepEqual(args, [22,2,0]);
+    signal = opts.signal;
+    return late.promise;
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  await nextTurn();
+  const start = $('startExtraRecord').click();
+  assert.equal($('removeChannel').disabled, true);
+  $('channelDialog').close();
+  assert.equal(signal.aborted, true);
+  late.resolve({id:18,active:true,path:'closed.raw'});
+  await start;
+  await $('openChannels').click();
+  await nextTurn();
+  assert.doesNotMatch($('extraRecording').textContent, /closed\.raw/);
+  assert.equal($('stopExtraRecord').disabled, true);
+});
+
+test('secondary RAW recording ignores a late start receipt after a polled disk failure', async t => {
+  const late = Promise.withResolvers();
+  let refresh, failed = false;
+  const r = {id:31, path:'failed.raw', bytes:0, dropped:0, active:true};
+  t.mock.method(globalThis, 'setTimeout', fn => { refresh = fn; });
+  t.mock.method(window.mygo, 'call', async (method, id) => {
+    if (method === 'Terminal.ChannelList') return [{id:88, kind:'tcp', address:'127.0.0.1:73'}];
+    if (method === 'Terminal.RecordChannel') return late.promise;
+    if (method === 'Terminal.PollChannels') return {id, primary:{status:{}}, secondary:{
+      connectionId:1, status:{state:'CONNECTED'},
+      recording:failed ? {...r, active:false, finished:true, dropped:7, error:'RAW_CLOSE'} : null,
+    }};
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  await nextTurn();
+  const start = $('startExtraRecord').click();
+  failed = true;
+  await refresh();
+  assert.match($('extraRecording').textContent, /RAW_CLOSE/);
+  late.resolve(r);
+  await start;
+  assert.match($('extraRecording').textContent, /丢失 7 B.*RAW_CLOSE/);
+  assert.equal($('stopExtraRecord').disabled, true);
+});
+
+test('secondary RAW tabs show background failure and resume polling only on reopen', async t => {
+  let polls = 0, refresh;
+  t.mock.method(globalThis, 'setTimeout', fn => { refresh = fn; });
+  t.mock.method(window.mygo, 'call', async (method, id) => {
+    if (method === 'Terminal.ChannelList') return [51,52,53].map(id => ({id,kind:'tcp',address:'127.0.0.1:74'}));
+    if (method === 'Terminal.PollChannels') {
+      polls++;
+      return {id, primary:{status:{}}, secondary:{status:{}},
+        recordingStates:{52:'error',53:polls === 1 ? 'active' : 'draining'}};
+    }
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  await nextTurn();
+  const tab = i => $('channelTabs').children[i].textContent;
+  assert.match(tab(1), /#52.*录制异常/);
+  assert.match(tab(2), /#53.*录制中/);
+  assert.equal($('stopExtraRecord').disabled, true);
+  $('channelDialog').close();
+  await refresh();
+  assert.equal(polls, 1);
+  await $('openChannels').click();
+  await nextTurn();
+  assert.match(tab(1), /录制异常/);
+  assert.match(tab(2), /收尾中/);
+  assert.equal(polls, 2);
+});
+
+for (const state of ['file conflict', 'removed recording']) {
+  test('secondary RAW keeps paths on their original tab after ' + state, async t => {
+    const first = {id:501, kind:'tcp', address:'127.0.0.1:71'};
+    const second = {...first, id:502};
+    const message = 'raw log: open PRIVATE.raw: file exists';
+    t.mock.method(window.mygo, 'call', async (method, id) => {
+      if (method === 'Terminal.ChannelList') return [first, second];
+      if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},
+        secondary:{connectionId:1,status:{state:'CONNECTED'}}};
+      if (method === 'Terminal.RecordChannel') throw Error(message);
+      if (method === 'Terminal.RemoveChannel') return {id:32,path:'PRIVATE.raw',bytes:12,dropped:3,finished:true,error:message};
+      throw Error(method);
+    });
+    await $('openChannels').click();
+    t.after(() => $('channelDialog').close());
+    await nextTurn();
+    $('channelTabs').children[0].onclick();
+    await nextTurn();
+    assert.equal($('extraName').textContent, '附加 #501');
+    const details = () => ['channelActionError','extraRecording','removedRecording','extraRecordingError']
+      .map(id => $(id).textContent).join(' ');
+    await $(state === 'file conflict' ? 'startExtraRecord' : 'removeChannel').click();
+    assert.match(details(), /PRIVATE\.raw/);
+    const tabs = $('channelTabs').children;
+    tabs[tabs.length - 1].onclick();
+    await nextTurn();
+    assert.equal($('extraName').textContent, '附加 #502');
+    assert.doesNotMatch(details(), /PRIVATE\.raw/);
+    $('channelDialog').close();
+    await $('openChannels').click();
+    await nextTurn();
+    assert.doesNotMatch(details(), /PRIVATE\.raw/);
+  });
+}

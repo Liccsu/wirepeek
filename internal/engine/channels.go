@@ -15,10 +15,11 @@ import (
 // ExtraChannels owns at most three secondary receivers. The primary is
 // deliberately outside this namespace. There is no active-tab fallback.
 type ExtraChannels struct {
-	mu     sync.Mutex
-	next   uint64
-	closed bool
-	slots  map[uint64]*channelSlot
+	mu      sync.Mutex
+	next    uint64
+	nextRec uint64
+	closed  bool
+	slots   map[uint64]*channelSlot
 }
 
 type channelSlot struct {
@@ -129,11 +130,16 @@ func (g *ExtraChannels) timeline(primary *Engine, point *timelinePoint, ids ...u
 // Retiring engines count towards the cap until Close has finished.
 // Never hold the group mutex across I/O or a wait for another engine.
 func (g *ExtraChannels) Remove(id uint64) error {
+	_, err := g.RemoveWithRecording(id)
+	return err
+}
+
+func (g *ExtraChannels) RemoveWithRecording(id uint64) (ChannelRecording, error) {
 	g.mu.Lock()
 	s := g.slots[id]
 	if g.closed || s == nil || s.closing {
 		g.mu.Unlock()
-		return errChannel
+		return ChannelRecording{}, errChannel
 	}
 	s.closing = true
 	g.mu.Unlock()
@@ -141,7 +147,7 @@ func (g *ExtraChannels) Remove(id uint64) error {
 	g.mu.Lock()
 	delete(g.slots, id)
 	g.mu.Unlock()
-	return nil
+	return channelRecording(s.engine.record.Load()), nil
 }
 
 func (g *ExtraChannels) Close() {

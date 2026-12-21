@@ -478,6 +478,10 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 .channel-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
 .channel-panes section { padding: 12px; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius); min-width: 0 }
 .channel-panes pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; height: clamp(150px, 100vh - 435px, 55vh); margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; font: .8125rem/1.6 var(--mono); color: var(--line-text) }
+.extra-record, #extraRecordingError:not(:empty), #removedRecording:not(:empty) { margin-bottom: 10px }
+.extra-record button { flex: none }
+#extraRecording, #extraRecordingError, #removedRecording { overflow-wrap: anywhere; max-height: 5em; overflow: auto; user-select: text }
+#channelDialog .record-error { color: var(--error) }
 #extraTX { margin-bottom: 12px }
 #extraTX summary { cursor: pointer; font-weight: 600 }
 .extra-fields { display: grid; grid-template-columns: minmax(0, 1fr) 8em 6em auto auto; gap: 8px; margin-top: 8px }

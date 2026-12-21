@@ -156,7 +156,7 @@ func TestJointLoopbackReconnect(t *testing.T) {
 		return pair.Secondary.ConnectionID
 	}
 	link := connection(a)
-	if err := app.RemoveChannel(a); err != nil {
+	if _, err := app.RemoveChannel(a); err != nil {
 		t.Fatal(err)
 	}
 	next, replacement := open("tcp")
@@ -238,7 +238,7 @@ func TestJointLoopbackReconnect(t *testing.T) {
 		near.Lines[1].Hex != "61667465720a" || !near.Received[0].Equal(moved.Sample.Channels[2].Received[0]) {
 		t.Fatal("lost peer context despite zero ring evictions")
 	}
-	if err := app.RemoveChannel(next); err != nil {
+	if _, err := app.RemoveChannel(next); err != nil {
 		t.Fatal(err)
 	}
 	if err := replacement.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {

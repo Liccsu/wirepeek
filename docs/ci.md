@@ -28,6 +28,15 @@ go test -race -count=10 -timeout=2m -run '^TestJointSendReconnect$' ./internal/e
 
 常规 Go 测试和 Linux 竞态检查都包含此项，无需 soak 标签。主路和两条附加路连接同一 TCP 回环地址，仅目标路在引擎测试中开启重接。三路各追加 720 行，并发提交一次有效发送，不限定收发先后。重接前的连接代次在有效发送前后均须被拒绝。逐个对端读至 EOF，仅新目标允许收到一次 ONCE 加 CRLF。联合冻结须保留各路标记、旧连接残行和新会话触发，三路 RAW 分别逐字节比对，目标索引须在第 4 字节之后分段。此项不涉及桌面自动重接、真实串口或设备。
 
+### 附加通道独立录制
+
+```sh
+go test -race -count=10 -timeout=2m -run '^TestChannelRecording(Dialog)?$' . ./internal/engine
+node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
+```
+
+引擎测试用同一 TCP 回环地址模拟 TCP 和已有 RTT 服务，核对两路连接同号、文件互斥、索引保留名、旧代次失效、断开后停止、移除与退出排空，逐字节比较四份临时 RAW。桌面测试替代系统保存框，覆盖选择时同地址重建、取消、重入、已有索引和主通道隔离。Node 模拟分栏 IPC，覆盖启动前后迟到的轮询、启动回执晚于写盘失败、移除提示、收起和后台状态。写入失败与慢盘另见引擎用例 `TestRecordingFailureReported` 和 `TestSlowDiskCannotBlockProducer`，两者使用写入替身。未启动原生窗口或探针。
+
 ### 复跑 Python 回归
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。
