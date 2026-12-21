@@ -14,6 +14,12 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 用 `go test -count=10 -run '^(TestTriggerWindow.*|TestJointLoopbackReconnect|TestJointTrigger)$' . ./internal/engine` 检查延迟取样。三路回环在主通道触发后向附加 TCP 路追加 721 行，对照手动冻结 v1、联合触发 v2 及导出后回读。引擎测试使用注入的纳秒时间核对同刻、等距、缺口、时钟回拨、行数和字节边界。桌面提示可用 `node --test --test-name-pattern='trigger window separates' scripts/captures.test.mjs` 检查。
 
+### 一分钟持续收流与并发取样
+
+Linux CI 沿用 `go test -tags soak -run '^TestSustainedCapture$' -count=1 -timeout=120s -v ./internal/engine`。两个子测试并发使用独立 TCP 回环和临时目录。每路发送 600 批，每批 9,216 字节。检查第 86,401 行触发、两类捕获窗口、解析与录制零丢失、环形淘汰、逐批 RAW 字节、文件末尾和整份 SHA-256。第 20–40 秒均不取 UI 帧。
+
+时长模式另开一路 TCP，在触发前写入标记，确认主路触发行滑出最近 400 行后再向附加路写入 721 行。随后每五批同时发起手动与联合取样，共 59 轮。核对两路省略、缺口、原始字节和触发时钟。主路触发行被环形缓冲淘汰后，独立触发证据仍须一致。附加路持续保留触发前后标记。可用 `go test -tags soak -run '^TestSustainedTimedCapture$' -count=1 -timeout=120s -v ./internal/engine` 单跑时长模式。不限定 `-run` 时，独立入口还会再跑一次时长模式，整套至少需要 120 秒，应留出额外时间。测试直接调用引擎，未启动原生窗口，也不保证具体的加锁先后。常规竞态命令不包含 soak 标签。
+
 ### 复跑 Python 回归
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。
