@@ -12,7 +12,7 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。
 
-其中 `test_faultdiff_cli.py` 在临时目录内通过 MCP 导入三份日志并导出完整快照。仅核对导出和原始 HEX 时可运行 `python -B -m unittest discover -s scripts -p 'test_faultdiff_cli.py' -k test_export -v`。完整测试还需要仓库指定版本的 Go，在临时目录生成 faultdiff，核对人工拆分矛盾、替换复核记录后的结果和固件指纹变化。设置了 `WIREPEEK_EXE` 后，构建失败会让整套测试失败。CI 继续运行完整测试，不上传快照、合成固件、复核记录或测试用 faultdiff。
+其中 `test_faultdiff_cli.py` 在临时目录内通过 MCP 导入三份日志并导出完整快照。仅核对导出和原始 HEX 时可运行 `python -B -m unittest discover -s scripts -p 'test_faultdiff_cli.py' -k test_export -v`。完整测试还需要仓库指定版本的 Go，在临时目录生成 faultdiff，核对人工拆分矛盾、替换复核记录后的结果和固件指纹变化。同一测试还用带冲突的分组报告按编号回查第 1、3 份档案，核对触发前事件的原始字节摘要、独有行及共同事件顺序，检查交换文件、仅改快照空白或固件填充时标准输出为空。设置了 `WIREPEEK_EXE` 后，构建失败会让整套测试失败。CI 继续运行完整测试，不上传快照、合成固件、复核记录或测试用 faultdiff。
 
 ## 正式版本
 

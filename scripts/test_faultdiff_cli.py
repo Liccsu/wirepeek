@@ -45,7 +45,11 @@ class FaultDiffCLI(unittest.TestCase):
             base = index * 0x1000
             build = bytes([index]) * 8
             trigger = f"HardFault PC=0x{base + 5:x} GNU_BUILD_ID={build.hex()}\r\n".encode()
-            raw = b"\x00\xff\n" + b"boot\n" * 99 + trigger + b"ok\n" * 30
+            events = [b"warn link\r\n", b"error timeout\n"]
+            if index == 3:
+                events.reverse()
+            events.append(f"warn sample-{name}\n".encode())
+            raw = b"\x00\xff\n" + b"boot\n" * 96 + b"".join(events) + trigger + b"ok\n" * 30
             log = self.root / (name + ".raw")
             log.write_bytes(raw)
             snapshot = self.root / (name + ".json")
@@ -74,12 +78,12 @@ class FaultDiffCLI(unittest.TestCase):
         subprocess.run(["go", "build", "-o", exe, "./cmd/faultdiff"],
                        cwd=Path(__file__).resolve().parents[1], check=True, timeout=180)
 
-        def cli(*args, reject=False):
+        def cli(*args, reject=False, message="复核记录"):
             p = subprocess.run([exe, *args], cwd=self.root, capture_output=True, timeout=40)
             if reject:
                 self.assertEqual(p.returncode, 1)
                 self.assertEqual(p.stdout, b"")
-                self.assertIn("复核记录".encode(), p.stderr)
+                self.assertIn(message.encode(), p.stderr)
                 return
             self.assertEqual(p.returncode, 0, p.stderr)
             return json.loads(p.stdout)
@@ -128,6 +132,29 @@ class FaultDiffCLI(unittest.TestCase):
                 self.assertEqual(case["buildIdComparison"], "equal")
                 self.assertEqual((case["function"], case["offset"]), ("handler", 4))
 
+        report = self.root / "group.json"
+        report.write_text(json.dumps(conflict), encoding="utf-8")
+        original[report] = digest(report)
+        lookup = ["lookup", "-report", report, "-context", "3", "--", "1", *self.pairs[0], "3", *self.pairs[2]]
+        result = cli(*lookup)
+        self.assertEqual((result["beforeCase"], result["afterCase"]), (1, 3))
+        pair = result["comparison"]
+        self.assertEqual(pair, cli("-before", files[0], "-before-elf", files[1],
+                                   "-after", files[4], "-after-elf", files[5], "-context", "3"))
+        self.assertNotIn("decision", pair)
+        for side, index in (("before", 0), ("after", 2)):
+            history = pair[side]["context"]
+            self.assertEqual((history["scanned"], history["stop"]), (3, "limit"))
+            lines = json.loads(self.pairs[index][0].read_bytes())["lines"][97:100]
+            self.assertEqual([(e["lineId"], e["sha256"]) for e in history["events"]],
+                             [(l["id"], hashlib.sha256(bytes.fromhex(l["hex"])).hexdigest()) for l in lines])
+            self.assertEqual(pair["eventChanges"][side + "Only"], [lines[-1]["id"]])
+        self.assertEqual(pair["eventChanges"]["sharedOrder"], "different")
+        cli(*lookup[:6], "1", *self.pairs[2], "3", *self.pairs[0], reject=True, message="指纹")
+        changed_snapshot = self.root / "changed.json"
+        changed_snapshot.write_bytes(files[0].read_bytes() + b" ")
+        cli(*lookup[:7], changed_snapshot, *lookup[8:], reject=True, message="指纹")
+
         # Change only padding. Even a still-matching build ID and symbol
         # must not allow reuse of a review bound to another file digest.
         changed = self.root / "changed.elf"
@@ -135,5 +162,6 @@ class FaultDiffCLI(unittest.TestCase):
         altered = files[:-1] + [changed]
         self.assertEqual(cli("group", "--", *altered)["candidates"], [[1, 2, 3]])
         group(same, *altered, reject=True)
+        cli(*lookup[:-1], changed, reject=True, message="指纹")
         for path, expected in original.items():
             self.assertEqual(digest(path), expected)
