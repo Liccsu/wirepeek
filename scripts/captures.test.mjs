@@ -3644,3 +3644,80 @@ test('trigger window separates omitted sides, next gap, pending loss and uncerta
     assert.equal($('timelineExport').disabled, true);
   } finally { $('timelineDialog').close(); $('channelDialog').close(); }
 });
+
+for (const stage of ['confirmed preview', 'pending preview', 'pending write', 'failed write']) {
+  test('same-address channel replacement invalidates ' + stage, async t => {
+    const address = '127.0.0.1:7150', late = Promise.withResolvers(), actions = [];
+    const result = {bytes:2, hex:'41 0a'};
+    let first = true;
+    t.mock.method(window.mygo, 'call', async (method, ...args) => {
+      if (method === 'Terminal.ChannelList') return [{id:71, kind:'tcp', address}];
+      if (method === 'Terminal.PollChannels') return {id:args[0], primary:{status:{}},
+        secondary:{status:{state:'CONNECTED'}, connectionId:1}};
+      actions.push([method, ...args]);
+      if (method === 'Terminal.AddChannel') return 72;
+      if (method === 'Terminal.RemoveChannel') return;
+      if (method === 'Terminal.PreviewSend') return first && stage === 'pending preview' ? late.promise : result;
+      if (method === 'Terminal.SendChannel') return first ? late.promise : undefined;
+      throw Error(method);
+    });
+    await $('openChannels').click();
+    t.after(() => $('channelDialog').close());
+    await nextTurn();
+    const input = $('extraInput'), send = $('extraSend'), bytes = $('extraBytes');
+    $('extraTX').open = true;
+    $('extraMode').value = 'ascii';
+    $('extraEnding').value = 'lf';
+    function type() {
+      input.value = 'A';
+      input.events.input();
+    }
+    type();
+    let pending = $('extraPreview').click();
+    const writing = stage.endsWith('write');
+    if (stage !== 'pending preview') {
+      await pending;
+      assert.match(bytes.textContent, /#71 /);
+      assert.equal(send.disabled, false);
+      if (writing) pending = send.click();
+    }
+    if (stage !== 'confirmed preview') {
+      // Removal is serialized with IPC. Collapse and reopen before the old reply.
+      assert.equal($('removeChannel').disabled, true);
+      await $('removeChannel').click();
+      $('extraTXSummary').click();
+      $('extraTX').open = false;
+      $('extraTX').open = true;
+      if (stage === 'failed write') late.reject(Error('old write failed'));
+      else late.resolve(result);
+      await pending;
+      if (stage === 'failed write') assert.match($('channelActionError').textContent, /old write failed/);
+      assert.equal(bytes.textContent, '');
+    }
+    first = false;
+    await $('removeChannel').click();
+    $('channelKind').value = 'tcp';
+    $('channelEncoding').value = 'utf-8';
+    $('channelAddress').value = address;
+    $('channelAddress').events.input();
+    await $('addChannel').click();
+    await nextTurn();
+    assert.equal(input.value, '');
+    assert.equal(bytes.textContent, '');
+    assert.equal($('channelActionError').textContent, '');
+    assert.equal(input.disabled, false);
+    type();
+    assert.equal(send.disabled, true);
+    await send.events.click(); // Even a queued confirmation must recheck its target.
+    await $('extraPreview').click();
+    assert.match(bytes.textContent, /#72 /);
+    await send.click();
+    assert.match(bytes.textContent, /已发送 .*#72 /);
+    assert.deepEqual(actions, [
+      ['Terminal.PreviewSend','A','ascii','lf'],
+      ...(writing ? [['Terminal.SendChannel',71,1,'A','ascii','lf']] : []),
+      ['Terminal.RemoveChannel',71], ['Terminal.AddChannel','tcp',address,'utf-8'],
+      ['Terminal.PreviewSend','A','ascii','lf'], ['Terminal.SendChannel',72,1,'A','ascii','lf'],
+    ]);
+  });
+}

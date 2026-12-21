@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -146,6 +147,15 @@ func TestJointLoopbackReconnect(t *testing.T) {
 
 	// Retire the first tab. The RTT lane moves and a fresh TCP peer gets
 	// the same address and local IDs, but must never inherit the old tab.
+	connection := func(id uint64) uint64 {
+		t.Helper()
+		pair, err := app.PollChannels(id, 0, 0)
+		if err != nil || pair.Secondary == nil || pair.Secondary.ConnectionID == 0 {
+			t.Fatal("missing connection", id, err)
+		}
+		return pair.Secondary.ConnectionID
+	}
+	link := connection(a)
 	if err := app.RemoveChannel(a); err != nil {
 		t.Fatal(err)
 	}
@@ -157,6 +167,21 @@ func TestJointLoopbackReconnect(t *testing.T) {
 	wait("replacement", func() bool { return mark(next) == 1 })
 	if _, err := app.TriggerTimeline(a, 1); err == nil {
 		t.Fatal("late request resolved to replacement")
+	}
+	if connection(next) != link {
+		t.Fatal("test requires the same connection number on both tabs")
+	}
+	send := func(id uint64, command string) error {
+		return app.SendChannel(context.Background(), id, link, command, "ascii", "lf")
+	}
+	if send(a, "OLD") == nil {
+		t.Fatal("retired tab accepted a write")
+	}
+	if err := send(next, "NEW"); err != nil {
+		t.Fatal(err)
+	}
+	if send(a, "OLD") == nil {
+		t.Fatal("late confirmation reached a replacement")
 	}
 	old := roundTripJointFile(t, &app, frozen)
 	old.Trigger.Channel = a
@@ -212,6 +237,17 @@ func TestJointLoopbackReconnect(t *testing.T) {
 	if len(near.Lines) != 400 || near.Lines[0] != moved.Sample.Channels[2].Lines[0] ||
 		near.Lines[1].Hex != "61667465720a" || !near.Received[0].Equal(moved.Sample.Channels[2].Received[0]) {
 		t.Fatal("lost peer context despite zero ring evictions")
+	}
+	if err := app.RemoveChannel(next); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const want = "NEW\n"
+	got, err := io.ReadAll(io.LimitReader(replacement, int64(len(want)+1)))
+	if err != nil || string(got) != want {
+		t.Fatalf("replacement received %q, want %q followed by EOF: %v", got, want, err)
 	}
 }
 
