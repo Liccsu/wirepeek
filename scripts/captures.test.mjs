@@ -75,7 +75,12 @@ initUI({ settings: { rules: [], highlights: [] } });
 initPanels();
 initTerminal();
 const { initChannels } = await import('../frontend/channels.js');
-initChannels();
+// The mock replaces each listener. Give each case a fresh channel
+// selection, as it would have on a new desktop launch.
+test.beforeEach(() => {
+  $('timelineHex').setAttribute('aria-pressed', 'false');
+  initChannels();
+});
 initCaptures([]);
 
 function capture(id, after = 30, before = 100) {
@@ -1191,7 +1196,7 @@ test('timeline export transmits only the frozen ID, serializes dialogs and relea
   t.mock.method(window.mygo,'call',async(method,...args)=>{
     if (method==='Terminal.ChannelList') return [{id:13,kind:'tcp',address:'localhost:1'}];
     if (method==='Terminal.PollChannels') return {id:args[0],primary:{status:{}},secondary:{status:{}}};
-    if (method==='Terminal.ChannelTimeline') return {id:++seq,tabs:[],sample:{Channels:[{Lines:null}],Order:null}};
+    if (method==='Terminal.ChannelTimeline') return {id:++seq,tabs:[{id:13,kind:'tcp',address:'localhost:1'}],sample:{Channels:[{Lines:null},{}],Order:null}};
     calls.push([method,...args]);
     if (method==='Terminal.ExportTimeline') return pending.promise;
     if (method!=='Terminal.ReleaseTimeline') throw Error(method);
@@ -1225,7 +1230,7 @@ test('one-shot joint capture ignores old alerts and pins only the selected sourc
     if (method==='Terminal.PollChannels') return {id:22,primary:pane(99),secondary:pane(observed)};
     calls.push([method,...args]);
     if (method==='Terminal.ChannelTriggerMark') return 3;
-    if (method==='Terminal.TriggerTimeline') return {id:51,tabs:[],sample:{Channels:[],Order:null},
+    if (method==='Terminal.TriggerTimeline') return {id:51,tabs:[{id:22,kind:'rtt',address:'localhost:22'}],sample:{Channels:[{},{}],Order:null},
       trigger:{channel:22,rule:'HardFault',line:{id:8,trigger:4,hex:'ff',text:'old'},at:'',inTail:false}};
     if (method!=='Terminal.ReleaseTimeline') throw Error(method);
   });
@@ -3515,7 +3520,7 @@ for (const mode of ['failure', 'success', 'cancel']) {
       if (method === 'Terminal.PollChannels') return ++polls === 2 ? late.promise : frame(polls);
       if (method === 'Terminal.TriggerTimeline') {
         triggered.push([id, capture]);
-        return {id:71, tabs:[], sample:{Channels:[], Order:null}};
+        return {id:71, tabs:[{id:42,kind:'tcp',address:'127.0.0.1:1'}], sample:{Channels:[{},{}], Order:null}};
       }
       if (method !== 'Terminal.ReleaseTimeline') throw Error(method);
     });
@@ -4151,5 +4156,210 @@ for (const action of ['return to tab', 'reopen', 'stale active poll', 'disk fail
     r = {...draining,finished:true};
     await refresh();
     assert.equal(remove.disabled, false);
+  });
+}
+
+for (const action of ['switch', 'reopen', 'late list', 'failure', 'early freeze', 'missing freeze', 'reordered freeze', 'freeze']) {
+  test('secondary RAW pending removal permits ' + action, async t => {
+    const late = Promise.withResolvers(), list = Promise.withResolvers(), calls = [];
+    const ids = action === 'reordered freeze' ? [721,722,723] : [721,722];
+    const tabs = ids.map(id => ({id,kind:'tcp',address:'127.0.0.1:7123'}));
+    const original = {id:92,path:'PRIVATE.raw',active:true,bytes:10,dropped:0};
+    const other = {...original,id:93,path:'peer.raw'};
+    const dialog = $('channelDialog'), remove = $('removeChannel');
+    t.mock.method(globalThis, 'setTimeout', () => 0);
+    t.mock.method(window.mygo, 'call', async (method,...args) => {
+      const [id] = args;
+      if (method === 'Terminal.ChannelList') return calls.length && action === 'late list' ? list.promise : tabs;
+      if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{
+        status:{state:'CONNECTED'},connectionId:1,recording:id === 721 ? original : other,
+      }};
+      calls.push([method,...args]);
+      if (method === 'Terminal.RemoveChannel') return late.promise;
+      if (method === 'Terminal.StopChannelRecording') return {...other,active:false,finished:true};
+      if (method === 'Terminal.ChannelTimeline') {
+        const members = action === 'early freeze' ? tabs : action === 'missing freeze' ? [] : tabs.slice(1);
+        if (action === 'reordered freeze') members.reverse();
+        return {id:74,tabs:members,sample:{Channels:[{},...members.map(()=>({}))],Order:[]}};
+      }
+      if (method === 'Terminal.ReleaseTimeline') return;
+      throw Error(method);
+    });
+    await $('openChannels').click();
+    await nextTurn();
+    $('channelTabs').children[0].onclick();
+    await nextTurn();
+    const removing = remove.click();
+    t.after(async () => {
+      late.resolve(null);
+      await removing;
+      if ($('timelineDialog').open) $('timelineDialog').close();
+      dialog.close();
+    });
+    if (action === 'reopen' || action === 'late list') {
+      dialog.close();
+      const opening = $('openChannels').click();
+      if (action === 'late list') {
+        late.resolve(null);
+        await removing;
+        list.resolve(tabs);
+      }
+      await opening;
+      assert.ok(dialog.open);
+    }
+    if (action.includes('freeze')) {
+      await $('freezeChannels').click();
+      assert.deepEqual(calls[1], ['Terminal.ChannelTimeline']);
+      assert.equal(!!$('timelineDialog').open, action === 'freeze');
+      if (action !== 'freeze') assert.deepEqual(calls[2], ['Terminal.ReleaseTimeline',74]);
+      else $('timelineDialog').close();
+    }
+    assert.equal($('channelTabs').children.length, ids.length - 1);
+    assert.equal($('extraName').textContent, '附加通道');
+    assert.equal(remove.disabled, true);
+    await remove.events.click();
+    $('channelTabs').children[0].onclick();
+    await nextTurn();
+    assert.equal($('extraName').textContent, '附加 #722');
+    await $('stopExtraRecord').click();
+    assert.deepEqual(calls.at(-1), ['Terminal.StopChannelRecording',722,93]);
+    if (action === 'failure') late.reject(Error('PRIVATE.raw'));
+    else late.resolve({...original,active:false,finished:true,error:'PRIVATE.raw',dropped:2});
+    await removing;
+    assert.equal($('extraName').textContent, '附加 #722');
+    assert.match($('extraRecording').textContent, /peer\.raw/);
+    assert.doesNotMatch(['removedRecording','extraRecordingError','channelActionError','noticeText']
+      .map(id => $(id).textContent).join(' '), /PRIVATE/);
+    assert.equal(calls.filter(([m]) => m === 'Terminal.RemoveChannel').length, 1);
+  });
+}
+
+test('secondary RAW pending removal never reselects an unconfirmed single target', async t => {
+  const tab = {id:741,kind:'tcp',address:'127.0.0.1:7555'};
+  const calls = [];
+  t.mock.method(globalThis,'setTimeout',() => 0);
+  t.mock.method(window.mygo,'call',async (method,id) => {
+    if (method === 'Terminal.ChannelList') return [tab];
+    if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{
+      status:{state:'CONNECTED'},connectionId:1,recording:{id:17,active:true,path:'PRIVATE.raw',bytes:2,dropped:0},
+    }};
+    if (method === 'Terminal.ChannelTriggerMark') return 0;
+    calls.push([method,id]);
+    throw Error('PRIVATE.raw');
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  const old = $('channelTabs').children[0];
+  old.onclick();
+  await nextTurn();
+  await $('armExtra').click();
+  await $('removeChannel').events.click();
+  assert.deepEqual(calls, []);
+  await $('cancelArm').click();
+  await $('removeChannel').click();
+  old.onclick();
+  assert.equal($('removeChannel').disabled, true);
+  assert.match($('removedRecording').textContent, /#741.*未知/);
+  $('channelDialog').close();
+  await $('openChannels').click();
+  await nextTurn();
+  assert.equal($('extraName').textContent, '附加通道');
+  assert.equal($('removeChannel').disabled, true);
+  assert.equal($('extraRecording').textContent, '');
+  $('channelTabs').children[0].onclick();
+  await nextTurn();
+  assert.equal($('extraName').textContent, '附加 #741');
+  assert.deepEqual(calls,[['Terminal.RemoveChannel',741]]);
+});
+
+test('secondary RAW pending removal releases only the retried slot on success', async t => {
+  const tabs = [751,752,753].map(id => ({id,kind:'tcp',address:'127.0.0.1:7510'}));
+  const dialog = $('channelDialog'), remove = $('removeChannel'), add = $('addChannel');
+  const calls = [], peer = Promise.withResolvers();
+  t.mock.method(globalThis,'setTimeout',() => 0);
+  t.mock.method(window.mygo,'call',async (method,id) => {
+    if (method === 'Terminal.ChannelList') return tabs;
+    if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{status:{}}};
+    calls.push([method,id]);
+    if (method === 'Terminal.RemoveChannel') {
+      if (calls.length <= 2) throw Error('request rejected');
+      if (id === 752) return peer.promise;
+      return null;
+    }
+    if (method === 'Terminal.AddChannel') return 754;
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  t.after(() => { peer.resolve(null); dialog.close(); });
+  for (let rejected = 0; rejected < 2; rejected++) {
+    $('channelTabs').children[0].onclick();
+    await remove.click();
+    assert.match($('removedRecording').textContent, /#751.*未知/);
+    dialog.close();
+    await $('openChannels').click();
+    assert.equal(remove.disabled, true);
+  }
+  $('channelKind').value = 'tcp';
+  $('channelAddress').value = tabs[0].address;
+  $('channelAddress').events.input();
+  assert.equal(add.disabled, true);
+  $('channelTabs').children[0].onclick();
+  await remove.click();
+  assert.equal($('channelTabs').children.length, 2);
+  assert.equal(add.disabled, false);
+  $('channelTabs').children[0].onclick();
+  const pending = remove.click();
+  await add.click();
+  $('channelAddress').value = tabs[0].address;
+  $('channelAddress').events.input();
+  assert.equal(add.disabled, true);
+  await add.events.click();
+  assert.deepEqual(calls, [
+    ['Terminal.RemoveChannel',751], ['Terminal.RemoveChannel',751], ['Terminal.RemoveChannel',751],
+    ['Terminal.RemoveChannel',752], ['Terminal.AddChannel','tcp'],
+  ]);
+  peer.resolve(null);
+  await pending;
+  assert.equal($('extraName').textContent, '附加 #754');
+  assert.equal(add.disabled, false);
+});
+
+for (const lost of ['add', 'remove and add']) {
+  test('secondary RAW pending removal never targets a replacement after timeout of ' + lost, async t => {
+    const dialog = $('channelDialog'), calls = [], address = '127.0.0.1:7610';
+    let stale = lost === 'add';
+    t.mock.method(globalThis,'setTimeout',() => 0);
+    t.mock.method(window.mygo,'call',async (method,id) => {
+      if (method === 'Terminal.ChannelList') {
+        if (calls.length && stale) return [];
+        return [{id:calls.length ? 762 : 761,kind:'tcp',address}];
+      }
+      if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{status:{}}};
+      calls.push([method,id]);
+      if (method === 'Terminal.RemoveChannel' && lost === 'add') return null;
+      throw Error('timeout');
+    });
+    await $('openChannels').click();
+    t.after(() => dialog.close());
+    $('channelTabs').children[0].onclick();
+    await $('removeChannel').click();
+    $('channelKind').value = 'tcp';
+    $('channelAddress').value = address;
+    $('channelAddress').events.input();
+    await $('addChannel').click();
+    if (stale) {
+      dialog.close();
+      await $('openChannels').click();
+      assert.equal($('channelTabs').children.length, 0);
+      stale = false;
+    }
+    for (let i = 0; i < 2; i++) {
+      dialog.close();
+      await $('openChannels').click();
+      assert.match($('channelTabs').children[0].textContent, /#762/);
+      assert.equal($('extraName').textContent, '附加通道');
+      await $('removeChannel').events.click();
+    }
+    assert.deepEqual(calls, [['Terminal.RemoveChannel',761], ['Terminal.AddChannel','tcp']]);
   });
 }
