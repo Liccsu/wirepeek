@@ -39,6 +39,8 @@ Windows 解压目录内运行下列命令即可验证完整回环。仅需 Pytho
 python .\examples\mcp_harness.py --wirepeek .\wirepeek.exe
 ```
 
+在源码目录可用[多步回环计划](docs/mcp.md#多步回环计划)逐条检查新回复。默认只校验计划，显式执行时连接脚本自建的本机模拟对端，超时不重发，保留双向原始字节。
+
 ### 离线对照两次故障
 
 在源码目录为两份原始故障快照各指定对应的 ARM 小端 ELF32 或 AXF。无需连接设备。

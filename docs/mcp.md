@@ -62,9 +62,39 @@ python3 examples/mcp_harness.py --wirepeek ./wirepeek --output ./runs
 
 如果无法建立目录，标准输出中的 `artifacts` 为 `null`。若结果文件已存在或写入失败，以标准输出的 `reportError` 为准，不覆盖原文件。失败目录中的 RAW、索引与快照可能不完整。报告含本机路径，分享前请检查。源码目录可运行 `python -B -m unittest discover -s scripts` 验证失败分支。设置环境变量 `WIREPEEK_EXE` 指向本机编译的程序后，还会实际回环核对三份指纹。
 
+### 多步回环计划
+
+在源码目录运行 [mcp_plan.py](../scripts/mcp_plan.py)，仅需 Python 3.9+ 标准库。将下面的内容以 UTF-8 保存为 `plan.json`。
+
+```json
+{
+  "schema": "wirepeek.plan.v1",
+  "steps": [
+    {"send": "status", "reply": "READY", "expect": "READY", "timeoutMs": 3000},
+    {"send": "ONCE", "reply": "READY", "expect": "READY", "timeoutMs": 300, "late": true},
+    {"send": "version", "reply": "v2", "expect": "v2", "timeoutMs": 3000}
+  ]
+}
+```
+
+```sh
+python -B scripts/mcp_plan.py plan.json
+python -B scripts/mcp_plan.py plan.json --execute --wirepeek ./bin/wirepeek --output ./runs
+```
+
+第一条命令只校验计划，成功时显示 `VALID`、步数与计划原始字节的 SHA-256，不建目录、不启动进程。第二条重新校验整份计划，再用指定的可信程序运行独立 MCP。仅连接脚本自己在 `127.0.0.1` 随机端口启动的模拟对端。计划不能选择程序、端点、工具、设备或输出位置。
+
+计划须为普通文件，最多 64 KiB，1 至 16 步。拒绝重复键及未知字段。每步的 `send`、`reply` 和 `expect` 分别是指令、模拟回复和期望的完整行，均为单行可打印文本，不能全为空白，每项最多 240 个 UTF-8 字节。保留首尾空格，发送和回复自动追加 LF。按字面量区分大小写，正则特殊字符没有额外含义。`timeoutMs` 为 50 至 5000 的整数。只有 `late` 可省略，默认 `false`。
+
+示例会**有意在第二步失败**。开始前注入第 1 行旧 READY，每步通过 `send_and_wait` 等待新的完整回复。第一步命中第 2 行。第二步等待超时后，模拟对端才发送 READY，脚本用该步之前的游标查到第 3 行，记为 `lateLine`，不改判成功。每条指令最多写一次，失败后不执行余下步骤。去掉 `"late": true` 及其前面的逗号，即可演练三步成功。若对端立即回复却与期望不符，超时后另记实际回复的 `observedLine`。
+
+执行时在新目录保留 `tx.raw`（模拟对端实收）、`rx.raw`（WirePeek 录制）及独占新建的 `result.json`。报告含计划和 WirePeek 程序摘要、每个已尝试步骤的状态、可用的字节数和行号，省略命令与回复原文。程序指纹不能证明目标固件或设备身份。报告含本机路径，原始记录可能含敏感内容。只有 `peerEOF=true` 表示断开时预期指令后直接读到 EOF。`evidenceComplete=true` 表示双向字节已核对，超时失败也可能拥有完整记录。异常中断时尽量停止录制，`partial` 仅记录可读取的部分证据摘要，不能据此断言没有重发。报告写入失败时查看标准输出中的 `reportError`。
+
+退出码 0 表示校验通过或执行成功，1 表示执行或保存失败，2 表示计划或参数错误。这个独立的 `wirepeek.plan-result.v1` 报告不适用于下文的固定回环归档及比较工具。
+
 ### 保存本轮回环证据
 
-在上面的回环命令末尾加 `--archive`，进程退出后会尝试在本轮目录独占新建 `evidence.zip`，成功和失败均可使用。默认不打包，不上传。仅接收单链接的普通文件，包括 `rx.raw`（最多 2 MiB）、可选的 `rx.raw.wpidx`（1 MiB）及 `fault.json`（8 MiB）。`manifest.json` 保存回环结果和每个成员的长度及 SHA-256，省略本机输出目录。清单不能证明来源，原始文件可能含地址、路径及敏感日志，分享前需自行检查。
+在 `examples/mcp_harness.py` 回环命令末尾加 `--archive`，进程退出后会尝试在本轮目录独占新建 `evidence.zip`，成功和失败均可使用。默认不打包，不上传。仅接收单链接的普通文件，包括 `rx.raw`（最多 2 MiB）、可选的 `rx.raw.wpidx`（1 MiB）及 `fault.json`（8 MiB）。`manifest.json` 保存回环结果和每个成员的长度及 SHA-256，省略本机输出目录。清单不能证明来源，原始文件可能含地址、路径及敏感日志，分享前需自行检查。
 
 失败包可能只有清单或部分记录。已有校验值的接收流和快照必须存在并通过复核。归档失败会保留先前的异常，另记 `archiveError`，退出码为非零。仅在本地报告返回 `archive` 时使用对应的包，勿使用残留或同名文件。
 
