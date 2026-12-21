@@ -31,11 +31,13 @@ go test -race -count=10 -timeout=2m -run '^TestJointSendReconnect$' ./internal/e
 ### 附加通道独立录制
 
 ```sh
-go test -race -count=10 -timeout=2m -run '^TestChannelRecording(Dialog)?$' . ./internal/engine
+go test -race -count=10 -timeout=2m -run '^TestChannelRecording(Dialog|Drain)?$' . ./internal/engine
 node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 ```
 
 引擎测试用同一 TCP 回环地址模拟 TCP 和已有 RTT 服务，核对两路连接同号、文件互斥、索引保留名、旧代次失效、断开后停止、移除与退出排空，逐字节比较四份临时 RAW。桌面测试替代系统保存框，覆盖选择时同地址重建、取消、重入、已有索引和主通道隔离。Node 模拟分栏 IPC，覆盖启动前后迟到的轮询、启动回执晚于写盘失败、移除提示、收起和后台状态。写入失败与慢盘另见引擎用例 `TestRecordingFailureReported` 和 `TestSlowDiskCannotBlockProducer`，两者使用写入替身。未启动原生窗口或探针。
+
+单独复跑收尾隔离用 `go test -race -count=10 -timeout=2m -run '^TestChannelRecordingDrain$' ./internal/engine`。同一地址的 TCP 与模拟 RTT 各接一路。TCP 用可控写入替身阻塞刷盘，分别接受全部 5 字节、只接受前 3 字节、接受全部后在关闭时报错。放行前检查两路继续收流、手动与触发取样、模拟 RTT 独立停止及临时 RAW。放行后核对实际写入前缀、已知丢失、状态和移除回执。限时放行只为避免回归时卡住清理，触发超时则测试失败。
 
 ### 复跑 Python 回归
 

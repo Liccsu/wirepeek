@@ -1,22 +1,24 @@
 package engine
 
 import (
+	"encoding/hex"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
-func TestChannelRecording(t *testing.T) {
-	var g ExtraChannels
-	defer g.Close()
-	dir := t.TempDir()
+func recordingPeers(t *testing.T, g *ExtraChannels) func(string) (ChannelTarget, net.Conn) {
+	t.Helper()
 	listener := listen(t).(*net.TCPListener)
-	open := func(kind string) (ChannelTarget, net.Conn) {
+	return func(kind string) (ChannelTarget, net.Conn) {
 		t.Helper()
 		cfg := config(listener.Addr().String())
 		if kind == "rtt" {
@@ -42,6 +44,13 @@ func TestChannelRecording(t *testing.T) {
 		})
 		return target, c
 	}
+}
+
+func TestChannelRecording(t *testing.T) {
+	var g ExtraChannels
+	defer g.Close()
+	dir := t.TempDir()
+	open := recordingPeers(t, &g)
 	start := func(target ChannelTarget, previous uint64, name string) uint64 {
 		t.Helper()
 		r, err := g.StartRecording(t.Context(), target, previous, filepath.Join(dir, name))
@@ -150,4 +159,153 @@ func TestChannelRecording(t *testing.T) {
 	check("two.raw", "B\n")
 	check("three.raw", "tail")
 	check("four.raw", "exit")
+}
+
+// Block the first flush and retain only the exact prefix accepted by Write.
+type channelDrainWriter struct {
+	stalledWriter
+	accepted []byte
+	limit    int
+	closeErr error
+}
+
+func (w *channelDrainWriter) Write(p []byte) (int, error) {
+	n, err := w.stalledWriter.Write(p)
+	n = min(n, w.limit-len(w.accepted))
+	w.accepted = append(w.accepted, p[:n]...)
+	return n, err
+}
+
+func (w *channelDrainWriter) Close() error { return w.closeErr }
+
+func TestChannelRecordingDrain(t *testing.T) {
+	const prefix, later, fault = "\x00\xffA\r\n", "after stop\n", "HardFault peer\r\n"
+	for _, tc := range []struct {
+		name     string
+		limit    int
+		closeErr error
+		wantErr  string
+	}{
+		{"slow", len(prefix), nil, ""},
+		{"short", 3, nil, io.ErrShortWrite.Error()},
+		{"close", len(prefix), errors.New("close failed"), "close failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary := New()
+			defer primary.Close()
+			var g ExtraChannels
+			defer g.Close()
+			open := recordingPeers(t, &g)
+			a, tcp := open("tcp")
+			b, rtt := open("rtt")
+			for _, peer := range []net.Conn{tcp, rtt} {
+				if err := peer.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := &channelDrainWriter{
+				stalledWriter: stalledWriter{entered: make(chan struct{}), release: make(chan struct{})},
+				limit:         tc.limit,
+				closeErr:      tc.closeErr,
+			}
+			release := sync.OnceFunc(func() { close(w.release) })
+			defer release()
+			r := newWriterRecorder("blocked.raw", w, nil)
+			if err := g.installRecording(a, 0, r); err != nil {
+				r.close()
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "peer.raw")
+			other, err := g.StartRecording(t.Context(), b, 0, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, tcp, []byte(prefix))
+			waitFor(t, "first prefix queued", func() bool { return r.queued.Load() == uint64(len(prefix)) })
+
+			type result struct {
+				rec ChannelRecording
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				rec, err := g.StopRecording(a.Channel, r.channelRecordID)
+				done <- result{rec, err}
+			}()
+			// A regression holding the group lock must fail, not hang cleanup.
+			timer := time.AfterFunc(10*time.Second, release)
+			defer timer.Stop()
+			for _, signal := range []<-chan struct{}{r.stop, w.entered} {
+				select {
+				case <-signal:
+				case <-time.After(5 * time.Second):
+					t.Fatal("recording did not enter blocked drain")
+				}
+			}
+			pending, states := g.Recordings(a.Channel)
+			if pending.ID != r.channelRecordID || pending.Active || pending.Finished || pending.Dropped != 0 ||
+				states[b.Channel] != "active" || g.CheckRecording(a, pending.ID) == nil {
+				t.Fatal("incorrect drain state", pending, states)
+			}
+			active, states := g.Recordings(b.Channel)
+			if active.ID != other.ID || !active.Active || states[a.Channel] != "draining" {
+				t.Fatal("wrong background drain state", active, states)
+			}
+			// The first receiver stays live after recording stops. The second
+			// must trigger and finish its own file before we allow A to flush.
+			write(t, tcp, []byte(later))
+			write(t, rtt, []byte(fault))
+			waitFor(t, "joint sample during drain", func() bool {
+				s, err := g.Timeline(primary, a.Channel, b.Channel)
+				return err == nil && len(s.Channels) == 3 && len(s.Channels[1].Lines) == 2 && len(s.Channels[2].Lines) == 1
+			})
+			s, trigger, err := g.TriggeredTimeline(primary, b.Channel, 1, a.Channel, b.Channel)
+			if err != nil || trigger == nil || trigger.Channel != b.Channel || !trigger.InTail ||
+				trigger.Rule != "HardFault" || trigger.Line.Trigger != 1 ||
+				len(s.Channels) != 3 || len(s.Channels[0].Lines) != 0 || len(s.Channels[1].Lines) != 2 || len(s.Channels[2].Lines) != 1 ||
+				s.Channels[1].Lines[0].Hex != hex.EncodeToString([]byte(prefix)) ||
+				s.Channels[1].Lines[1].Hex != hex.EncodeToString([]byte(later)) ||
+				s.Channels[2].Lines[0] != trigger.Line || trigger.Line.Hex != hex.EncodeToString([]byte(fault)) ||
+				s.Channels[1].DroppedBytes != 0 || s.Channels[2].DroppedBytes != 0 {
+				t.Fatal("wrong frozen evidence", trigger, err)
+			}
+			peer, err := g.StopRecording(b.Channel, other.ID)
+			if err != nil || peer.ID != other.ID || !peer.Finished || peer.Error != "" || peer.Dropped != 0 || peer.Bytes != uint64(len(fault)) {
+				t.Fatal("peer stop", peer, err)
+			}
+			if raw, err := os.ReadFile(path); err != nil || string(raw) != fault {
+				t.Fatal("peer bytes", raw, err)
+			}
+			if !timer.Stop() {
+				t.Fatal("peer work waited for blocked writer")
+			}
+			select {
+			case <-done:
+				t.Fatal("stop returned before flush")
+			default:
+			}
+			release()
+			select {
+			case got := <-done:
+				rec := got.rec
+				if got.err != nil || rec.ID != pending.ID || !rec.Finished || rec.Active ||
+					rec.Bytes != uint64(tc.limit) || rec.Dropped != uint64(len(prefix)-tc.limit) ||
+					string(w.accepted) != prefix[:tc.limit] || (tc.wantErr == "") != (rec.Error == "") || !strings.Contains(rec.Error, tc.wantErr) {
+					t.Fatal("wrong drain result", rec, got.err, w.accepted)
+				}
+				wantState := ""
+				if tc.wantErr != "" {
+					wantState = "error"
+				}
+				if current, states := g.Recordings(b.Channel); current != peer || states[a.Channel] != wantState {
+					t.Fatal("peer status changed or error attributed to wrong channel", current, states)
+				}
+				if final, err := g.RemoveWithRecording(a.Channel); err != nil || final != rec {
+					t.Fatal("removal changed final status", final, err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("stop did not finish")
+			}
+		})
+	}
 }
