@@ -87,6 +87,7 @@ type worker struct {
 	// One timestamp per possible retained ID. No scanning or allocations on receive.
 	readTimes  [logCapacity]time.Time
 	contiguous int
+	ordered    int // Length of the timed, wall-clock ordered suffix across sessions.
 	stamp      string
 	meta       map[string]string
 	highlights []*regexp.Regexp
@@ -111,6 +112,7 @@ func (w *worker) bufferSpan() (int, int64) {
 func (w *worker) clearBuffer() {
 	w.linkEnd = ""
 	w.ring = newLogRing()
+	w.ordered = 0
 	w.contiguous = 0
 	w.previousLine = time.Time{}
 	w.framer = stream.Framer{Codec: w.framer.Codec}
@@ -136,7 +138,15 @@ func (w *worker) line(b []byte, continued bool) stream.Line {
 	if !l.HasDelta {
 		w.contiguous = 0
 	}
-	if !w.received.IsZero() {
+	if w.received.IsZero() {
+		w.ordered = 0
+	} else {
+		// Binary search on demand needs wall time, even across reconnects.
+		// Go's monotonic comparison alone can hide a wall-clock correction.
+		if w.ordered > 0 && w.received.Round(0).Before(w.readTimes[(w.seq-1)%logCapacity].Round(0)) {
+			w.ordered = 0
+		}
+		w.ordered = min(w.ordered+1, logCapacity)
 		w.readTimes[w.seq%logCapacity] = w.received
 		w.contiguous = min(w.contiguous+1, logCapacity)
 	}

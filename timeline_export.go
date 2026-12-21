@@ -12,6 +12,11 @@ import (
 	"github.com/egoist/mygo"
 )
 
+const (
+	timelineV1 = "wirepeek.timeline.v1"
+	timelineV2 = "wirepeek.timeline.v2"
+)
+
 // Hold one immutable copy, including the original HEX and exact host clocks.
 // Neither paths nor replacement evidence are accepted from the WebView.
 type timelineArchive struct {
@@ -24,7 +29,10 @@ type timelineArchive struct {
 func (a *timelineArchive) freeze(f desktopTimeline) (desktopTimeline, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	f.ID, f.Schema = a.id+1, "wirepeek.timeline.v1"
+	f.ID, f.Schema = a.id+1, timelineV1
+	if f.Trigger != nil {
+		f.Schema = timelineV2
+	}
 	data, err := json.Marshal(f)
 	if err != nil {
 		return desktopTimeline{}, err

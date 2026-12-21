@@ -274,8 +274,12 @@ func TestJointTrigger(t *testing.T) {
 			if tr.At != "" || tr.Line.Text != "HardFault" || !tr.InTail {
 				t.Fatal(tr)
 			}
-		} else if tr.At == "" || tr.Line.Hex != "486172644661756c74210a" || tr.InTail {
-			t.Fatal(tr)
+		} else {
+			lane := snap.Sample.Channels[1]
+			if tr.At == "" || tr.Line.Hex != "486172644661756c74210a" || !tr.InTail ||
+				snap.Schema != timelineV2 || lane.Window.After != 101 || lane.Lines[0] != tr.Line {
+				t.Fatal(tr, lane.Window)
+			}
 		}
 	}
 	if err = app.RemoveChannel(id); err != nil {

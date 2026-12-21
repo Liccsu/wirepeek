@@ -37,14 +37,29 @@ export function initTimeline() {
       rows.push(line(i, j));
     }
     if (!rows.length) rows.push('暂无可按主机时间排列的记录');
+    const relations = {
+      empty: '无记录，未覆盖触发时刻',
+      unknown: '时钟不足或回拨，取最近记录',
+      earlier: '仅触发前，取末段，未覆盖触发时刻',
+      later: '仅触发后，取首段，未覆盖触发时刻',
+      boundary: '触发前后两行间有缺口或会话切换',
+      between: '触发前后均有记录',
+      equal: '与触发同刻有记录',
+    };
     const stats = lanes.map((c, i) => {
       const t = tabs[i - 1], name = t ? labels[i] + ' ' + t.kind.toUpperCase() + ' ' + t.address : labels[i];
       const lines = c.Lines ?? [];
       if (ordered[i].size < lines.length) {
-        rows.push('', '未排序 · ' + (c.ClockRegression ? '主机时钟回拨' : '主机时间未知') + ' · ' + labels[i]);
+        rows.push('', '未排序 · ' + (c.ClockRegression ? '主机时钟回拨' : c.Window?.Uncertain ? '无法按触发时刻关联' : '主机时间未知') + ' · ' + labels[i]);
         lines.forEach((_, j) => { if (!ordered[i].has(j)) rows.push(line(i, j)); });
       }
-      return [name, lines.length + ' 行', '省略 ' + c.Omitted, '淘汰 ' + c.Evicted,
+      const sampleWindow = c.Window;
+      const coverage = sampleWindow ? [
+        relations[sampleWindow.Relation],
+        '前省略 ' + c.Omitted, '后省略 ' + sampleWindow.After,
+      ] : ['省略 ' + c.Omitted];
+      if (sampleWindow?.GapAfter) coverage.push('窗口后缺口 ' + sampleWindow.GapAfter + ' B');
+      return [name, lines.length + ' 行', ...coverage, '淘汰 ' + c.Evicted,
         '待归属 ' + c.PendingGap + ' B', '累计丢弃 ' + c.DroppedBytes + ' B'].join(' · ');
     });
     text('timelineStats', stats.join('\n'));
