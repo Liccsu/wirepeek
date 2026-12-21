@@ -9,9 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -141,9 +144,10 @@ func RTTArgs(c Config) []string {
 
 // diagnosticWriter retains 8 KiB. Driver messages are separate from target bytes.
 type diagnosticWriter struct {
-	mu     sync.Mutex
-	tail   string
-	report func(Status)
+	mu      sync.Mutex
+	tail    string
+	written uint64
+	report  func(Status)
 }
 
 func (d *diagnosticWriter) Write(b []byte) (int, error) {
@@ -153,6 +157,7 @@ func (d *diagnosticWriter) Write(b []byte) (int, error) {
 	// A pipe read can end in the middle of "Target halted". Include only
 	// the unfinished line, so a later unrelated line cannot replay a reset.
 	prefix := d.tail[strings.LastIndexByte(d.tail, '\n')+1:]
+	d.written += uint64(len(b))
 	d.tail += chunk
 	d.tail = d.tail[max(0, len(d.tail)-limit):]
 	d.mu.Unlock()
@@ -176,38 +181,82 @@ func (d *diagnosticWriter) Write(b []byte) (int, error) {
 	}
 	return len(b), nil
 }
-func (d *diagnosticWriter) text() string { d.mu.Lock(); defer d.mu.Unlock(); return d.tail }
+func (d *diagnosticWriter) snapshot() (string, uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tail, d.written
+}
+func (d *diagnosticWriter) text() string { tail, _ := d.snapshot(); return tail }
 
 type rttLink struct {
 	Link
 	cancel  context.CancelFunc
 	process *backendProcess
 	diag    *diagnosticWriter
+	readErr atomic.Pointer[rttReadError]
 	once    sync.Once
 	err     error
 }
+
+// Only a failed read publishes this snapshot. Close can race a manual stop.
+type rttReadError struct {
+	final   bool // Read already returned the process result
+	written uint64
+}
 type backendProcess struct {
-	done chan struct{}
-	err  error
+	done     chan struct{}
+	err      error
+	killSent bool // written by Cmd.Cancel, read only after Cmd.Wait
 }
 
 func (p *backendProcess) failure() error {
-	if p.err != nil {
+	if p.err != nil && !p.stopped() {
 		return fmt.Errorf("OpenOCD exited: %w", p.err)
 	}
 	return nil
 }
 
+// A successful Kill can race a natural exit. Only suppress the termination
+// status used by os.Process.Kill on this platform.
+func (p *backendProcess) stopped() bool {
+	var exit *exec.ExitError
+	if !p.killSent || !errors.As(p.err, &exit) {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return exit.ExitCode() == 1
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	return ok && status.Signal() == os.Kill
+}
+
 func (r *rttLink) Close() error {
 	r.once.Do(func() {
 		r.err = r.Link.Close()
+		readErr := r.readErr.Load()
 		select {
 		case <-r.process.done:
-			r.err = errors.Join(r.err, r.process.failure())
 			r.cancel()
+			if readErr != nil && readErr.final {
+				return
+			}
 		default:
 			r.cancel()
-			<-r.process.done // termination was explicitly requested
+			<-r.process.done
+			if readErr == nil {
+				return // manual close
+			}
+		}
+		// Wait may have been draining diagnostic output when Read saw EOF.
+		// The engine joins Close and Read before starting another connection.
+		r.err = errors.Join(r.err, r.process.failure())
+		if readErr != nil {
+			// Count bytes instead of matching text: the tail can roll over
+			// or repeat exactly while the diagnostic pipe drains.
+			tail, written := r.diag.snapshot()
+			if n := min(written-readErr.written, uint64(len(tail))); n > 0 {
+				r.err = errors.Join(r.err, fmt.Errorf("RTT late diagnostics: %s", tail[len(tail)-int(n):]))
+			}
 		}
 	})
 	return r.err
@@ -270,6 +319,13 @@ func openRTT(ctx context.Context, c Config, report func(Status)) (Link, error) {
 	procCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	cmd := exec.CommandContext(procCtx, executable, RTTArgs(c)...)
 	cmd.WaitDelay = 2 * time.Second
+	process := &backendProcess{done: make(chan struct{})}
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		err := kill()
+		process.killSent = err == nil
+		return err
+	}
 	hideProcess(cmd)
 	diag := &diagnosticWriter{report: report}
 	cmd.Stdout = diag
@@ -278,7 +334,6 @@ func openRTT(ctx context.Context, c Config, report func(Status)) (Link, error) {
 		cancel()
 		return nil, err
 	}
-	process := &backendProcess{done: make(chan struct{})}
 	go func() { process.err = cmd.Wait(); close(process.done) }()
 	timer := time.NewTimer(10 * time.Second)
 	defer timer.Stop()
@@ -317,12 +372,17 @@ func (r *rttLink) Read(b []byte) (int, error) {
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		timer := time.NewTimer(100 * time.Millisecond)
 		defer timer.Stop()
+		var result rttReadError
 		select {
 		case <-r.process.done:
+			result.final = true
 			err = errors.Join(err, r.process.failure())
 		case <-timer.C:
 		}
-		return n, fmt.Errorf("RTT: %w; %s", err, r.diag.text())
+		tail, written := r.diag.snapshot()
+		result.written = written
+		r.readErr.Store(&result)
+		return n, fmt.Errorf("RTT: %w; %s", err, tail)
 	}
 	return n, err
 }

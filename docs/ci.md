@@ -8,6 +8,16 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 测试命令见[路线](roadmap.md)。硬件拔插、桌面实际渲染、签名和公证需单独验收。Windows 可用 `scripts/verify.ps1` 验证完整交付目录。
 
+### 托管 RTT 进程退出与诊断
+
+```sh
+go test -race -count=10 -timeout=2m -run '^(TestManagedRTTProcess|TestRTTExitWindow|TestRTTLateDiagnostic|TestSplitProbeDiagnostics)$' ./internal/transport
+```
+
+测试程序自启子进程模拟 OpenOCD，仅监听本机随机端口。分别检查进程已退出、套接字先关闭而诊断尚未排空、套接字关闭后进程仍存活，以及不预先等待进程的自然退出。异常退出要能从读取或读取与关闭合并后的错误中查到 EOF、退出码 7 和最后一条断探针诊断，各项退出证据不重复。仍在运行的模拟进程由关闭操作终止，不得误报崩溃。
+
+模拟时钟另测正常数据立即返回、读错后 50 毫秒内收到进程结果、100 毫秒仍无结果时先返回读错。读取返回后再关闭时，补入迟到的进程状态和新增诊断，覆盖尾部滚动、相同文本和超过 8 KiB 的新内容。以上均未打开探针或目标板，不覆盖写入失败先触发关闭的交错。
+
 ### 多通道联合触发与回读
 
 在源码目录运行 `go test -count=10 -timeout=2m -run '^(TestJointLoopbackReconnect|TestTimelineTriggerPreviousBoundary|TestTimelineGapFragment)$' .`。测试仅监听本机随机端口，主通道、附加 TCP 和模拟 RTT 服务分别接收不同的 HardFault，每路的行号和快照号相同。关闭并重建附加通道后，核对旧冻结记录、变更后的通道顺序和迟到请求。主通道在 4,096 字节分片后断开，重新连接同一地址。导出和只读打开使用临时文件代替系统选择框。另测缺口前的短残段、同一连接的合法续段，以及跨会话、缺口伪造的前一分片。未连接探针，不覆盖原生窗口交互。
