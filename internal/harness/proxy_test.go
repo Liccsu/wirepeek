@@ -1,0 +1,128 @@
+package harness
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/Liccsu/wirepeek/internal/engine"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Run the production stdio bridge in two separate processes. Only the parent
+// owns the local listener, the engine, the TCP connection and the recording.
+func TestProxyReattach(t *testing.T) {
+	if flag.NArg() == 2 && flag.Arg(0) == "wirepeek-test-proxy" {
+		if err := Attach(t.Context(), flag.Arg(1)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		// Keep test runner output off the JSON-RPC stream.
+		os.Exit(0)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	o := options(t)
+	h, err := Listen(dir, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := h.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	proxy := func() fixture {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestProxyReattach$", "--", "wirepeek-test-proxy", dir)
+		cmd.Stderr = os.Stderr
+		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+		cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cs.Close() })
+		return fixture{t, o, cs}
+	}
+	closeProxy := func(f fixture) {
+		t.Helper()
+		if err := f.client.Close(); err != nil {
+			t.Fatal("stdio shutdown", err)
+		}
+		for h.Status().Attached && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		if ctx.Err() != nil || h.Status().Attached {
+			t.Fatal("proxy failed to release desktop")
+		}
+	}
+
+	first := proxy()
+	l := listen(t)
+	first.call("start_recording", fields{"name": "rx.raw"})
+	first.call("connect", fields{"kind": "tcp-client", "address": l.Addr().String()})
+	peer := accept(t, l)
+	if err := peer.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data string) {
+		t.Helper()
+		if n, err := io.WriteString(peer, data); err != nil || n != len(data) {
+			t.Fatal("loopback write", n, err)
+		}
+	}
+	const before, between, after = "BEFORE\n", "\x00\xff\nHard", "Fault\n"
+	write(before)
+	first.call("wait_for_log", fields{"text": "BEFORE", "completeOnly": true})
+	cursor, ok := first.call("mark_log", nil)["cursor"].(fields)
+	if !ok || cursor["line"] != float64(1) || cursor["partialBytes"] != float64(0) {
+		t.Fatal("unexpected starting cursor", cursor)
+	}
+	closeProxy(first)
+
+	// Require the desktop to process the partial line before the next proxy
+	// starts. Merely buffering bytes in the OS socket would not prove this.
+	write(between)
+	match, err := o.Engine.WaitForLog(ctx, engine.Query{Text: "Hard"}, nil, false)
+	if err != nil || !match.Partial || match.Line.Text != "Hard" || h.Status().Attached {
+		t.Fatal("desktop did not receive while detached", match, err)
+	}
+	second := proxy()
+	hit := second.call("wait_for_log", fields{"cursor": cursor, "text": "00 ff 0a 48 61 72 64", "hex": true})
+	if hit["matchedHex"] != "00ff0a48617264" {
+		t.Fatal("lost detached bytes", hit)
+	}
+	second.call("send", fields{"mode": "ascii", "data": "PING", "ending": "lf"})
+	var wire [5]byte
+	if _, err := io.ReadFull(peer, wire[:]); err != nil || string(wire[:]) != "PING\n" {
+		t.Fatal("original peer did not receive PING", wire, err)
+	}
+	write(after)
+	fault := second.call("wait_for_capture", fields{"rule": "HardFault", "onTrigger": true})
+	if fault["triggerId"] != float64(3) || fault["before"] != float64(2) {
+		t.Fatal("lost trigger context", fault)
+	}
+	const want = before + between + after
+	record := second.call("stop_recording", nil)
+	raw, err := os.ReadFile(filepath.Join(o.Root, "rx.raw"))
+	if err != nil || string(raw) != want || record["bytes"] != float64(len(want)) || record["dropped"] != float64(0) {
+		t.Fatalf("recording %x: %v %v", raw, record, err)
+	}
+	second.call("disconnect", nil)
+	closeProxy(second)
+}
