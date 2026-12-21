@@ -54,21 +54,29 @@ func relation(a, b string) string {
 	return "different"
 }
 
-func inspect(ctx context.Context, file, image string, limit int) (observation, error) {
-	var o observation
+func readSnapshot(ctx context.Context, file string) (stream.Capture, string, error) {
 	invalid := errors.New("请选择不超过 16 MiB 的故障快照 JSON 普通文件")
 	if !strings.EqualFold(filepath.Ext(file), ".json") {
-		return o, invalid
+		return stream.Capture{}, "", invalid
 	}
 	data, err := selectedfile.Read(ctx, file, 2, stream.MaxSnapshotBytes, invalid)
 	if err != nil {
-		return o, err
+		return stream.Capture{}, "", err
 	}
 	c, err := stream.DecodeSnapshot(ctx, data)
 	if err != nil {
+		return stream.Capture{}, "", err
+	}
+	return c, fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func inspect(ctx context.Context, file, image string, limit int) (observation, error) {
+	var o observation
+	c, digest, err := readSnapshot(ctx, file)
+	if err != nil {
 		return o, err
 	}
-	o.Snapshot = fmt.Sprintf("%x", sha256.Sum256(data))
+	o.Snapshot = digest
 	o.Trigger = c.TriggerID
 	if limit > 0 {
 		o.History = historyOf(c, limit)
@@ -146,6 +154,9 @@ func compare(ctx context.Context, a, x, b, y string, limit int) (comparison, err
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "check-target" {
+		return runTarget(ctx, args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "lookup" {
 		return runLookup(ctx, args[1:], out)
 	}

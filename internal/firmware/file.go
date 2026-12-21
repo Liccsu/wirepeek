@@ -48,3 +48,20 @@ func (c *Cache) Load(ctx context.Context, path string, addresses []uint32) (Resu
 	}
 	return resolve(ctx, data, addresses, c)
 }
+
+// FileIdentity reads the digest and GNU note from the same bounded image.
+// Identifying a build does not require an address, symbols or DWARF.
+func FileIdentity(ctx context.Context, path string) (Result, error) {
+	data, err := readImage(ctx, path)
+	if err != nil {
+		return Result{}, err
+	}
+	sections, namesIndex, err := imageSections(data)
+	if err != nil {
+		return Result{}, errors.New("需要 ARM 小端 ELF32 可执行文件和有效的节表")
+	}
+	return Result{
+		SHA256:  fmt.Sprintf("%x", sha256.Sum256(data)),
+		BuildID: buildID(data, sections, namesIndex),
+	}, ctx.Err()
+}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"strings"
 	"time"
 )
 
@@ -153,4 +154,61 @@ func DecodeSnapshot(ctx context.Context, data []byte) (Capture, error) {
 		c.triggerContinued = true
 	}
 	return c, ctx.Err()
+}
+
+// CompleteSnapshotWindow checks whether a decoded snapshot could represent
+// a complete, continuous detector window. It does not authenticate the data.
+func (c Capture) CompleteSnapshotWindow() bool {
+	if !c.Complete || c.Reason != "" || c.BeforeReason != "" || c.triggerContinued ||
+		c.Before < 0 || c.After < 0 || c.Before > timedHistoryLines || c.After > timedAfterLines ||
+		len(c.Lines) != c.Before+1+c.After || !strings.HasSuffix(c.Lines[len(c.Lines)-1].Hex, "0a") {
+		return false
+	}
+	before, after := timedHistoryBytes, timedAfterBytes
+	for i, line := range c.Lines {
+		if line.Gap != 0 || i > 0 && line.Session != "" || !line.HasDelta && line.DeltaMS != 0 {
+			return false
+		}
+		if i < c.Before {
+			before -= cost(line)
+		} else if i > c.Before && c.Timed {
+			after -= cost(line)
+		}
+	}
+	if before < 0 || after < 0 {
+		return false
+	}
+	if !c.Timed && (c.Before != historyLines || c.After != 30) {
+		return false
+	}
+	// A timed capture can close in silence. Nonempty sides need a host
+	// span within [0, 2s] before and [0, 1s) after the trigger.
+	if c.Timed && (c.TriggeredAt == "" || c.BeforeMS != nil && *c.BeforeMS > 2000 ||
+		c.AfterMS != nil && *c.AfterMS >= 1000) {
+		return false
+	}
+	return snapshotSpan(c.Lines[1:c.Before+1], c.BeforeMS, c.Timed) &&
+		snapshotSpan(c.Lines[c.Before+1:], c.AfterMS, c.Timed)
+}
+
+// Each delta ends at its row. Exclude the first row's external interval.
+// Milliseconds are rounded down independently, so n known intervals can
+// lose at most n-1 whole milliseconds relative to the aggregate span.
+func snapshotSpan(rows []Line, span *int64, timed bool) bool {
+	if len(rows) == 0 {
+		return span == nil
+	}
+	if span == nil {
+		return !timed // Older exports and clockless file imports.
+	}
+	var total int64
+	all := true
+	for _, row := range rows {
+		if row.HasDelta {
+			total += int64(row.DeltaMS)
+		} else {
+			all = false
+		}
+	}
+	return total <= *span && (!all || *span-total < int64(len(rows)))
 }

@@ -4,6 +4,7 @@ import "time"
 
 const (
 	timedHistoryLines = 8192
+	timedHistoryBytes = 2 << 20
 	timedAfterLines   = 4096
 	timedAfterBytes   = 1 << 20
 )
@@ -39,7 +40,7 @@ func (d *Detector) SetTimed(enabled bool) {
 		size = timedHistoryLines
 		d.timed = &timedHistory{}
 	}
-	d.previous = NewRing(size, 2<<20)
+	d.previous = NewRing(size, timedHistoryBytes)
 	d.readTimes = make([]time.Time, size)
 }
 

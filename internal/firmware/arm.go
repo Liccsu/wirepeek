@@ -43,20 +43,13 @@ func resolve(ctx context.Context, data []byte, addresses []uint32, cache *Cache)
 	if len(data) > MaxSize || len(addresses) > 16 || len(addresses) == 0 {
 		return Result{}, errImage
 	}
-	var h elf.Header32
-	if !decode(data, 0, &h) || string(h.Ident[:7]) != "\x7fELF\x01\x01\x01" ||
-		h.Version != 1 || h.Type != uint16(elf.ET_EXEC) || h.Machine != uint16(elf.EM_ARM) ||
-		h.Ehsize != 52 || h.Shentsize != 40 || h.Shnum == 0 || h.Shnum > 4096 || h.Shoff < 52 ||
-		uint64(h.Shoff)+uint64(h.Shnum)*40 > uint64(len(data)) {
-		return Result{}, errImage
+	sections, namesIndex, err := imageSections(data)
+	if err != nil {
+		return Result{}, err
 	}
-	sections := make([]elf.Section32, h.Shnum)
 	var table *elf.Section32
 	for i := range sections {
 		s := &sections[i]
-		if !decode(data, h.Shoff+uint32(i)*40, s) {
-			return Result{}, errImage
-		}
 		if s.Type == uint32(elf.SHT_SYMTAB) {
 			if table != nil {
 				return Result{}, errImage
@@ -97,7 +90,7 @@ func resolve(ctx context.Context, data []byte, addresses []uint32, cache *Cache)
 		cached.Matches = slices.Clone(cached.Matches)
 		return cached, nil
 	}
-	out := Result{BuildID: buildID(data, sections, h.Shstrndx), SHA256: fingerprint, Matches: make([]Match, len(addresses))}
+	out := Result{BuildID: buildID(data, sections, namesIndex), SHA256: fingerprint, Matches: make([]Match, len(addresses))}
 	for i := range out.Matches {
 		out.Matches[i].Status = "unknown"
 	}
@@ -114,7 +107,7 @@ func resolve(ctx context.Context, data []byte, addresses []uint32, cache *Cache)
 			return Result{}, errImage
 		}
 		// AAELF32 § Symbol values: Thumb STT_FUNC symbols have bit zero set.
-		if elf.ST_TYPE(sym.Info) != elf.STT_FUNC || sym.Value&1 == 0 || sym.Size == 0 || sym.Shndx == 0 || sym.Shndx >= h.Shnum {
+		if elf.ST_TYPE(sym.Info) != elf.STT_FUNC || sym.Value&1 == 0 || sym.Size == 0 || sym.Shndx == 0 || int(sym.Shndx) >= len(sections) {
 			continue
 		}
 		s := &sections[sym.Shndx]
@@ -158,7 +151,7 @@ func resolve(ctx context.Context, data []byte, addresses []uint32, cache *Cache)
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	sourceRows(ctx, data, sections, h.Shstrndx, addresses, out.Matches)
+	sourceRows(ctx, data, sections, namesIndex, addresses, out.Matches)
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -168,6 +161,24 @@ func resolve(ctx context.Context, data []byte, addresses []uint32, cache *Cache)
 		cache.result.Matches = slices.Clone(out.Matches)
 	}
 	return out, nil
+}
+
+func imageSections(data []byte) ([]elf.Section32, uint16, error) {
+	var h elf.Header32
+	if !decode(data, 0, &h) || string(h.Ident[:7]) != "\x7fELF\x01\x01\x01" ||
+		h.Version != 1 || h.Type != uint16(elf.ET_EXEC) || h.Machine != uint16(elf.EM_ARM) ||
+		h.Ehsize != 52 || h.Shentsize != 40 || h.Shnum == 0 || h.Shnum > 4096 || h.Shoff < 52 ||
+		uint64(h.Shoff)+uint64(h.Shnum)*40 > uint64(len(data)) {
+		return nil, 0, errImage
+	}
+	sections := make([]elf.Section32, h.Shnum)
+	for i := range sections {
+		s := &sections[i]
+		if !decode(data, h.Shoff+uint32(i)*40, s) {
+			return nil, 0, errImage
+		}
+	}
+	return sections, h.Shstrndx, nil
 }
 
 func validSection(data []byte, s *elf.Section32, kind elf.SectionType) bool {
