@@ -27,6 +27,15 @@ func TestProxyReattach(t *testing.T) {
 		os.Exit(0)
 	}
 
+	testProxyHandover(t, false)
+}
+
+func TestProxyReadOnly(t *testing.T) {
+	testProxyHandover(t, true)
+}
+
+func testProxyHandover(t *testing.T, revoke bool) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -41,8 +50,10 @@ func TestProxyReattach(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := h.Close(); err != nil {
-			t.Error(err)
+		if h != nil {
+			if err := h.Close(); err != nil {
+				t.Error(err)
+			}
 		}
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -129,7 +140,7 @@ func TestProxyReattach(t *testing.T) {
 		t.Fatalf("recording %x: %v %v", raw, record, err)
 	}
 
-	// Drop only this test's proxy after observing the complete command on
+	// Interrupt the wait only after observing the complete command on
 	// the wire. Do not send a reply or cancel the client's call beforehand.
 	mark, ok := second.call("mark_log", nil)["cursor"].(fields)
 	if !ok || mark["line"] != float64(3) {
@@ -146,13 +157,27 @@ func TestProxyReattach(t *testing.T) {
 	if _, err := io.ReadFull(peer, wire[:]); err != nil || string(wire[:]) != "ONCE\n" {
 		t.Fatal("missing command before interruption", wire, err)
 	}
-	if err := process.Kill(); err != nil {
+	if revoke {
+		err = h.Close()
+		h = nil
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else if err := process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err == nil || ctx.Err() != nil {
 		t.Fatal("expected lost reply before test timeout", err, ctx.Err())
 	}
-	waitDetached()
+	if revoke {
+		o.ReadOnly = true
+		h, err = Listen(dir, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		waitDetached()
+	}
 	write("LATE\n")
 	third, _ := proxy()
 	reply := third.call("wait_for_log", fields{"cursor": mark, "text": "LATE", "completeOnly": true})
@@ -160,6 +185,36 @@ func TestProxyReattach(t *testing.T) {
 	if !ok || line["id"] != float64(4) || line["hex"] != "4c4154450a" {
 		t.Fatal("lost late reply", reply)
 	}
+	if revoke {
+		// A healthy read before and after the rejected writes rules out
+		// losing the new transport as the reason for rejection.
+		if _, err := second.invoke("mark_log", nil); err == nil {
+			t.Fatal("old proxy survived permission change")
+		}
+		if _, err := third.invoke("send", fields{"mode": "ascii", "data": "WRITE", "ending": "lf"}); err == nil {
+			t.Fatal("read-only proxy accepted send")
+		}
+		if _, err := third.invoke("send_and_wait", fields{
+			"mode": "ascii", "data": "WAIT", "ending": "lf",
+			"expect": fields{"text": "ACK", "timeoutMs": 500},
+		}); err == nil {
+			t.Fatal("read-only proxy accepted send_and_wait")
+		}
+		if st := h.Status(); !st.Attached || st.Mode != ReadOnly || st.Calls != 1 || st.LastTool != "wait_for_log" {
+			t.Fatal("unexpected read-only activity", st)
+		}
+		third.call("mark_log", nil)
+		// Only the desktop may close the TCP session. Even a failed
+		// send_and_wait could have written bytes before timing out.
+		o.Engine.Disconnect()
+		var extra [1]byte
+		if n, err := peer.Read(extra[:]); n != 0 || err != io.EOF {
+			t.Fatalf("expected EOF after ONCE, got %x %v", extra[:n], err)
+		}
+		closeProxy(third)
+		return
+	}
+
 	// A distinct final command and EOF bound the no-replay assertion.
 	third.call("send", fields{"mode": "ascii", "data": "DONE", "ending": "lf"})
 	third.call("disconnect", nil)
