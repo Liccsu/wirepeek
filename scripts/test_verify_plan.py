@@ -566,3 +566,51 @@ class VerifyPlan(unittest.TestCase):
             manifest["files"][key]["bytes"] = size
             with self.assertRaises(ValueError):
                 verify(self.pack({**files, "manifest.json": json.dumps(manifest).encode()}))
+
+    def test_compare_plan_archives(self):
+        from archive_plan import collect, publish
+
+        def package(name, paths):
+            path = self.plan.with_name(name + ".zip")
+            publish(path, collect(*paths)[1])
+            return path
+
+        def check(left, right, expected):
+            before = {p: p.read_bytes() for p in (left, right)}
+            proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("verify_plan_archive.py"),
+                                   left, "--compare", right], capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, 2 if expected["outcome"] == "invalid_evidence" else 1)
+            self.assertEqual(proc.stderr, b"")
+            self.assertEqual(json.loads(proc.stdout), expected)
+            for path, data in before.items():
+                self.assertEqual(path.read_bytes(), data)
+
+        old = package("PRIVATE", self.paths)
+        same = dict(outcome="both_failed", firstChangedStep=None, sameExecutable=True,
+                    stages=["exchange", "exchange"])
+        check(old, old, same)
+        missing = package("missing", self.paths[:2])
+        check(missing, old, dict(outcome="insufficient"))
+        corrupt = self.plan.with_name("bad.zip")
+        corrupt.write_bytes(old.read_bytes()[:-1])
+        for pair in ((corrupt, missing), (missing, corrupt)):
+            check(*pair, dict(outcome="invalid_evidence"))
+
+        self.write({**self.report, "stage": "shutdown", "error": "RuntimeError"})
+        shutdown = package("shutdown", self.paths)
+        check(shutdown, old, {**same, "stages": ["shutdown", "exchange"]})
+        row = dict(self.report["steps"][0])
+        row.pop("matchLine")
+        row.update(result="WAIT_TIMEOUT", observedLine=2)
+        self.tx.write_bytes(b"status\n")
+        self.rx.write_bytes(b"READY\nREADY\n")
+        self.report.update(steps=[row], executableSha256="a" * 64,
+                           tx=summary(self.tx.read_bytes()), rx=summary(self.rx.read_bytes()))
+        self.write(self.report)
+        first = package("first", self.paths)
+        check(old, first, {**same, "firstChangedStep": 1, "sameExecutable": False})
+        self.plan.write_bytes(self.plan.read_bytes() + b" ")
+        self.write({**self.report, "planSha256": sha(self.plan.read_bytes())})
+        other = package("other", self.paths)
+        check(first, other, dict(outcome="different_plan"))
+        check(other, missing, dict(outcome="insufficient"))

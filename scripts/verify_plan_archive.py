@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from compare_plans import compare_verified
 from compare_runs import MAX_REPORT, read_regular, require, unique
 from mcp_plan import parse_plan, summary
 from verify_evidence import members
@@ -14,7 +15,7 @@ LIMITS = {"plan.json": 64 << 10, "result.json": MAX_REPORT, "manifest.json": MAX
 MAX_ARCHIVE = sum(LIMITS.values()) + 1024
 
 
-def verify(data):
+def verified_report(data):
     files = members(data, LIMITS)
     require({"plan.json", "result.json"} <= files.keys())
     manifest = json.loads(files.pop("manifest.json").decode("utf-8"), object_pairs_hook=unique)
@@ -43,14 +44,30 @@ def verify(data):
             require(summary(raw) == report.get("partial", {}).get(key))
     outcome = "consistent" if complete else "insufficient"
     require(manifest["outcome"] == outcome)
-    return outcome
+    return report if complete else None
+
+
+def verify(data):
+    return "consistent" if verified_report(data) is not None else "insufficient"
+
+
+def compare_archives(baseline, candidate):
+    # Verify both even if the first is incomplete. Keep only the reports.
+    left = verified_report(read_regular(baseline, MAX_ARCHIVE))
+    right = verified_report(read_regular(candidate, MAX_ARCHIVE))
+    return compare_verified(left, right)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--compare", metavar="CANDIDATE", type=Path,
+                        help="compare a second failed-plan archive against the first")
     args = parser.parse_args()
     try:
+        if args.compare is not None:
+            print(json.dumps(compare_archives(args.archive, args.compare)))
+            return 1  # Even identical complete archives describe two failed runs.
         outcome = verify(read_regular(args.archive, MAX_ARCHIVE))
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"outcome": "invalid_evidence"}))
