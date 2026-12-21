@@ -12,6 +12,8 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 在源码目录运行 `go test -count=10 -timeout=2m -run '^(TestJointLoopbackReconnect|TestTimelineTriggerPreviousBoundary|TestTimelineGapFragment)$' .`。测试仅监听本机随机端口，主通道、附加 TCP 和模拟 RTT 服务分别接收不同的 HardFault，每路的行号和快照号相同。关闭并重建附加通道后，核对旧冻结记录、变更后的通道顺序和迟到请求。主通道在 4,096 字节分片后断开，重新连接同一地址。导出和只读打开使用临时文件代替系统选择框。另测缺口前的短残段、同一连接的合法续段，以及跨会话、缺口伪造的前一分片。未连接探针，不覆盖原生窗口交互。
 
+用 `go test -count=10 -run '^(TestTriggerWindow.*|TestJointLoopbackReconnect|TestJointTrigger)$' . ./internal/engine` 检查延迟取样。三路回环在主通道触发后向附加 TCP 路追加 721 行，对照手动冻结 v1、联合触发 v2 及导出后回读。引擎测试使用注入的纳秒时间核对同刻、等距、缺口、时钟回拨、行数和字节边界。桌面提示可用 `node --test --test-name-pattern='trigger window separates' scripts/captures.test.mjs` 检查。
+
 ### 复跑 Python 回归
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。

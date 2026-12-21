@@ -116,3 +116,90 @@ func TestTimelineClockAndLoss(t *testing.T) {
 		}
 	}
 }
+
+func TestTriggerWindowBounds(t *testing.T) {
+	source, peer := New(), New()
+	defer source.Close()
+	defer peer.Close()
+	at := time.Date(2026, 12, 21, 1, 2, 3, 123, time.UTC)
+	// Tie hundreds of lines at one timestamp. The trigger ID, not the
+	// first timestamp match, must remain in the source window.
+	source.input <- packet{data: []byte(strings.Repeat("x\n", 500) + "HardFault\n" + strings.Repeat("y\n", 500)), received: at}
+	peer.input <- packet{data: bytes.Repeat([]byte("p\n"), 600), received: at.Add(-time.Nanosecond)}
+	peer.input <- packet{data: bytes.Repeat([]byte("q\n"), 600), received: at.Add(time.Nanosecond), gap: 8}
+	point := &timelinePoint{lane: 1, id: 501, at: at}
+	read := func() TimelineChannel {
+		t.Helper()
+		sample, err := readTimeline(point, peer, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := sample.Channels[1]
+		if c.Omitted != 300 || c.Window.After != 301 || c.Window.Relation != "equal" ||
+			len(c.Lines) != 400 || c.Lines[200].ID != 501 || c.Lines[200].Trigger != 1 {
+			t.Fatal("source pivot", c.Omitted, c.Window)
+		}
+		return sample.Channels[0]
+	}
+	p := read()
+	if p.Omitted != 399 || p.Window.After != 401 || p.Window.Relation != "boundary" ||
+		p.Lines[201].Gap != 8 || p.Lines[200].Hex != "700a" || p.Lines[201].Hex != "710a" {
+		t.Fatal("gap and equidistant tie", p.Omitted, p.Window)
+	}
+	if err := peer.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if p = read(); p.Window.Relation != "empty" || len(p.Lines) != 0 {
+		t.Fatal("empty", p.Window)
+	}
+	large := bytes.Repeat([]byte(strings.Repeat("x", 4095)+"\n"), 50)
+	peer.input <- packet{data: large, received: at.Add(-time.Nanosecond)}
+	if p = read(); p.Window.Relation != "earlier" || p.Window.After != 0 || len(p.Lines) != 21 {
+		t.Fatal("earlier", p.Window)
+	}
+	peer.input <- packet{data: large, received: at.Add(time.Nanosecond)}
+	if p = read(); p.Window.Relation != "between" || p.Omitted != 39 || p.Window.After != 40 ||
+		len(p.Lines) != 21 || p.Lines[10].ID != 1250 || p.Lines[11].ID != 1251 {
+		t.Fatal("byte cap", p.Omitted, len(p.Lines), p.Window)
+	}
+	peer.input <- packet{data: bytes.Repeat([]byte("z\n"), logCapacity), received: at.Add(time.Second)}
+	if p = read(); p.Window.Relation != "later" || p.Omitted != 0 || p.Evicted != 100 || p.Window.After != 9600 {
+		t.Fatal("wrapped ring", p.Omitted, p.Evicted, p.Window)
+	}
+}
+
+func TestTriggerWindowFallback(t *testing.T) {
+	at := time.Date(2026, 12, 21, 1, 2, 3, 123, time.UTC)
+	for _, mode := range []string{"unknown", "rollback", "expired rollback"} {
+		t.Run(mode, func(t *testing.T) {
+			source, peer := New(), New()
+			defer source.Close()
+			defer peer.Close()
+			source.input <- packet{data: []byte("HardFault\n"), received: at}
+			peer.input <- packet{data: bytes.Repeat([]byte("p\n"), 500), received: at}
+			switch mode {
+			case "unknown":
+				peer.input <- packet{data: []byte("untimed\n")}
+			case "rollback":
+				peer.input <- packet{data: bytes.Repeat([]byte("q\n"), 500), received: at.Add(-time.Nanosecond)}
+			case "expired rollback":
+				source.input <- packet{data: bytes.Repeat([]byte("s\n"), logCapacity), received: at.Add(-time.Nanosecond)}
+			}
+			sample, err := readTimeline(&timelinePoint{lane: 1, id: 1, at: at}, peer, source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := sample.Channels[0]
+			if !c.Window.Uncertain || c.Window.Relation != "unknown" || c.Window.After != 0 || len(c.Lines) != 400 {
+				t.Fatal(c.Window)
+			}
+			if mode == "expired rollback" {
+				if !sample.Channels[1].Window.Uncertain || len(sample.Order) != 0 {
+					t.Fatal("ordered despite an expired source clock inversion")
+				}
+			} else if len(sample.Order) != 1 || sample.Order[0].Channel != 1 {
+				t.Fatal("uncertain peer contaminated source ordering")
+			}
+		})
+	}
+}

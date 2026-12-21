@@ -289,7 +289,7 @@ export function initChannels() {
     $('cancelArm').hidden = !armed;
     text('armExtra', selected ? '附加 #' + selected + ' 触发' : '附加通道触发');
     text('armState', armed ? '等待' + (armed.id ? '附加 #' + armed.id : '主通道') + ' 的快照 #' + armed.next + '，收起将取消'
-      : '选一路，出现下一次故障快照时冻结各路最新记录');
+      : '选一路，出现下一次故障快照时冻结各路触发附近的记录');
     input.disabled = mode.disabled = ending.disabled = locked || !connection;
     $('extraPreview').disabled = input.disabled || !command.ready();
     $('extraSend').disabled = locked || !current(preview);

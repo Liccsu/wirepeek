@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/Liccsu/wirepeek/internal/stream"
 	"github.com/Liccsu/wirepeek/internal/transport"
@@ -107,6 +108,10 @@ func (g *ExtraChannels) Send(ctx context.Context, target ChannelTarget, text, mo
 // Timeline returns the primary first, followed by the requested channels
 // in exactly the specified order. It cannot modify the primary.
 func (g *ExtraChannels) Timeline(primary *Engine, ids ...uint64) (Timeline, error) {
+	return g.timeline(primary, nil, ids...)
+}
+
+func (g *ExtraChannels) timeline(primary *Engine, point *timelinePoint, ids ...uint64) (Timeline, error) {
 	if len(ids) == 0 || len(ids) > 3 {
 		return Timeline{}, errChannel
 	}
@@ -118,7 +123,7 @@ func (g *ExtraChannels) Timeline(primary *Engine, ids ...uint64) (Timeline, erro
 		}
 		receivers = append(receivers, e)
 	}
-	return ReadTimeline(receivers...)
+	return readTimeline(point, receivers...)
 }
 
 // Retiring engines count towards the cap until Close has finished.
@@ -206,7 +211,14 @@ func (g *ExtraChannels) TriggeredTimeline(primary *Engine, source, capture uint6
 	if c.Before < 0 || c.Before >= len(c.Lines) || c.Lines[c.Before].ID != c.TriggerID || c.Lines[c.Before].Trigger != capture {
 		return Timeline{}, nil, errors.New("未找到对应的触发行")
 	}
-	sample, err := g.Timeline(primary, ids...)
+	point := &timelinePoint{lane: lane, id: c.TriggerID}
+	if c.TriggeredAt != "" {
+		point.at, err = time.Parse(time.RFC3339Nano, c.TriggeredAt)
+		if err != nil {
+			return Timeline{}, nil, err
+		}
+	}
+	sample, err := g.timeline(primary, point, ids...)
 	if err != nil {
 		return Timeline{}, nil, err
 	}

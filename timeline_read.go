@@ -110,10 +110,13 @@ func decodeTimeline(ctx context.Context, b []byte) (*desktopTimeline, error) {
 		return nil, err
 	}
 	var f desktopTimeline
-	if jsonv2.Unmarshal(b, &f, jsonv2.RejectUnknownMembers(true)) != nil || f.Schema != "wirepeek.timeline.v1" || f.ID == 0 || f.ID > safeInt || len(f.Tabs) < 1 || len(f.Tabs) > 3 || len(f.Sample.Channels) != len(f.Tabs)+1 {
+	if jsonv2.Unmarshal(b, &f, jsonv2.RejectUnknownMembers(true)) != nil || f.ID == 0 || f.ID > safeInt || len(f.Tabs) < 1 || len(f.Tabs) > 3 || len(f.Sample.Channels) != len(f.Tabs)+1 {
 		return nil, errTimelineFile
 	}
-	// Check field presence, casing and types against the actual v1 writer.
+	if f.Schema != timelineV1 && (f.Schema != timelineV2 || f.Trigger == nil) {
+		return nil, errTimelineFile
+	}
+	// Check field presence, casing and types against the actual writer.
 	// Reorder objects without rounding integer evidence through float64.
 	raw := jsontext.Value(bytes.Clone(b))
 	out, err := json.Marshal(f)
@@ -193,20 +196,49 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 		if len(c.Lines) != len(c.Received) || len(c.Lines) > 400 || c.Omitted < 0 || c.Omitted > 10000-len(c.Lines) || c.Evicted > safeInt || c.DroppedBytes > safeInt || c.PendingGap > safeInt {
 			return errTimelineFile
 		}
+		if (c.Window != nil) != (f.Schema == timelineV2) {
+			return errTimelineFile
+		}
+		endGap := c.PendingGap
+		if win := c.Window; win != nil {
+			if win.After < 0 || win.After > 10000-len(c.Lines)-c.Omitted ||
+				win.GapAfter > safeInt || win.After == 0 && win.GapAfter != 0 ||
+				win.Uncertain && win.After != 0 || !win.Uncertain && c.ClockRegression ||
+				len(c.Lines) == 0 && (c.Omitted != 0 || win.After != 0) {
+				return errTimelineFile
+			}
+			if len(c.Lines) > 0 && (c.Lines[0].ID <= c.Evicted+uint64(c.Omitted) ||
+				c.Lines[len(c.Lines)-1].ID > safeInt-uint64(win.After)) {
+				return errTimelineFile
+			}
+			if win.After > 0 {
+				// PendingGap belongs at the live tail, not at this cut.
+				endGap = win.GapAfter
+			}
+		}
 		budget := 256 << 10
 		for j, l := range c.Lines {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			budget -= len(l.Text) + len(l.Hex)
-			gapAfter := j+1 == len(c.Lines) && c.PendingGap != 0 || j+1 < len(c.Lines) && c.Lines[j+1].Gap != 0
+			gapAfter := j+1 == len(c.Lines) && endGap != 0 || j+1 < len(c.Lines) && c.Lines[j+1].Gap != 0
 			if budget < 0 || j > 0 && l.ID != c.Lines[j-1].ID+1 || !validTimelineLine(l, encodings[i], gapAfter) {
 				return errTimelineFile
 			}
 			at := c.Received[j]
+			if at.IsZero() && c.Window != nil && !c.Window.Uncertain {
+				return errTimelineFile
+			}
 			if at.IsZero() != (l.Time == "") || !at.IsZero() && l.Time != at.Format("15:04:05.000") {
 				return errTimelineFile
 			}
+		}
+		// Each source byte yields at most three UTF-8 bytes plus two HEX
+		// digits. A short window with room for any successor cannot be cut.
+		if c.Window != nil && len(c.Lines) < 400 && budget >= 5*stream.MaxLineBytes &&
+			(c.Omitted != 0 || c.Window.After != 0) {
+			return errTimelineFile
 		}
 	}
 	order := f.Sample.Order
@@ -245,6 +277,17 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 	} else if tr.Line.Time != "" {
 		return errTimelineFile
 	}
+	if f.Schema == timelineV2 {
+		for _, c := range lanes {
+			win := c.Window
+			if (at.IsZero() || lanes[lane].Window.Uncertain) && !win.Uncertain ||
+				win.Relation != c.TimeRelation(at) ||
+				win.Relation == "earlier" && win.After != 0 ||
+				win.Relation == "later" && c.Omitted != 0 {
+				return errTimelineFile
+			}
+		}
+	}
 	// Consecutive row IDs survive reconnects and drops, but the detector
 	// never carries a keyword prefix across either kind of boundary.
 	if p := tr.Previous; p != nil && (tr.Line.Session != "" || tr.Line.Gap != 0 ||
@@ -271,6 +314,13 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 	tail := lanes[lane].Lines
 	if found != tr.InTail || !found && len(tail) > 0 && tr.Line.ID >= tail[0].ID {
 		return errTimelineFile
+	}
+	if f.Schema == timelineV2 && !found && len(tail) > 0 && !lanes[lane].Window.Uncertain {
+		// A retained source trigger must be the pivot. An expired trigger
+		// predates the entire retained ring and we sample its first rows.
+		if lanes[lane].Omitted != 0 || lanes[lane].Received[0].Before(at) {
+			return errTimelineFile
+		}
 	}
 	return nil
 }

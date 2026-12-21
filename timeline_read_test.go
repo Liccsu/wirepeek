@@ -191,3 +191,59 @@ func TestTimelineGapFragment(t *testing.T) {
 	c.Lines[0] = stream.MakeLineAt(1, []byte("Hard\n"), true, "")
 	rejectJointTimeline(t, &s, s.ID)
 }
+
+func TestTriggerWindowRead(t *testing.T) {
+	s := exportedTimeline()
+	s.Schema = timelineV2
+	src, peer := &s.Sample.Channels[1], &s.Sample.Channels[0]
+	src.Omitted = 0 // ID 2 can be first after a clear.
+	src.Window = &engine.TimelineWindow{Relation: "equal"}
+	peer.Window = &engine.TimelineWindow{Uncertain: true, Relation: "unknown"}
+	assertTimelineRoundTrip(t, s)
+	src.Window.After = 1
+	rejectJointTimeline(t, &s, s.ID) // room for another row
+	src.Window.After = 0
+	src.Evicted = 2
+	rejectJointTimeline(t, &s, s.ID)
+	src.Evicted = 0
+	src.Window.Relation = "earlier"
+	rejectJointTimeline(t, &s, s.ID)
+	src.Window.Relation = "equal"
+	s.Schema = timelineV1
+	rejectJointTimeline(t, &s, s.ID)
+	s.Schema = timelineV2
+
+	// A short continued fragment is legal at an interior cut only if
+	// the first excluded row carries a gap. PendingGap is at the tail.
+	at := src.Received[0]
+	*peer = engine.TimelineChannel{Window: &engine.TimelineWindow{Relation: "equal", After: 1, GapAfter: 8}, DroppedBytes: 15, PendingGap: 7}
+	for i := range 400 {
+		peer.Lines = append(peer.Lines, stream.MakeLineAt(uint64(i+1), []byte("x\n"), false, src.Lines[0].Time))
+		peer.Received = append(peer.Received, at)
+	}
+	peer.Lines[399] = stream.MakeLineAt(400, []byte("part"), true, src.Lines[0].Time)
+	s.Sample.OrderByReceiveTime()
+	assertTimelineRoundTrip(t, s)
+	peer.Window.GapAfter = 0
+	rejectJointTimeline(t, &s, s.ID)
+	peer.Window.GapAfter = 8
+	peer.Window.After = 0
+	rejectJointTimeline(t, &s, s.ID)
+	peer.Window.After = 1
+	peer.Omitted = 1
+	rejectJointTimeline(t, &s, s.ID) // row 1 cannot have any omitted predecessor
+	peer.Omitted = 0
+
+	// Source ID 2 has expired. Later IDs with earlier clocks cannot
+	// represent a trusted window, even when internally monotonic.
+	s.Trigger.InTail = false
+	src.Lines[0] = stream.MakeLineAt(3, []byte("after\n"), false, src.Lines[0].Time)
+	src.Received[0] = at.Add(-time.Nanosecond)
+	src.Window.Relation = "earlier"
+	s.Sample.OrderByReceiveTime()
+	rejectJointTimeline(t, &s, s.ID)
+	src.Received[0] = at.Add(time.Nanosecond)
+	src.Window.Relation = "later"
+	s.Sample.OrderByReceiveTime()
+	assertTimelineRoundTrip(t, s)
+}

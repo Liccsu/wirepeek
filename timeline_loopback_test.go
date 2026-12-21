@@ -191,6 +191,28 @@ func TestJointLoopbackReconnect(t *testing.T) {
 	}
 	read.Trigger.Previous = &lines[1]
 	rejectJointTimeline(t, read, second.ID)
+
+	// Delay dispatch until over 400 new rows have arrived on another lane.
+	// Its first row is still in the ring but no longer in the manual tail.
+	write(replacement, "after\n"+strings.Repeat("z\n", 719)+"done\n")
+	wait("peer burst", func() bool {
+		p, err := app.PollChannels(next, 0, 0)
+		return err == nil && p.Secondary.Frame != nil && p.Secondary.Frame.LastID == 722
+	})
+	manual, err := app.ChannelTimeline()
+	if err != nil || manual.Schema != "wirepeek.timeline.v1" {
+		t.Fatal(manual.Schema, err)
+	}
+	tail := roundTripJointFile(t, &app, manual).Sample.Channels[2]
+	if tail.Evicted != 0 || tail.Omitted != 322 || tail.Lines[0].ID != 323 {
+		t.Fatal("expected a bounded manual tail")
+	}
+	delayed := freeze(0, 2)
+	near := roundTripJointFile(t, &app, delayed).Sample.Channels[2]
+	if len(near.Lines) != 400 || near.Lines[0] != moved.Sample.Channels[2].Lines[0] ||
+		near.Lines[1].Hex != "61667465720a" || !near.Received[0].Equal(moved.Sample.Channels[2].Received[0]) {
+		t.Fatal("lost peer context despite zero ring evictions")
+	}
 }
 
 func rejectJointTimeline(t *testing.T, f *desktopTimeline, id uint64) {

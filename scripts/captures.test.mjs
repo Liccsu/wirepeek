@@ -3612,3 +3612,35 @@ test('late manual freeze releases only its own ID before reopening the channel d
     ['Terminal.ChannelTimeline'], ['Terminal.ExportTimeline',43], ['Terminal.ReleaseTimeline',43],
   ]);
 });
+
+test('trigger window separates omitted sides, next gap, pending loss and uncertain clocks', async t => {
+  const tabs = [{id:4,kind:'tcp',address:'localhost:1'}];
+  const at = '2026-12-21T01:02:03Z';
+  const lines = Array.from({length:400}, (_, i) => ({id:i+11,text:'ok',hex:'6f6b0a'}));
+  lines[200] = {id:211,text:'HardFault',hex:'486172644661756c740a',trigger:1};
+  const source = {
+    Lines:lines, Received:lines.map(() => at), Omitted:9, Evicted:1, DroppedBytes:20, PendingGap:8,
+    Window:{After:23,GapAfter:12,Uncertain:false,Relation:'equal'},
+  };
+  const peer = {
+    Lines:[{id:1,text:'old',hex:'6f6c640a'}], Received:['0001-01-01T00:00:00Z'],
+    Omitted:0, Evicted:0, DroppedBytes:0, PendingGap:0,
+    Window:{After:0,GapAfter:0,Uncertain:true,Relation:'unknown'},
+  };
+  t.mock.method(window.mygo, 'call', async (method, id) => {
+    if (method === 'Terminal.ChannelList') return tabs;
+    if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{status:{}}};
+    if (method === 'Terminal.OpenTimeline') return {
+      tabs, sample:{Channels:[source,peer], Order:lines.map((_, Row) => ({Channel:0, Row}))},
+      trigger:{channel:0,rule:'HardFault',at,line:lines[200],inTail:true},
+    };
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  try {
+    await $('openTimeline').click();
+    assert.match($('timelineStats').textContent, /前省略 9.*后省略 23.*窗口后缺口 12 B.*待归属 8 B/);
+    assert.match($('timelineStats').textContent, /#4.*时钟.*最近/);
+    assert.equal($('timelineExport').disabled, true);
+  } finally { $('timelineDialog').close(); $('channelDialog').close(); }
+});
