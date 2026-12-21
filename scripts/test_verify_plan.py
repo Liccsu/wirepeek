@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,8 +59,9 @@ class VerifyPlan(unittest.TestCase):
         self.result.write_bytes(json.dumps(report).encode())
 
     def cli(self, code, paths=None):
-        before = {p: p.read_bytes() for p in self.paths if p.is_file()}
-        proc = subprocess.run([sys.executable, "-B", SCRIPT, *(paths or self.paths)],
+        paths = paths or self.paths
+        before = {p: p.read_bytes() for p in paths if p.is_file()}
+        proc = subprocess.run([sys.executable, "-B", SCRIPT, *paths],
                               capture_output=True, timeout=10)
         self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
         self.assertEqual(proc.stderr, b"")
@@ -203,31 +205,87 @@ class VerifyPlan(unittest.TestCase):
             os.mkfifo(self.tx)
             self.cli(2)
 
+    def run_plan(self, plan, success=False):
+        plan.write_bytes(self.plan.read_bytes())
+        proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("mcp_plan.py"), plan,
+                               "--execute", "--wirepeek", os.environ["WIREPEEK_EXE"],
+                               "--output", plan.parent], capture_output=True, timeout=30)
+        self.assertEqual(proc.returncode, 0 if success else 1, proc.stderr)
+        self.assertEqual(proc.stderr, b"")
+        report = json.loads(proc.stdout)
+        root = Path(report["artifacts"])
+        self.assertEqual(root.parent, plan.parent.resolve())
+        paths = [plan, root / "result.json", root / "tx.raw", root / "rx.raw"]
+        self.assertEqual(json.loads(paths[1].read_bytes()), report)
+        self.assertEqual(self.cli(0, paths)["result"], "PASS" if success else "FAIL")
+        return paths
+
     @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "requires packaged WirePeek")
     def test_real_plan_reports(self):
-        for mode in ("late", "mismatch", "success"):
-            self.steps[1]["late"] = mode == "late"
-            if mode == "success":
-                self.steps[1].update(reply="READY", timeoutMs=3000)
-            self.save_plan()
-            proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("mcp_plan.py"), self.plan,
-                                   "--execute", "--wirepeek", os.environ["WIREPEEK_EXE"],
-                                   "--output", self.plan.parent], capture_output=True, timeout=30)
-            self.assertEqual(proc.returncode, 0 if mode == "success" else 1, proc.stderr)
-            root = Path(json.loads(proc.stdout)["artifacts"])
-            from archive_plan import collect, publish
+        from archive_plan import collect
 
-            paths = [self.plan, root / "result.json", root / "tx.raw", root / "rx.raw"]
-            self.assertEqual(self.cli(0, paths)["result"], "PASS" if mode == "success" else "FAIL")
-            if mode == "success":
-                with self.assertRaises(ValueError):
-                    collect(*paths)
-            else:
-                outcome, files = collect(*paths)
-                self.assertEqual(outcome, "consistent")
-                archive = root / "failure.zip"
-                publish(archive, files)
-                self.check_archive(archive, 0)
+        self.steps[1].update(late=False, reply="READY", timeoutMs=3000)
+        self.save_plan()
+        paths = self.run_plan(self.plan.with_name("success.json"), success=True)
+        with self.assertRaises(ValueError):
+            collect(*paths)
+
+    @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "requires packaged WirePeek")
+    def test_compare_plan_archives_real(self):
+        materials = self.plan.parent / "PRIVATE"
+        materials.mkdir()
+        # Two independent timeouts on the same plan; the third run changes
+        # only when the identical mismatching reply reaches the client.
+        runs = [self.run_plan(materials / name) for name in ("late1.json", "late2.json")]
+        self.steps[1]["late"] = False
+        self.save_plan()
+        runs.append(self.run_plan(materials / "mismatch.json"))
+        self.assertEqual(len({result.parent for _, result, _, _ in runs}), 3)
+        before = {p: p.read_bytes() for run in runs for p in run}
+        digest = hashlib.sha256()
+        with open(shutil.which(os.environ["WIREPEEK_EXE"]), "rb") as exe:
+            for chunk in iter(lambda: exe.read(1 << 20), b""):
+                digest.update(chunk)
+        packages = self.plan.parent / "archives"
+        packages.mkdir()
+        archives = []
+        for (plan, report, tx, rx), line in zip(runs, ("lateLine", "lateLine", "observedLine")):
+            result = json.loads(before[report])
+            self.assertEqual(result["executableSha256"], digest.hexdigest())
+            self.assertEqual([s["result"] for s in result["steps"]], ["PASS", "WAIT_TIMEOUT"])
+            self.assertEqual(result["steps"][1][line], 3)
+            self.assertEqual(tx.read_bytes(), self.tx.read_bytes())
+            self.assertEqual(rx.read_bytes(), self.rx.read_bytes())
+            archive = packages / (plan.stem + ".zip")
+            proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("archive_plan.py"),
+                                   plan, report, archive, "--tx", tx, "--rx", rx],
+                                  capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(proc.stderr, b"")
+            self.assertEqual(json.loads(proc.stdout), {"outcome": "consistent"})
+            archives.append(archive)
+
+        expected = [dict(outcome="both_failed", firstChangedStep=None, sameExecutable=True,
+                         stages=["exchange", "exchange"]), dict(outcome="different_plan")]
+        for candidate, outcome in zip(runs[1:], expected):
+            proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("compare_plans.py"),
+                                   *runs[0], *candidate], capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(proc.stderr, b"")
+            self.assertEqual(json.loads(proc.stdout), outcome)
+
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data)
+        # No original paths available to the archive reader.
+        materials.rename(materials.with_name("moved"))
+        originals = {path: path.read_bytes() for path in archives}
+        for archive in archives:
+            self.check_archive(archive, 0)
+        for candidate, outcome in zip(archives[1:], expected):
+            self.check_archive_pair(archives[0], candidate, outcome)
+        self.assertEqual(set(packages.iterdir()), set(originals))
+        for path, data in originals.items():
+            self.assertEqual(path.read_bytes(), data)
 
     def test_compare_verified_runs(self):
         from compare_plans import compare
@@ -567,6 +625,16 @@ class VerifyPlan(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify(self.pack({**files, "manifest.json": json.dumps(manifest).encode()}))
 
+    def check_archive_pair(self, left, right, expected):
+        before = {p: p.read_bytes() for p in (left, right)}
+        proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("verify_plan_archive.py"),
+                               left, "--compare", right], capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, 2 if expected["outcome"] == "invalid_evidence" else 1)
+        self.assertEqual(proc.stderr, b"")
+        self.assertEqual(json.loads(proc.stdout), expected)
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data)
+
     def test_compare_plan_archives(self):
         from archive_plan import collect, publish
 
@@ -575,30 +643,20 @@ class VerifyPlan(unittest.TestCase):
             publish(path, collect(*paths)[1])
             return path
 
-        def check(left, right, expected):
-            before = {p: p.read_bytes() for p in (left, right)}
-            proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("verify_plan_archive.py"),
-                                   left, "--compare", right], capture_output=True, timeout=10)
-            self.assertEqual(proc.returncode, 2 if expected["outcome"] == "invalid_evidence" else 1)
-            self.assertEqual(proc.stderr, b"")
-            self.assertEqual(json.loads(proc.stdout), expected)
-            for path, data in before.items():
-                self.assertEqual(path.read_bytes(), data)
-
         old = package("PRIVATE", self.paths)
         same = dict(outcome="both_failed", firstChangedStep=None, sameExecutable=True,
                     stages=["exchange", "exchange"])
-        check(old, old, same)
+        self.check_archive_pair(old, old, same)
         missing = package("missing", self.paths[:2])
-        check(missing, old, dict(outcome="insufficient"))
+        self.check_archive_pair(missing, old, dict(outcome="insufficient"))
         corrupt = self.plan.with_name("bad.zip")
         corrupt.write_bytes(old.read_bytes()[:-1])
         for pair in ((corrupt, missing), (missing, corrupt)):
-            check(*pair, dict(outcome="invalid_evidence"))
+            self.check_archive_pair(*pair, dict(outcome="invalid_evidence"))
 
         self.write({**self.report, "stage": "shutdown", "error": "RuntimeError"})
         shutdown = package("shutdown", self.paths)
-        check(shutdown, old, {**same, "stages": ["shutdown", "exchange"]})
+        self.check_archive_pair(shutdown, old, {**same, "stages": ["shutdown", "exchange"]})
         row = dict(self.report["steps"][0])
         row.pop("matchLine")
         row.update(result="WAIT_TIMEOUT", observedLine=2)
@@ -608,9 +666,9 @@ class VerifyPlan(unittest.TestCase):
                            tx=summary(self.tx.read_bytes()), rx=summary(self.rx.read_bytes()))
         self.write(self.report)
         first = package("first", self.paths)
-        check(old, first, {**same, "firstChangedStep": 1, "sameExecutable": False})
+        self.check_archive_pair(old, first, {**same, "firstChangedStep": 1, "sameExecutable": False})
         self.plan.write_bytes(self.plan.read_bytes() + b" ")
         self.write({**self.report, "planSha256": sha(self.plan.read_bytes())})
         other = package("other", self.paths)
-        check(first, other, dict(outcome="different_plan"))
-        check(other, missing, dict(outcome="insufficient"))
+        self.check_archive_pair(first, other, dict(outcome="different_plan"))
+        self.check_archive_pair(other, missing, dict(outcome="insufficient"))
