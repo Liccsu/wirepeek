@@ -1,4 +1,4 @@
-// Command faultdiff compares two explicit snapshot / firmware pairs offline.
+// Command faultdiff compares or groups explicit snapshot / firmware pairs offline.
 // It never opens a device, writes back to evidence, or follows embedded paths.
 package main
 
@@ -146,6 +146,9 @@ func compare(ctx context.Context, a, x, b, y string, limit int) (comparison, err
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "group" {
+		return runGroup(ctx, args[1:], out)
+	}
 	flags := flag.NewFlagSet("faultdiff", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	a := flags.String("before", "", "")
