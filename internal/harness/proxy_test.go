@@ -15,7 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Run the production stdio bridge in two separate processes. Only the parent
+// Run the production stdio bridge in separate processes. Only the parent
 // owns the local listener, the engine, the TCP connection and the recording.
 func TestProxyReattach(t *testing.T) {
 	if flag.NArg() == 2 && flag.Arg(0) == "wirepeek-test-proxy" {
@@ -47,7 +47,7 @@ func TestProxyReattach(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	proxy := func() fixture {
+	proxy := func() (fixture, *os.Process) {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestProxyReattach$", "--", "wirepeek-test-proxy", dir)
 		cmd.Stderr = os.Stderr
@@ -57,13 +57,10 @@ func TestProxyReattach(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { cs.Close() })
-		return fixture{t, o, cs}
+		return fixture{t, o, cs}, cmd.Process
 	}
-	closeProxy := func(f fixture) {
+	waitDetached := func() {
 		t.Helper()
-		if err := f.client.Close(); err != nil {
-			t.Fatal("stdio shutdown", err)
-		}
 		for h.Status().Attached && ctx.Err() == nil {
 			time.Sleep(time.Millisecond)
 		}
@@ -72,7 +69,15 @@ func TestProxyReattach(t *testing.T) {
 		}
 	}
 
-	first := proxy()
+	closeProxy := func(f fixture) {
+		t.Helper()
+		if err := f.client.Close(); err != nil {
+			t.Fatal("stdio shutdown", err)
+		}
+		waitDetached()
+	}
+
+	first, _ := proxy()
 	l := listen(t)
 	first.call("start_recording", fields{"name": "rx.raw"})
 	first.call("connect", fields{"kind": "tcp-client", "address": l.Addr().String()})
@@ -102,7 +107,7 @@ func TestProxyReattach(t *testing.T) {
 	if err != nil || !match.Partial || match.Line.Text != "Hard" || h.Status().Attached {
 		t.Fatal("desktop did not receive while detached", match, err)
 	}
-	second := proxy()
+	second, process := proxy()
 	hit := second.call("wait_for_log", fields{"cursor": cursor, "text": "00 ff 0a 48 61 72 64", "hex": true})
 	if hit["matchedHex"] != "00ff0a48617264" {
 		t.Fatal("lost detached bytes", hit)
@@ -123,6 +128,44 @@ func TestProxyReattach(t *testing.T) {
 	if err != nil || string(raw) != want || record["bytes"] != float64(len(want)) || record["dropped"] != float64(0) {
 		t.Fatalf("recording %x: %v %v", raw, record, err)
 	}
-	second.call("disconnect", nil)
-	closeProxy(second)
+
+	// Drop only this test's proxy after observing the complete command on
+	// the wire. Do not send a reply or cancel the client's call beforehand.
+	mark, ok := second.call("mark_log", nil)["cursor"].(fields)
+	if !ok || mark["line"] != float64(3) {
+		t.Fatal("missing pre-command cursor", mark)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := second.client.CallTool(ctx, &mcp.CallToolParams{Name: "send_and_wait", Arguments: fields{
+			"mode": "ascii", "data": "ONCE", "ending": "lf",
+			"expect": fields{"text": "LATE", "completeOnly": true, "timeoutMs": 60000},
+		}})
+		done <- err
+	}()
+	if _, err := io.ReadFull(peer, wire[:]); err != nil || string(wire[:]) != "ONCE\n" {
+		t.Fatal("missing command before interruption", wire, err)
+	}
+	if err := process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || ctx.Err() != nil {
+		t.Fatal("expected lost reply before test timeout", err, ctx.Err())
+	}
+	waitDetached()
+	write("LATE\n")
+	third, _ := proxy()
+	reply := third.call("wait_for_log", fields{"cursor": mark, "text": "LATE", "completeOnly": true})
+	line, ok := reply["line"].(fields)
+	if !ok || line["id"] != float64(4) || line["hex"] != "4c4154450a" {
+		t.Fatal("lost late reply", reply)
+	}
+	// A distinct final command and EOF bound the no-replay assertion.
+	third.call("send", fields{"mode": "ascii", "data": "DONE", "ending": "lf"})
+	third.call("disconnect", nil)
+	tail, err := io.ReadAll(io.LimitReader(peer, 6))
+	if err != nil || string(tail) != "DONE\n" {
+		t.Fatalf("unexpected bytes after proxy interruption: %q %v", tail, err)
+	}
+	closeProxy(third)
 }
