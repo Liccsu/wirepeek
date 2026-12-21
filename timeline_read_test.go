@@ -147,3 +147,47 @@ func TestTimelineRejectsFutureTrigger(t *testing.T) {
 		t.Fatal("trigger after sample")
 	}
 }
+
+func TestTimelineTriggerPreviousBoundary(t *testing.T) {
+	s := exportedTimeline()
+	previous := stream.MakeLineAt(1, []byte(strings.Repeat("x", 4092)+"Hard"), true, "08:00:00.000")
+	s.Trigger.Previous = &previous
+	s.Trigger.Line = stream.MakeLineAt(2, []byte("Fault\n"), false, s.Trigger.Line.Time)
+	s.Trigger.Line.Trigger = 1
+	s.Sample.Channels[1].Lines[0] = s.Trigger.Line
+	// A boundary before "Hard" still allows "Hard" + "Fault" in the
+	// same session. A boundary between those fragments does not.
+	previous.Session = "connected"
+	assertTimelineRoundTrip(t, s)
+	previous.Session, previous.Gap = "", 7
+	assertTimelineRoundTrip(t, s)
+	previous.Gap = 0
+	s.Trigger.Line.Gap = 7
+	s.Sample.Channels[1].Lines[0] = s.Trigger.Line
+	rejectJointTimeline(t, &s, s.ID)
+	s.Trigger.Line.Gap = 0
+	s.Sample.Channels[1].Lines[0] = s.Trigger.Line
+	previous = stream.MakeLineAt(1, []byte("Hard"), true, "08:00:00.000")
+	rejectJointTimeline(t, &s, s.ID)
+}
+
+func TestTimelineGapFragment(t *testing.T) {
+	s := exportedTimeline()
+	c := &s.Sample.Channels[0]
+	c.Lines[0] = stream.MakeLineAt(1, []byte("Hard"), true, "")
+	c.DroppedBytes = 7
+	// A cumulative drop counter alone does not locate the loss.
+	rejectJointTimeline(t, &s, s.ID)
+	c.PendingGap = 7
+	assertTimelineRoundTrip(t, s)
+	c.Lines = append(c.Lines, stream.MakeLineAt(2, []byte("Fault\n"), false, ""))
+	c.Received = append(c.Received, time.Time{})
+	rejectJointTimeline(t, &s, s.ID) // Pending loss belongs after row 2.
+	c.PendingGap = 0
+	c.Lines[1].Gap = 7
+	assertTimelineRoundTrip(t, s)
+	c.Lines[0].Trigger = 1
+	rejectJointTimeline(t, &s, s.ID)
+	c.Lines[0] = stream.MakeLineAt(1, []byte("Hard\n"), true, "")
+	rejectJointTimeline(t, &s, s.ID)
+}

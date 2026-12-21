@@ -132,7 +132,7 @@ func safeLabel(s string, limit int) bool {
 	return len(s) <= limit && strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) }) < 0
 }
 
-func validTimelineLine(l stream.Line, enc string) bool {
+func validTimelineLine(l stream.Line, enc string, gapAfter bool) bool {
 	if l.ID == 0 || l.ID > safeInt || l.Trigger > safeInt || l.Gap > safeInt || len(l.Session) > 4096 || len(l.Hex) == 0 || len(l.Hex) > stream.MaxLineBytes*2 {
 		return false
 	}
@@ -146,7 +146,11 @@ func validTimelineLine(l stream.Line, enc string) bool {
 		}
 	}
 	raw, err := hex.DecodeString(l.Hex)
-	if err != nil || bytes.IndexByte(raw[:len(raw)-1], '\n') >= 0 || l.Continued && (raw[len(raw)-1] == '\n' || len(raw) < stream.MaxLineBytes-3) {
+	// On loss the worker flushes a short, non-triggering fragment before
+	// marking the next row (or pending tail). Never accept it as a prefix.
+	shortFlush := gapAfter && l.Trigger == 0
+	if err != nil || bytes.IndexByte(raw[:len(raw)-1], '\n') >= 0 ||
+		l.Continued && (raw[len(raw)-1] == '\n' || len(raw) < stream.MaxLineBytes-3 && !shortFlush) {
 		return false
 	}
 	// v1 has no per-line primary codec. Its retained sessions can differ.
@@ -195,7 +199,8 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 				return err
 			}
 			budget -= len(l.Text) + len(l.Hex)
-			if budget < 0 || j > 0 && l.ID != c.Lines[j-1].ID+1 || !validTimelineLine(l, encodings[i]) {
+			gapAfter := j+1 == len(c.Lines) && c.PendingGap != 0 || j+1 < len(c.Lines) && c.Lines[j+1].Gap != 0
+			if budget < 0 || j > 0 && l.ID != c.Lines[j-1].ID+1 || !validTimelineLine(l, encodings[i], gapAfter) {
 				return errTimelineFile
 			}
 			at := c.Received[j]
@@ -227,7 +232,7 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 			return errTimelineFile
 		}
 	}
-	if tr.Rule == "" || len(tr.Rule) > 64 || tr.Line.Trigger == 0 || !validTimelineLine(tr.Line, encodings[lane]) {
+	if tr.Rule == "" || len(tr.Rule) > 64 || tr.Line.Trigger == 0 || !validTimelineLine(tr.Line, encodings[lane], false) {
 		return errTimelineFile
 	}
 	var at time.Time
@@ -240,7 +245,10 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 	} else if tr.Line.Time != "" {
 		return errTimelineFile
 	}
-	if p := tr.Previous; p != nil && (!p.Continued || p.ID+1 != tr.Line.ID || !validTimelineLine(*p, encodings[lane])) {
+	// Consecutive row IDs survive reconnects and drops, but the detector
+	// never carries a keyword prefix across either kind of boundary.
+	if p := tr.Previous; p != nil && (tr.Line.Session != "" || tr.Line.Gap != 0 ||
+		!p.Continued || p.ID+1 != tr.Line.ID || !validTimelineLine(*p, encodings[lane], false)) {
 		return errTimelineFile
 	}
 	found := false
