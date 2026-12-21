@@ -11,12 +11,16 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 ### 托管 RTT 进程退出与诊断
 
 ```sh
-go test -race -count=10 -timeout=2m -run '^(TestManagedRTTProcess|TestManagedRTTReadEnd|TestRTTExitWindow|TestRTTLateDiagnostic|TestSplitProbeDiagnostics)$' ./internal/transport
+go test -race -count=10 -timeout=2m -run '^(TestManagedRTTProcess|TestManagedRTTReadEnd|TestRTTExitWindow|TestRTTLateDiagnostic|TestSplitProbeDiagnostics|TestRTTConcurrentClose|TestRTTWriteFailureReconnect)$' ./internal/transport ./internal/engine
 ```
 
-测试程序自启子进程模拟 OpenOCD，仅监听本机随机端口。分别检查进程已退出、套接字先关闭而诊断尚未排空、套接字关闭后进程仍存活，以及不预先等待进程的自然退出。显式关套接字必须读到 EOF。natural 用例由系统在进程退出时回收套接字。仅此用例在 Windows 上允许 EOF 或读操作的 WSAECONNRESET（10054），其他平台仍要求 EOF。异常退出仍须从读取或读取与关闭合并后的错误中查到退出码 7 和最后一条断探针诊断，均只出现一次。仍在运行的模拟进程由关闭操作终止，不得误报崩溃。
+测试程序自启子进程模拟 OpenOCD，仅监听本机随机端口。分别检查进程已退出、套接字先关闭而诊断尚未排空、套接字关闭后进程仍存活，以及不预先等待进程的自然退出。读取测试中由后端显式关闭套接字时必须读到 EOF。natural 用例由系统在进程退出时回收套接字。仅此用例在 Windows 上允许 EOF 或读操作的 WSAECONNRESET（10054），其他平台仍要求 EOF。异常退出仍须从读取或读取与关闭合并后的错误中查到退出码 7 和最后一条断探针诊断，均只出现一次。仍在运行的模拟进程由关闭操作终止，不得误报崩溃。
 
-模拟时钟另测正常数据立即返回、读错后 50 毫秒内收到进程结果、100 毫秒仍无结果时先返回读错。读取返回后再关闭时，补入迟到的进程状态和新增诊断，覆盖尾部滚动、相同文本和超过 8 KiB 的新内容。以上均未打开探针或目标板，不覆盖写入失败先触发关闭的交错。
+模拟时钟另测正常数据立即返回、读错后 50 毫秒内收到进程结果、100 毫秒仍无结果时先返回读错。读取返回后再关闭时，补入迟到的进程状态和新增诊断，覆盖尾部滚动、相同文本和超过 8 KiB 的新内容。
+
+写错用例对本机 TCP 连接执行半关闭，再向已关闭的写端实际写入。分别在模拟后端已退出、末条诊断回调仍在等待、后端仍存活时由发送侧关闭连接。前两项核对退出码 7 与断探针诊断各一次。仍存活时保留已有诊断，不将主动终止报成异常退出。单独主动断开仍存活的后端时，已有诊断不应变成关闭错误。
+
+另用内存管道拦住底层读取已经得到的 EOF，等写错触发的关闭返回后再交给 RTT 读取侧。进程结果分别在关闭前或取消时就绪。引擎用连接替身检查写错回执和旧快照的截断原因，重连后检查新连接状态、主动断开和新快照。手动停止仍只在状态中报告关闭错误，已由读取侧领取的错误不再转作手停错误。以上均未打开探针或目标板。
 
 ### 多通道联合触发与回读
 

@@ -188,7 +188,13 @@ type connection struct {
 }
 
 func (c *connection) Close() error {
-	c.once.Do(func() { c.closeErr = c.Link.Close() })
+	c.once.Do(func() {
+		if backend, ok := c.Link.(interface{ CloseAfterWriteFailure() error }); ok && c.failure.Load() != nil {
+			c.closeErr = backend.CloseAfterWriteFailure()
+		} else {
+			c.closeErr = c.Link.Close()
+		}
+	})
 	return c.closeErr
 }
 

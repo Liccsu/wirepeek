@@ -560,3 +560,74 @@ func TestSerialSignals(t *testing.T) {
 		}
 	}
 }
+
+type failedRTTWrite struct{ net.Conn }
+
+func (failedRTTWrite) Write([]byte) (int, error) { return 0, fmt.Errorf("old write failed") }
+
+func (c failedRTTWrite) CloseAfterWriteFailure() error {
+	_ = c.Close()
+	return fmt.Errorf("OpenOCD exited: exit status 7\nRTT diagnostics: old probe lost")
+}
+
+func TestRTTWriteFailureReconnect(t *testing.T) {
+	first, oldPeer := net.Pipe()
+	defer oldPeer.Close()
+	second, newPeer := net.Pipe()
+	defer newPeer.Close()
+	for _, peer := range []net.Conn{oldPeer, newPeer} {
+		if err := peer.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attempts := 0
+	e := NewWithOpen(func(_ context.Context, _ transport.Config, report func(transport.Status)) (transport.Link, error) {
+		attempts++
+		if attempts == 1 {
+			report(transport.Status{Target: "old probe"})
+			return failedRTTWrite{first}, nil
+		}
+		return second, nil
+	})
+	defer e.Close()
+	cfg := config("127.0.0.1:9000")
+	cfg.Kind, cfg.RTT.Backend, cfg.Reconnect = "rtt", transport.RTTBackendSocket, true
+	if err := e.Connect(cfg); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "first connection", func() bool { return e.Poll(0).Status.ConnectionID == 1 })
+	if s := e.Poll(0).Status; s.Target != "old probe" {
+		t.Fatalf("first target: %+v", s)
+	}
+	write(t, oldPeer, []byte("HardFault old\n"))
+	checkOld := func(message string) {
+		t.Helper()
+		for _, want := range []string{"old write failed", "exit status 7", "old probe lost"} {
+			if strings.Count(message, want) != 1 {
+				t.Fatalf("expected %q once in %q", want, message)
+			}
+		}
+	}
+	err := e.Send("AB", "hex", "raw")
+	if err == nil {
+		t.Fatal("expected write failure")
+	}
+	checkOld(err.Error())
+	waitFor(t, "reconnected", func() bool {
+		s := e.Poll(0).Status
+		return s.State == "CONNECTED" && s.ConnectionID == 2
+	})
+	if s := e.Poll(0).Status; s.Error != "" || s.Target != "" {
+		t.Fatalf("stale diagnostics after reconnect: %+v", s)
+	}
+	write(t, newPeer, []byte("HardFault new\n"))
+	e.Disconnect()
+	if s := e.Poll(0).Status; s.State != "DISCONNECTED" || s.Error != "" || s.Target != "" {
+		t.Fatalf("manual close of new link: %+v", s)
+	}
+	caps := e.Snapshot().Captures
+	if len(caps) != 2 || caps[1].Reason != "manual disconnect" {
+		t.Fatalf("session boundaries: %+v", caps)
+	}
+	checkOld(caps[0].Reason)
+}

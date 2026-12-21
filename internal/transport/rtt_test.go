@@ -76,6 +76,18 @@ func TestMain(m *testing.M) {
 		if _, err = c.Read(command[:]); err != nil {
 			os.Exit(6)
 		}
+		if command[0] == 'm' {
+			// Stay alive until killed, even if the client closes its socket.
+			l.Accept()
+			runtime.KeepAlive(c)
+			os.Exit(8)
+		}
+		if command[0] == 'w' {
+			// Wait for the client's half-close before exiting.
+			if _, err = c.Read(command[:]); err != io.EOF {
+				os.Exit(9)
+			}
+		}
 		if command[0] == 'k' {
 			// End just the TCP stream. The backend must be stopped by Close.
 			c.Close()
@@ -94,13 +106,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 func TestManagedRTTProcess(t *testing.T) {
-	for _, mode := range []string{"exited", "draining", "live", "natural"} {
+	for _, mode := range []string{"exited", "draining", "live", "natural", "write-exited", "write-draining", "write-live", "manual"} {
 		t.Run(mode, func(t *testing.T) { testManagedRTT(t, mode) })
 	}
 }
 
 func testManagedRTT(t *testing.T, mode string) {
-	drain := mode == "draining"
+	drain := mode == "draining" || mode == "write-draining"
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -118,9 +130,13 @@ func testManagedRTT(t *testing.T, mode string) {
 	defer cancel()
 	status := make(chan Status, 16)
 	c := Config{Kind: "rtt", Address: address, ReconnectMS: 100, RTT: RTTConfig{Backend: RTTBackendOpenOCD, Executable: exe, Interface: "interface/jlink.cfg", Target: "target/stm32f4x.cfg", SearchAddress: "0x20000000", SearchSize: 65536, Channel: 2}}
-	release := make(chan struct{})
+	entered, release := make(chan struct{}, 1), make(chan struct{})
 	link, err := Open(ctx, c, func(s Status) {
 		if drain && strings.Contains(s.Target, "probe disconnected") {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
 			// Hold cmd.Wait in its diagnostic copy until Close starts.
 			select {
 			case <-release:
@@ -167,7 +183,21 @@ func testManagedRTT(t *testing.T, mode string) {
 	case <-ctx.Done():
 		t.Fatal("diagnostics missing")
 	}
+	if mode == "manual" {
+		if _, err := link.Write([]byte("m")); err != nil {
+			t.Fatal(err)
+		}
+		if err := link.Close(); err != nil || !r.process.stopped() {
+			t.Fatalf("manual close: %v process=%v", err, r.process.err)
+		}
+		return
+	}
 	command := byte('x')
+	if mode == "write-live" {
+		command = 'm'
+	} else if strings.HasPrefix(mode, "write-") {
+		command = 'w'
+	}
 	if mode == "natural" {
 		command = 'n'
 	}
@@ -179,6 +209,39 @@ func testManagedRTT(t *testing.T, mode string) {
 	}
 	if mode == "exited" {
 		wait()
+	}
+	if strings.HasPrefix(mode, "write-") {
+		// Fail a real TCP write without depending on when the peer sends RST.
+		if err := r.Link.(*tcpLink).Conn.(*net.TCPConn).CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		if mode == "write-exited" {
+			wait()
+		}
+		if _, err := link.Write([]byte("x")); err == nil {
+			t.Fatal("write to a shut down socket succeeded")
+		}
+		if mode == "write-draining" {
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("diagnostics did not reach the reader")
+			}
+		}
+		closeErr := r.CloseAfterWriteFailure()
+		if mode == "write-live" {
+			if !r.process.stopped() || closeErr == nil || strings.Count(closeErr.Error(), "Target halted") != 1 ||
+				strings.Contains(closeErr.Error(), "OpenOCD exited") || link.Close() != closeErr {
+				t.Fatalf("live backend: close=%v process=%v", closeErr, r.process.err)
+			}
+			return
+		}
+		_, readErr := link.Read(buf)
+		if !errors.Is(readErr, net.ErrClosed) {
+			t.Fatalf("local close: %v", readErr)
+		}
+		checkRTTExit(t, errors.Join(readErr, closeErr))
+		return
 	}
 	_, err = link.Read(buf)
 	if !managedRTTReadEnd(mode, runtime.GOOS, err) {
@@ -200,6 +263,12 @@ func testManagedRTT(t *testing.T, mode string) {
 		}
 		err = errors.Join(err, link.Close())
 	}
+	checkRTTExit(t, err)
+}
+
+func checkRTTExit(t *testing.T, err error) {
+	t.Helper()
+	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 7 || strings.Count(err.Error(), "exit status 7") != 1 ||
 		!strings.Contains(err.Error(), "Error: target reset; probe disconnected") {
 		t.Fatalf("probe exit not surfaced: %v", err)
@@ -295,5 +364,55 @@ func TestRTTLateDiagnostic(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// Hold the EOF already observed by the socket until the sender finishes Close.
+type heldEOF struct {
+	Link
+	ready, release chan struct{}
+}
+
+func (c *heldEOF) Read(b []byte) (int, error) {
+	n, err := c.Link.Read(b)
+	close(c.ready)
+	<-c.release
+	return n, err
+}
+
+func TestRTTConcurrentClose(t *testing.T) {
+	for _, early := range []bool{true, false} {
+		t.Run(fmt.Sprintf("early=%v", early), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { testRTTConcurrentClose(t, early) })
+		})
+	}
+}
+
+func testRTTConcurrentClose(t *testing.T, early bool) {
+	c, peer := net.Pipe()
+	peer.Close()
+	socket := &heldEOF{c, make(chan struct{}), make(chan struct{})}
+	exit := errors.New("exit status 7")
+	p := &backendProcess{done: make(chan struct{}), err: exit}
+	if early {
+		close(p.done)
+	}
+	r := &rttLink{Link: socket, process: p, diag: &diagnosticWriter{tail: "probe disconnected"}, cancel: func() {
+		if !early {
+			close(p.done)
+		}
+	}}
+	read := make(chan error, 1)
+	go func() { _, err := r.Read(make([]byte, 1)); read <- err }()
+	<-socket.ready
+	if _, err := r.Write([]byte("x")); err == nil {
+		t.Error("expected write failure")
+	}
+	closeErr := r.Close()
+	close(socket.release)
+	err := errors.Join(<-read, closeErr)
+	if !errors.Is(err, io.EOF) || !errors.Is(err, exit) || strings.Count(err.Error(), exit.Error()) != 1 ||
+		strings.Count(err.Error(), "probe disconnected") != 1 {
+		t.Fatalf("read and close: %v", err)
 	}
 }
