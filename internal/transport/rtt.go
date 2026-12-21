@@ -190,17 +190,17 @@ func (d *diagnosticWriter) text() string { tail, _ := d.snapshot(); return tail 
 
 type rttLink struct {
 	Link
-	cancel  context.CancelFunc
-	process *backendProcess
-	diag    *diagnosticWriter
-	readErr atomic.Pointer[rttReadError]
-	once    sync.Once
-	err     error
+	cancel   context.CancelFunc
+	process  *backendProcess
+	diag     *diagnosticWriter
+	reported atomic.Pointer[rttReport]
+	once     sync.Once
+	err      error
 }
 
-// Only a failed read publishes this snapshot. Close can race a manual stop.
-type rttReadError struct {
-	final   bool // Read already returned the process result
+// Read and Close share one report for the lifetime of this backend.
+type rttReport struct {
+	final   bool // process result already claimed
 	written uint64
 }
 type backendProcess struct {
@@ -230,33 +230,41 @@ func (p *backendProcess) stopped() bool {
 	return ok && status.Signal() == os.Kill
 }
 
-func (r *rttLink) Close() error {
+func (r *rttLink) Close() error { return r.close(false) }
+
+// CloseAfterWriteFailure keeps backend diagnostics even if closing the socket
+// interrupts Read with net.ErrClosed and the backend needs to be killed.
+func (r *rttLink) CloseAfterWriteFailure() error { return r.close(true) }
+
+func (r *rttLink) close(writeFailed bool) error {
 	r.once.Do(func() {
 		r.err = r.Link.Close()
-		readErr := r.readErr.Load()
-		select {
-		case <-r.process.done:
-			r.cancel()
-			if readErr != nil && readErr.final {
-				return
-			}
-		default:
-			r.cancel()
-			<-r.process.done
-			if readErr == nil {
-				return // manual close
-			}
+		r.cancel()
+		<-r.process.done
+		failure := r.process.failure()
+		// A manual stop with no failed read or backend crash has nothing
+		// to report. A concurrent Read may still report its own socket error.
+		if !writeFailed && failure == nil && r.reported.Load() == nil {
+			return
 		}
-		// Wait may have been draining diagnostic output when Read saw EOF.
-		// The engine joins Close and Read before starting another connection.
-		r.err = errors.Join(r.err, r.process.failure())
-		if readErr != nil {
-			// Count bytes instead of matching text: the tail can roll over
-			// or repeat exactly while the diagnostic pipe drains.
-			tail, written := r.diag.snapshot()
-			if n := min(written-readErr.written, uint64(len(tail))); n > 0 {
-				r.err = errors.Join(r.err, fmt.Errorf("RTT late diagnostics: %s", tail[len(tail)-int(n):]))
+		// Claim all remaining evidence only after Wait drains the pipes.
+		// Read may have timed out, or may still be preparing its report.
+		prev := r.reported.Swap(&rttReport{final: true})
+		if prev != nil && prev.final {
+			return
+		}
+		r.err = errors.Join(r.err, failure)
+		tail, written := r.diag.snapshot()
+		if prev == nil {
+			if tail != "" {
+				r.err = errors.Join(r.err, fmt.Errorf("RTT diagnostics: %s", tail))
 			}
+			return
+		}
+		// Count bytes instead of matching text: the tail can roll over
+		// or repeat exactly while the diagnostic pipe drains.
+		if n := min(written-prev.written, uint64(len(tail))); n > 0 {
+			r.err = errors.Join(r.err, fmt.Errorf("RTT late diagnostics: %s", tail[len(tail)-int(n):]))
 		}
 	})
 	return r.err
@@ -372,16 +380,20 @@ func (r *rttLink) Read(b []byte) (int, error) {
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		timer := time.NewTimer(100 * time.Millisecond)
 		defer timer.Stop()
-		var result rttReadError
+		var result rttReport
 		select {
 		case <-r.process.done:
 			result.final = true
-			err = errors.Join(err, r.process.failure())
 		case <-timer.C:
 		}
 		tail, written := r.diag.snapshot()
 		result.written = written
-		r.readErr.Store(&result)
+		if !r.reported.CompareAndSwap(nil, &result) {
+			return n, fmt.Errorf("RTT: %w", err)
+		}
+		if result.final {
+			err = errors.Join(err, r.process.failure())
+		}
 		return n, fmt.Errorf("RTT: %w; %s", err, tail)
 	}
 	return n, err
