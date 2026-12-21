@@ -20,6 +20,14 @@ Linux CI 沿用 `go test -tags soak -run '^TestSustainedCapture$' -count=1 -time
 
 时长模式另开一路 TCP，在触发前写入标记，确认主路触发行滑出最近 400 行后再向附加路写入 721 行。随后每五批同时发起手动与联合取样，共 59 轮。核对两路省略、缺口、原始字节和触发时钟。主路触发行被环形缓冲淘汰后，独立触发证据仍须一致。附加路持续保留触发前后标记。可用 `go test -tags soak -run '^TestSustainedTimedCapture$' -count=1 -timeout=120s -v ./internal/engine` 单跑时长模式。不限定 `-run` 时，独立入口还会再跑一次时长模式，整套至少需要 120 秒，应留出额外时间。测试直接调用引擎，未启动原生窗口，也不保证具体的加锁先后。常规竞态命令不包含 soak 标签。
 
+### 多通道单发与重接
+
+```sh
+go test -race -count=10 -timeout=2m -run '^TestJointSendReconnect$' ./internal/engine
+```
+
+常规 Go 测试和 Linux 竞态检查都包含此项，无需 soak 标签。主路和两条附加路连接同一 TCP 回环地址，仅目标路在引擎测试中开启重接。三路各追加 720 行，并发提交一次有效发送，不限定收发先后。重接前的连接代次在有效发送前后均须被拒绝。逐个对端读至 EOF，仅新目标允许收到一次 ONCE 加 CRLF。联合冻结须保留各路标记、旧连接残行和新会话触发，三路 RAW 分别逐字节比对，目标索引须在第 4 字节之后分段。此项不涉及桌面自动重接、真实串口或设备。
+
 ### 复跑 Python 回归
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。
