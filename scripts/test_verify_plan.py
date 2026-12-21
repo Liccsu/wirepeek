@@ -214,3 +214,93 @@ class VerifyPlan(unittest.TestCase):
             root = Path(json.loads(proc.stdout)["artifacts"])
             self.assertEqual(self.cli(0, [self.plan, root / "result.json", root / "tx.raw", root / "rx.raw"])["result"],
                              "PASS" if mode == "success" else "FAIL")
+
+    def test_compare_verified_runs(self):
+        from compare_plans import compare
+
+        other = self.result.with_name("other.json")
+
+        def candidate(report):
+            other.write_bytes(json.dumps(report).encode())
+            return [self.plan, other, self.tx, self.rx]
+
+        right = candidate({**self.report, "executableSha256": "a" * 64})
+        out = compare(self.paths, right)
+        self.assertEqual(out["outcome"], "both_failed")
+        self.assertFalse(out["sameExecutable"])
+        self.assertIsNone(out["firstChangedStep"])
+        plan = self.plan.with_name("other-plan.json")
+        plan.write_bytes(self.plan.read_bytes() + b" ")
+        other_paths = candidate({**self.report, "planSha256": sha(plan.read_bytes())})
+        other_paths[0] = plan
+        self.assertEqual(compare(self.paths, other_paths), {"outcome": "different_plan"})
+        self.tx.unlink()
+        self.assertEqual(compare(self.paths, other_paths), {"outcome": "insufficient"})
+        other.write_bytes(b"{}")
+        with self.assertRaises(ValueError):
+            compare(self.paths, other_paths)
+
+    def test_compare_first_timeout(self):
+        from compare_plans import compare
+
+        self.steps = self.steps[:1]
+        self.save_plan()
+        self.tx.write_bytes(b"status\n")
+        self.rx.write_bytes(b"READY\nREADY\n")
+        r = self.report
+        r.update(count=1, steps=r["steps"][:1], planSha256=sha(self.plan.read_bytes()),
+                 tx=summary(self.tx.read_bytes()), rx=summary(self.rx.read_bytes()))
+        r.pop("stage")
+        r.update(result="PASS")
+        self.write(r)
+        self.assertEqual(compare(self.paths, self.paths)["outcome"], "same_observations")
+        other = self.result.with_name("timeout.json")
+        row = r["steps"][0]
+        row.pop("matchLine")
+        row.update(result="WAIT_TIMEOUT", observedLine=2)
+        r.update(result="FAIL", stage="exchange")
+        other.write_bytes(json.dumps(r).encode())
+        right = [self.plan, other, self.tx, self.rx]
+        out = compare(self.paths, right)
+        self.assertEqual((out["outcome"], out["firstChangedStep"]), ("pass_to_fail", 1))
+        self.assertEqual(out["stages"], [None, "exchange"])
+        self.assertEqual(compare(right, self.paths)["outcome"], "fail_to_pass")
+
+        def invoke(code, outcome):
+            proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("compare_plans.py"),
+                                   *self.paths, *right], capture_output=True, timeout=10)
+            self.assertEqual(proc.returncode, code)
+            self.assertEqual(proc.stderr, b"")
+            self.assertNotIn(b"PRIVATE", proc.stdout)
+            self.assertEqual(json.loads(proc.stdout)["outcome"], outcome)
+
+        invoke(1, "pass_to_fail")
+        passed = json.loads(self.result.read_bytes())
+        passed["executableSha256"] = "0" * 64
+        other.write_bytes(json.dumps(passed).encode())
+        invoke(0, "same_observations")
+        passed.update(result="FAIL", stage="shutdown", error="RuntimeError")
+        other.write_bytes(json.dumps(passed).encode())
+        out = compare(self.paths, right)
+        self.assertFalse(out["sameExecutable"])
+        self.assertIsNone(out["firstChangedStep"])
+        self.assertEqual(out["stages"], [None, "shutdown"])
+        other.write_bytes(b"{}")
+        invoke(2, "invalid_evidence")
+
+        # Keep the first exchange identical and change only the second.
+        self.steps.append(dict(send="status", expect="READY", reply="READY", timeoutMs=150))
+        self.save_plan()
+        self.tx.write_bytes(b"status\nstatus\n")
+        self.rx.write_bytes(b"READY\nREADY\nREADY\n")
+        pair = json.loads(self.result.read_bytes())
+        pair.update(count=2, planSha256=sha(self.plan.read_bytes()),
+                    tx=summary(self.tx.read_bytes()), rx=summary(self.rx.read_bytes()))
+        second = dict(step=2, result="PASS", beforeLine=2, timeoutMs=150, sentBytes=7, matchLine=3)
+        pair["steps"].append(second)
+        self.write(pair)
+        second.pop("matchLine")
+        second.update(result="WAIT_TIMEOUT", observedLine=3)
+        pair.update(result="FAIL", stage="exchange")
+        other.write_bytes(json.dumps(pair).encode())
+        self.assertEqual(compare(self.paths, right)["firstChangedStep"], 2)

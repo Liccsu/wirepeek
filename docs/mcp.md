@@ -110,6 +110,22 @@ python -B scripts/verify_plan.py plan.json runs/example/result.json runs/example
 
 报告标记为不完整时，仅检查计划、报告及部分摘要的格式，不读取 RAW，不核实部分摘要与文件是否相符。部分记录不能证明没有重发。本工具只核对程序摘要的格式，不读取程序。EOF 和超时先后由运行时报告记录，仅凭 RAW 无法独立证明时序。文件未经签名，若整套输入被一致改写，不能据此认证来源。
 
+### 比较两次多步回环
+
+在源码目录运行 [compare_plans.py](../scripts/compare_plans.py)。前四个文件是基线，后四个是待核对记录。每组依次提供原计划、报告、对端实收、WirePeek 录制。两个版本使用同一份计划时，可以重复指定这个计划文件。
+
+```sh
+python -B scripts/compare_plans.py old/plan.json old/result.json old/tx.raw old/rx.raw new/plan.json new/result.json new/tx.raw new/rx.raw
+```
+
+两组分别执行上文的离线核验。计划按原始字节摘要比较，调整空白也会改变摘要。仅在两组完整且计划一致时返回以下字段。
+
+- `sameExecutable` 只比较报告中的程序 SHA-256，不读取或验证程序。即使摘要不同，也不能断定程序版本导致了结果变化。
+- `firstChangedStep` 是第一处执行结果不同的步骤编号，从 1 开始。步骤一致时为 `null`，例如仅在关闭进程时失败。
+- `stages` 按基线、待核对的顺序列出失败阶段，通过时对应项为 `null`。
+
+两次都通过时退出码为 0，`outcome` 为 `same_observations`。由通过变失败、由失败变通过、两次都失败分别为 `pass_to_fail`、`fail_to_pass`、`both_failed`，退出码均为 1。证据不足或计划不同也返回 1，仅给出 `insufficient` 或 `different_plan`。任一组无效则返回 2 和 `invalid_evidence`，不输出另一组的结果。
+
 ### 保存本轮回环证据
 
 在 `examples/mcp_harness.py` 回环命令末尾加 `--archive`，进程退出后会尝试在本轮目录独占新建 `evidence.zip`，成功和失败均可使用。默认不打包，不上传。仅接收单链接的普通文件，包括 `rx.raw`（最多 2 MiB）、可选的 `rx.raw.wpidx`（1 MiB）及 `fault.json`（8 MiB）。`manifest.json` 保存回环结果和每个成员的长度及 SHA-256，省略本机输出目录。清单不能证明来源，原始文件可能含地址、路径及敏感日志，分享前需自行检查。
