@@ -165,10 +165,14 @@ class LoopbackPlan(unittest.TestCase):
         self.assertFalse(report["evidenceComplete"])
         self.assertFalse(report["peerEOF"])
         root = Path(report["artifacts"])
-        from archive_plan import collect
+        from archive_plan import collect, publish
+        from verify_plan_archive import verify
 
         outcome, files = collect(self.path, root / "result.json", root / "tx.raw", root / "rx.raw")
         self.assertEqual(outcome, "insufficient")
+        archive = root / "failure.zip"
+        publish(archive, files)
+        self.assertEqual(verify(archive.read_bytes()), "insufficient")
         for key, raw in (("tx", b"status\nX\n"), ("rx", b"READY\nREADY\n")):
             self.assertEqual((root / (key + ".raw")).read_bytes(), raw)
             self.assertEqual(files[key + ".raw"], raw)

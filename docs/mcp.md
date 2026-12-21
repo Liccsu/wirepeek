@@ -131,6 +131,22 @@ ZIP 含原始 `plan.json`、重新序列化且清空 `artifacts` 的 `result.jso
 
 使用可信、已存在、支持硬链接的本地输出目录。脚本先写同目录临时文件，关闭成功后以硬链接独占发布，不替换现有目标。Unix 临时文件只授予当前用户读写权限，Windows 请先确认目录的继承 ACL。操作期间避免其他进程更改输入或目录。
 
+### 核验多步回环失败包
+
+收到上一步生成的失败包后，在源码目录运行 [verify_plan_archive.py](../scripts/verify_plan_archive.py)，只给出本地 ZIP 路径。无需 WirePeek 程序或原运行目录。
+
+```sh
+python -B scripts/verify_plan_archive.py failure.zip
+```
+
+| 退出码 | outcome | 如何解读 |
+| --- | --- | --- |
+| 0 | `consistent` | 计划、报告和双向 RAW 一致。输出还含 `"result": "FAIL"`，原测试仍然失败。 |
+| 1 | `insufficient` | 报告只保留部分证据，或包内缺少至少一个方向的 RAW。已有内容未发现矛盾。 |
+| 2 | `invalid_evidence` | 无法读取、格式不符或证据矛盾。缺一份 RAW 时，另一份内容不符也返回 2。 |
+
+脚本只接受 `wirepeek.plan-archive.v1` 的未压缩 ZIP，按上节各成员上限读取，另给清单 64 KiB、ZIP 结构 1 KiB。它在内存中核对成员、长度和摘要，要求报告的 `artifacts` 已清空。完整报告按计划重建收发字节，逐一对照包中实际存在的方向。部分报告只核对相应方向的 `partial` 摘要，空文件仍须核对。脚本重新计算完整性并与清单对照，不解压到磁盘、不执行计划、不访问包内路径，不输出原始内容。核验不能证明证据来源或设备身份。固定回环的 `evidence.zip` 仍用 [verify_evidence.py](../scripts/verify_evidence.py)。
+
 ### 比较两次多步回环
 
 在源码目录运行 [compare_plans.py](../scripts/compare_plans.py)。前四个文件是基线，后四个是待核对记录。每组依次提供原计划、报告、对端实收、WirePeek 录制。两个版本使用同一份计划时，可以重复指定这个计划文件。
