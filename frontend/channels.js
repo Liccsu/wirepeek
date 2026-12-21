@@ -10,6 +10,10 @@ export function initChannels() {
   // Keep only a phase per tab, never a path or error across selections.
   // Removal is blocked while listed, so there are at most three entries.
   const stopping = new Map();
+  const removing = new Set();
+  const uncertain = new Set();
+  let firstOpen = true;
+  const full = () => new Set([...tabs.map(ch => ch.id), ...removing, ...uncertain]).size >= 3;
 
   function describeRecording(id, r) {
     const state = r.active ? '录制中' : !r.finished ? '收尾中' : r.error || r.dropped ? '录制异常' : '已停止';
@@ -315,6 +319,18 @@ export function initChannels() {
     controls();
   });
 
+  async function presentLive(snapshot, request) {
+    // A freeze can win the race with backend detachment. Never relabel
+    // its lanes or display an unexpected member, even after the receipt.
+    const current = dialog.open && request === epoch;
+    if (current && snapshot.tabs?.length === tabs.length && snapshot.tabs.every((ch, i) => tabs[i].id === ch.id)) {
+      showTimeline(snapshot);
+      return;
+    }
+    if (snapshot.id) await call('ReleaseTimeline', snapshot.id);
+    if (current && request === epoch && dialog.open) throw Error('通道列表已变化，请收起并重新打开分栏后再冻结');
+  }
+
   // A frame is only a wake-up hint. Always ask for the exact next capture,
   // even if it has already aged out. Never silently substitute a later fault.
   async function observe() {
@@ -326,8 +342,7 @@ export function initChannels() {
     await change(async () => {
       const request = epoch;
       const snapshot = await call('TriggerTimeline', id, next);
-      if (dialog.open && request === epoch) showTimeline(snapshot);
-      else await call('ReleaseTimeline', snapshot.id);
+      await presentLive(snapshot, request);
     });
   }
 
@@ -395,7 +410,7 @@ export function initChannels() {
     $('openChannels').disabled = locked;
     $('openTimeline').disabled = locked;
     $('freezeChannels').disabled = locked || !tabs.length;
-    $('addChannel').disabled = locked || tabs.length >= 3 || !addressDraft.ready() || !addressField.value.trim();
+    $('addChannel').disabled = locked || full() || !addressDraft.ready() || !addressField.value.trim();
     $('removeChannel').disabled = locked || !selected || stopPending;
     for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = locked;
     text('channelCount', tabs.length);
@@ -421,7 +436,7 @@ export function initChannels() {
       const button = element('button');
       labelTab(button, ch);
       button.setAttribute('aria-pressed', ch.id === selected);
-      button.onclick = () => { if (!busy && !armed && selected !== ch.id) select(ch.id); };
+      button.onclick = () => { if (!busy && !armed && selected !== ch.id && tabs.includes(ch)) select(ch.id); };
       return button;
     }));
     controls();
@@ -442,13 +457,21 @@ export function initChannels() {
   }
 
   click('openChannels', () => change(async () => {
-    tabs = await call('ChannelList') ?? [];
+    // A list taken before detach may arrive after the removal receipt.
+    const pending = new Set(removing);
+    const list = await call('ChannelList') ?? [];
+    for (const id of uncertain) if (!list.some(ch => ch.id === id)) uncertain.delete(id);
+    tabs = list.filter(ch => !pending.has(ch.id));
     for (const id of stopping.keys()) if (!tabs.some(ch => ch.id === id)) stopping.delete(id);
     dialog.showModal();
-    select(tabs.some(t => t.id === selected) ? selected : tabs[0]?.id ?? 0);
+    // Only the initial view may pick a default. Lists can precede a
+    // timed-out add or removal, even across multiple empty refreshes.
+    if (firstOpen) selected = tabs[0]?.id ?? 0;
+    firstOpen = false;
+    select(tabs.some(t => t.id === selected) ? selected : 0);
   }));
   click('addChannel', () => change(async () => {
-    if (!dialog.open || tabs.length >= 3) return;
+    if (!dialog.open || full()) return;
     if (!addressDraft.ready()) return;
     const address = addressField.value.trim(), kind = $('channelKind').value, encoding = $('channelEncoding').value;
     if (!address) throw Error('请输入主机和端口');
@@ -457,21 +480,36 @@ export function initChannels() {
     addressDraft.clear();
     if (dialog.open) select(id);
   }));
-  click('removeChannel', () => change(async () => {
-    if (!dialog.open || !selected || stopping.has(selected)) return;
+  click('removeChannel', async () => {
+    if (busy || armed || !dialog.open || !selected || stopping.has(selected) || removing.has(selected)) return;
     const id = selected;
-    const final = await call('RemoveChannel', id);
-    stopping.delete(id); // A poll may have seen drainage during removal.
+    removing.add(id);
     tabs = tabs.filter(t => t.id !== id);
-    if (dialog.open) select(0); // A repeated click must not remove another channel.
-    if (final?.id) {
-      const failed = !!(final.error || final.dropped);
-      if (dialog.open) {
-        text('removedRecording', '已移除 · ' + describeRecording(id, final));
+    text('channelActionError', '');
+    select(0); // Revoke the old target and never choose a peer on receipt.
+    const request = epoch;
+    text('removedRecording', '附加 #' + id + ' 正在移除…');
+    $('removedRecording').classList.toggle('record-error', false);
+    try {
+      const final = await call('RemoveChannel', id);
+      uncertain.delete(id); // A successful manual retry releases the original reservation.
+      const failed = !!(final?.error || final?.dropped);
+      if (dialog.open && request === epoch) {
+        text('removedRecording', final?.id ? '已移除 · ' + describeRecording(id, final) : '');
         $('removedRecording').classList.toggle('record-error', failed);
       } else if (failed) report(Error('附加 #' + id + ' 已移除，录制异常，丢失 ' + final.dropped + ' B'));
+    } catch {
+      // A transport error cannot tell us whether the backend detached.
+      // Reconcile on a fresh list, never replay an uncertain removal.
+      uncertain.add(id);
+      const message = '附加 #' + id + ' 移除结果未知，请收起后重新查看通道列表';
+      if (dialog.open && request === epoch) text('removedRecording', message);
+      else report(Error(message));
+    } finally {
+      removing.delete(id);
+      controls();
     }
-  }));
+  });
   click('openTimeline', () => change(async () => {
     if (!dialog.open || armed) return;
     invalidate();
@@ -484,8 +522,7 @@ export function initChannels() {
     invalidate();
     const request = epoch;
     const snapshot = await call('ChannelTimeline');
-    if (dialog.open && request === epoch) showTimeline(snapshot);
-    else if (snapshot.id) await call('ReleaseTimeline', snapshot.id);
+    await presentLive(snapshot, request);
   }));
   click('channelHex', () => {
     hex = !hex;
