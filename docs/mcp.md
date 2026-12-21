@@ -92,6 +92,24 @@ python -B scripts/mcp_plan.py plan.json --execute --wirepeek ./bin/wirepeek --ou
 
 退出码 0 表示校验通过或执行成功，1 表示执行或保存失败，2 表示计划或参数错误。这个独立的 `wirepeek.plan-result.v1` 报告不适用于下文的固定回环归档及比较工具。
 
+### 离线核对多步回环
+
+在源码目录运行 [verify_plan.py](../scripts/verify_plan.py)。将 `runs/example` 换成本次输出目录，依次明确给出原计划、执行报告、对端实收和 WirePeek 录制文件。
+
+```sh
+python -B scripts/verify_plan.py plan.json runs/example/result.json runs/example/tx.raw runs/example/rx.raw
+```
+
+计划和报告各限 64 KiB，完整回环的两份 RAW 各限 4 KiB，仅接受普通文件。脚本不启动 WirePeek、不连接对端，也不访问报告中的路径。先核对计划原始字节的 SHA-256。根据每个已执行步骤重建 UTF-8 指令与模拟回复，逐字节核对 LF、最初的旧 READY、双向长度及摘要。检查行号、超时设置、最后一次发送后的 EOF 标记和失败即止。即使重新计算了 RAW 的摘要，多发一次指令也会与计划矛盾。
+
+| 退出码 | outcome | 如何判断 |
+| --- | --- | --- |
+| 0 | `consistent` | 完整记录自洽。另看 `result` 的 `PASS` 或 `FAIL`。上例第二步超时，若证据完整则返回 `FAIL`、`steps=2`。 |
+| 1 | `insufficient` | 报告明确标记证据不完整，或缺少指定的 RAW 文件。无法核实完整收发，不给出通过结论。 |
+| 2 | `invalid_evidence` | 输入无效、超限，或报告、计划、原始流之间存在矛盾。 |
+
+报告标记为不完整时，仅检查计划、报告及部分摘要的格式，不读取 RAW，不核实部分摘要与文件是否相符。部分记录不能证明没有重发。本工具只核对程序摘要的格式，不读取程序。EOF 和超时先后由运行时报告记录，仅凭 RAW 无法独立证明时序。文件未经签名，若整套输入被一致改写，不能据此认证来源。
+
 ### 保存本轮回环证据
 
 在 `examples/mcp_harness.py` 回环命令末尾加 `--archive`，进程退出后会尝试在本轮目录独占新建 `evidence.zip`，成功和失败均可使用。默认不打包，不上传。仅接收单链接的普通文件，包括 `rx.raw`（最多 2 MiB）、可选的 `rx.raw.wpidx`（1 MiB）及 `fault.json`（8 MiB）。`manifest.json` 保存回环结果和每个成员的长度及 SHA-256，省略本机输出目录。清单不能证明来源，原始文件可能含地址、路径及敏感日志，分享前需自行检查。

@@ -16,6 +16,8 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 多步计划可在源码目录设置 `WIREPEEK_EXE` 后用 `python -B -m unittest discover -s scripts -p 'test_mcp_plan.py' -v` 单独复跑。检查整份计划预检、16 步上限、字面量匹配、超时即停、迟到回包、意外额外写入及报告冲突。三平台使用同一套回环断言。非普通文件检查在 Windows 覆盖目录，在 Unix 另测符号链接及 FIFO。计划和证据只留在临时目录。
 
+用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -v` 核对离线多步证据。设置 `WIREPEEK_EXE` 后另用实际回环生成通过、迟到回复及立即回复不匹配三种报告。离线反例覆盖替换计划、缺记录、改一个字节、重复写入、超时后继续发送、伪造行号与重算摘要。
+
 ## 正式版本
 
 1. 在 `dev` 完成验证和审阅，确认硬件与桌面验收记录。将 `mygo.json` 中版本更新为三段式数字。
