@@ -212,8 +212,15 @@ class VerifyPlan(unittest.TestCase):
                                    "--output", self.plan.parent], capture_output=True, timeout=30)
             self.assertEqual(proc.returncode, 0 if mode == "success" else 1, proc.stderr)
             root = Path(json.loads(proc.stdout)["artifacts"])
-            self.assertEqual(self.cli(0, [self.plan, root / "result.json", root / "tx.raw", root / "rx.raw"])["result"],
-                             "PASS" if mode == "success" else "FAIL")
+            from archive_plan import collect
+
+            paths = [self.plan, root / "result.json", root / "tx.raw", root / "rx.raw"]
+            self.assertEqual(self.cli(0, paths)["result"], "PASS" if mode == "success" else "FAIL")
+            if mode == "success":
+                with self.assertRaises(ValueError):
+                    collect(*paths)
+            else:
+                self.assertEqual(collect(*paths)[0], "consistent")
 
     def test_compare_verified_runs(self):
         from compare_plans import compare
@@ -304,3 +311,119 @@ class VerifyPlan(unittest.TestCase):
         pair.update(result="FAIL", stage="exchange")
         other.write_bytes(json.dumps(pair).encode())
         self.assertEqual(compare(self.paths, right)["firstChangedStep"], 2)
+
+    def archive(self, code, *streams):
+        import zipfile
+
+        output = self.plan.with_name("failure.zip")
+        proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("archive_plan.py"),
+                               self.plan, self.result, output, *streams], capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
+        self.assertEqual(proc.stderr, b"")
+        self.assertEqual(json.loads(proc.stdout), {"outcome": [
+            "consistent", "insufficient", "invalid_evidence", "archive_error"][code]})
+        if code == 2:
+            self.assertFalse(output.exists())
+        if code >= 2:
+            return
+        if os.name != "nt":
+            self.assertEqual(output.stat().st_mode & 0o077, 0)
+        with zipfile.ZipFile(output) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        output.unlink()
+        self.assertNotIn(b"PRIVATE", b"".join(files.values()))
+        manifest = json.loads(files.pop("manifest.json"))
+        self.assertEqual(manifest["schema"], "wirepeek.plan-archive.v1")
+        self.assertEqual(manifest["outcome"], "insufficient" if code else "consistent")
+        self.assertEqual(manifest["files"], {k: summary(v) for k, v in files.items()})
+        self.assertEqual(files.pop("plan.json"), self.plan.read_bytes())
+        self.assertEqual(json.loads(files.pop("result.json")), {**self.report, "artifacts": ""})
+        return files
+
+    def test_archive_timeout_and_missing(self):
+        original = self.result.read_bytes()
+        self.assertEqual(self.archive(0, "--tx", self.tx, "--rx", self.rx),
+                         {"tx.raw": self.tx.read_bytes(), "rx.raw": self.rx.read_bytes()})
+        self.assertEqual(self.result.read_bytes(), original)
+        self.tx.unlink()
+        self.assertEqual(self.archive(1, "--tx", self.tx, "--rx", self.rx), {"rx.raw": self.rx.read_bytes()})
+        self.rx.write_bytes(b"extra")
+        self.archive(2, "--tx", self.tx, "--rx", self.rx)
+        self.report["rx"] = summary(b"extra")
+        self.write(self.report)
+        self.archive(2, "--rx", self.rx)
+
+    def test_archive_partial_extra_write_and_empty_recording(self):
+        self.tx.write_bytes(self.tx.read_bytes() + b"extra\x00\xff")
+        self.rx.write_bytes(b"")
+        self.report.pop("tx")
+        self.report.pop("rx")
+        self.report.update(stage="disconnect", peerEOF=False, error="RuntimeError", evidenceComplete=False,
+                           partial=dict(tx=summary(self.tx.read_bytes()), rx=summary(b"")))
+        self.write(self.report)
+        self.assertEqual(self.archive(1, "--tx", self.tx, "--rx", self.rx),
+                         {"tx.raw": self.tx.read_bytes(), "rx.raw": b""})
+        self.assertEqual(self.archive(1), {})
+        self.tx.unlink()
+        self.rx.write_bytes(b"wrong")
+        self.archive(2, "--tx", self.tx, "--rx", self.rx)
+        del self.report["partial"]["rx"]
+        self.write(self.report)
+        self.archive(2, "--rx", self.rx)
+
+    def test_archive_refuses_overwrite_and_unsafe_files(self):
+        output = self.plan.with_name("failure.zip")
+        output.write_bytes(b"old")
+        self.archive(3, "--tx", self.tx, "--rx", self.rx)
+        self.assertEqual(output.read_bytes(), b"old")
+        output.unlink()
+        self.archive(2, "--tx", self.tx.parent)
+        if os.name != "nt":
+            alias = self.tx.with_name("alias")
+            os.link(self.tx, alias)
+            self.archive(2, "--tx", self.tx)
+            alias.unlink()
+            alias.symlink_to(self.tx)
+            self.archive(2, "--tx", alias)
+            alias.unlink()
+            os.mkfifo(alias)
+            self.archive(2, "--tx", alias)
+        self.tx.write_bytes(b"x" * 8193)
+        self.archive(2, "--tx", self.tx)
+
+    def test_archive_only_explicit_inputs_once(self):
+        from archive_plan import collect
+
+        self.report["artifacts"] = str(self.result.parent / "PRIVATE")
+        self.write(self.report)
+        with patch("builtins.open", wraps=open) as reader, patch("subprocess.Popen") as start, \
+                patch("socket.socket") as socket:
+            outcome, files = collect(self.plan, self.result, rx=self.rx)
+        self.assertEqual(outcome, "insufficient")
+        self.assertNotIn("tx.raw", files)
+        self.assertEqual([Path(call.args[0]) for call in reader.call_args_list], [self.plan, self.result, self.rx])
+        start.assert_not_called()
+        socket.assert_not_called()
+
+    def test_archive_write_failure_and_conflicting_paths(self):
+        from archive_plan import publish
+
+        output = self.plan.with_name("failure.zip")
+        before = set(output.parent.iterdir())
+        with patch("zipfile.ZipFile.writestr", side_effect=OSError), self.assertRaises(OSError):
+            publish(output, {"manifest.json": b"{}"})
+        self.assertEqual(set(output.parent.iterdir()), before)
+        self.archive(2, "--tx", output)
+        self.archive(2, "--rx", output.with_name("FAILURE.ZIP"))
+        target = output.with_name("é.zip")
+        alias = output.with_name("E\u0301.zip")
+        if os.name != "nt":
+            link = output.with_name("via-link")
+            link.symlink_to(output.parent, target_is_directory=True)
+            alias = link / alias.name
+        proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("archive_plan.py"),
+                               self.plan, self.result, target, "--tx", alias], capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, 2)
+        self.assertFalse(target.exists())
+        self.result.write_bytes(b'{"schema":"x","schema":"y"}')
+        self.archive(2)

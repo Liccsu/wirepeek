@@ -20,6 +20,8 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 同计划比较可用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -k test_compare -v` 复跑。离线用例核对第一、二步变化、收尾失败、不同程序摘要、不同计划、证据不足、损坏输入及命令行退出码，不启动 WirePeek。
 
+失败归档用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -k archive -v` 复跑，覆盖缺失和损坏并存、部分摘要、空录制、拒绝覆盖、路径别名和写入失败。设置 `WIREPEEK_EXE` 后，完整的 `test_verify_plan.py` 和 `test_mcp_plan.py` 还检查真实回环的超时、回复不匹配、额外写入及通过报告拒绝归档。测试包只留在临时目录。
+
 ## 正式版本
 
 1. 在 `dev` 完成验证和审阅，确认硬件与桌面验收记录。将 `mygo.json` 中版本更新为三段式数字。
