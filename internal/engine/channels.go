@@ -135,19 +135,31 @@ func (g *ExtraChannels) Remove(id uint64) error {
 }
 
 func (g *ExtraChannels) RemoveWithRecording(id uint64) (ChannelRecording, error) {
+	finish, err := g.BeginRemove(id)
+	if err != nil {
+		return ChannelRecording{}, err
+	}
+	return finish(), nil
+}
+
+// BeginRemove retires the ID immediately so the desktop can drop its tab
+// under its own lock. The caller must run finish after releasing that lock.
+// The slot remains owned by the group for capacity and concurrent shutdown.
+func (g *ExtraChannels) BeginRemove(id uint64) (finish func() ChannelRecording, err error) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	s := g.slots[id]
 	if g.closed || s == nil || s.closing {
-		g.mu.Unlock()
-		return ChannelRecording{}, errChannel
+		return nil, errChannel
 	}
 	s.closing = true
-	g.mu.Unlock()
-	s.engine.Close()
-	g.mu.Lock()
-	delete(g.slots, id)
-	g.mu.Unlock()
-	return channelRecording(s.engine.record.Load()), nil
+	return func() ChannelRecording {
+		s.engine.Close()
+		g.mu.Lock()
+		delete(g.slots, id)
+		g.mu.Unlock()
+		return channelRecording(s.engine.record.Load())
+	}, nil
 }
 
 func (g *ExtraChannels) Close() {

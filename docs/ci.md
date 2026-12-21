@@ -41,6 +41,8 @@ node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 
 用 `node --test --test-name-pattern='secondary RAW pending stop' scripts/captures.test.mjs` 单独复跑分栏停止录制。模拟两路同址，延迟第一路停止回执，核对切换后独立停止、撤销原预览、冻结、收起重开、回切、逆序回复和错误路径隔离。另测已布防时禁止停止、迟到的旧轮询、停止超时与写盘失败。回切或重开时暂缓第一次轮询，核对已知收尾或结果未知的通道不能重复停止、移除，其他通道仍可操作。此项不模拟真实磁盘或原生窗口。
 
+用 `go test -race -count=10 -timeout=2m -run '^TestChannelRecordingRemove$' . ./internal/engine` 单独复跑直接移除。桌面测试在摘除后暂缓执行关闭，核对通道列表、旧请求、手动与联合触发、关闭前后容量、同址重建和两份冻结记录的文件回读。引擎测试直接移除仍在录制的 TCP 通道，阻塞刷盘期间检查模拟 RTT 的收发、独立停止、原始文件和退出等待。放行后分别核对全部写入、短写、关闭报错的回执。这两层测试不覆盖 WebView 的操作锁。
+
 ### 复跑 Python 回归
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。

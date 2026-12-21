@@ -71,15 +71,24 @@ func (t *Terminal) ChannelList() []channelInfo {
 }
 
 func (t *Terminal) RemoveChannel(id uint64) (engine.ChannelRecording, error) {
-	m := &t.channels
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	r, err := m.extra.RemoveWithRecording(id)
+	finish, err := t.channels.detach(id)
 	if err != nil {
 		return engine.ChannelRecording{}, err
 	}
+	return finish(), nil
+}
+
+// Publish the same membership to ChannelList and the engine before
+// waiting for a socket, RAW file or index to close.
+func (m *channelMonitor) detach(id uint64) (func() engine.ChannelRecording, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	finish, err := m.extra.BeginRemove(id)
+	if err != nil {
+		return nil, err
+	}
 	m.list = slices.DeleteFunc(m.list, func(ch channelInfo) bool { return ch.ID == id })
-	return r, nil
+	return finish, nil
 }
 
 func (t *Terminal) RecordChannel(ctx context.Context, id, connection, previous uint64) (engine.ChannelRecording, error) {

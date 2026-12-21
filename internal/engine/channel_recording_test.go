@@ -309,3 +309,142 @@ func TestChannelRecordingDrain(t *testing.T) {
 		})
 	}
 }
+
+// Remove an active recording directly. Unlike StopRecording, this must
+// retire the receiver immediately but keep ownership until the flush ends.
+func TestChannelRecordingRemove(t *testing.T) {
+	const raw = "\x00\xffA\r\n"
+	for _, tc := range []struct {
+		name     string
+		n        int
+		closeErr error
+		wantErr  string
+	}{
+		{"slow", len(raw), nil, ""},
+		{"short", 3, nil, io.ErrShortWrite.Error()},
+		{"close", len(raw), errors.New("close failed"), "close failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var g ExtraChannels
+			defer g.Close()
+			open := recordingPeers(t, &g)
+			a, tcp := open("tcp")
+			b, peer := open("rtt")
+			w := &channelDrainWriter{
+				stalledWriter: stalledWriter{entered: make(chan struct{}), release: make(chan struct{})},
+				limit:         tc.n, closeErr: tc.closeErr,
+			}
+			release := sync.OnceFunc(func() { close(w.release) })
+			defer release()
+			r := newWriterRecorder("removed.raw", w, nil)
+			if err := g.installRecording(a, 0, r); err != nil {
+				r.close()
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "peer.raw")
+			other, err := g.StartRecording(t.Context(), b, 0, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range []net.Conn{tcp, peer} {
+				if err := c.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(t, tcp, []byte(raw))
+			waitFor(t, "accepted RAW", func() bool { return r.queued.Load() == uint64(len(raw)) })
+			type result struct {
+				rec ChannelRecording
+				err error
+			}
+			done := make(chan result, 1)
+			go func() { v, err := g.RemoveWithRecording(a.Channel); done <- result{v, err} }()
+			timer := time.AfterFunc(10*time.Second, release)
+			defer timer.Stop()
+			for _, signal := range []<-chan struct{}{r.stop, w.entered} {
+				select {
+				case <-signal:
+				case <-time.After(5 * time.Second):
+					t.Fatal("removal did not reach flush")
+				}
+			}
+			if _, err := g.Poll(a.Channel, 0); err == nil || g.Remove(a.Channel) == nil || g.CheckRecording(a, r.channelRecordID) == nil ||
+				g.Send(t.Context(), a, "X", "ascii", "raw") == nil {
+				t.Fatal("retiring target accepted")
+			}
+			if _, err := g.StopRecording(a.Channel, r.channelRecordID); err == nil {
+				t.Fatal("duplicate stop")
+			}
+			if current, states := g.Recordings(b.Channel); current.ID != other.ID || !current.Active || len(states) != 0 {
+				t.Fatal(current, states)
+			}
+			if data, err := io.ReadAll(tcp); err != nil || len(data) != 0 {
+				t.Fatal(data, err)
+			}
+			write(t, peer, []byte("B\n"))
+			waitFor(t, "live peer", func() bool {
+				v, err := g.Poll(b.Channel, 0)
+				return err == nil && len(v.Frame.Lines) == 1 && v.Frame.Lines[0].Text == "B"
+			})
+			if err := g.Send(t.Context(), b, "K", "ascii", "raw"); err != nil {
+				t.Fatal(err)
+			}
+			var buf [1]byte
+			if _, err := io.ReadFull(peer, buf[:]); err != nil || buf[0] != 'K' {
+				t.Fatal(buf, err)
+			}
+			if final, err := g.StopRecording(b.Channel, other.ID); err != nil || !final.Finished || final.Error != "" || final.Dropped != 0 || final.Bytes != 2 {
+				t.Fatal(final, err)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "B\n" {
+				t.Fatal(data, err)
+			}
+			open("tcp")
+			if _, err := g.Open(config(peer.LocalAddr().String())); err == nil {
+				t.Fatal("freed slot before flush")
+			}
+			exited := make(chan bool, 1)
+			go func() {
+				g.Close()
+				select {
+				case <-r.done:
+					exited <- true
+				default:
+					exited <- false
+				}
+			}()
+			waitFor(t, "group shutdown", func() bool { g.mu.Lock(); defer g.mu.Unlock(); return g.closed })
+			if !timer.Stop() {
+				t.Fatal("peer operation waited for flush")
+			}
+			select {
+			case <-done:
+				t.Fatal("removed before flush")
+			case <-exited:
+				t.Fatal("shutdown skipped retiring writer")
+			default:
+			}
+			release()
+			var got result
+			select {
+			case got = <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("removal did not finish")
+			}
+			select {
+			case drained := <-exited:
+				if !drained {
+					t.Fatal("shutdown returned before writer finished")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("shutdown did not finish")
+			}
+			v := got.rec
+			if got.err != nil || v.ID != r.channelRecordID || v.Path != "removed.raw" || !v.Finished || v.Active ||
+				v.Bytes != uint64(tc.n) || v.Dropped != uint64(len(raw)-tc.n) || string(w.accepted) != raw[:tc.n] ||
+				(tc.wantErr == "") != (v.Error == "") || !strings.Contains(v.Error, tc.wantErr) {
+				t.Fatal(v, got.err, w.accepted)
+			}
+		})
+	}
+}
