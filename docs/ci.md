@@ -59,7 +59,7 @@ node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 
 同计划比较可用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -k test_compare -v` 复跑。离线用例核对第一、二步变化、收尾失败、不同程序摘要、不同计划、证据不足、损坏输入及命令行退出码，不启动 WirePeek。
 
-失败归档用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -k archive -v` 复跑，覆盖缺失和损坏并存、部分摘要、空录制、拒绝覆盖、路径别名和写入失败。设置 `WIREPEEK_EXE` 后，完整的 `test_verify_plan.py` 和 `test_mcp_plan.py` 还检查真实回环的超时、回复不匹配、额外写入及通过报告拒绝归档。测试包只留在临时目录。
+用 `python -B -m unittest discover -s scripts -p 'test_verify_plan.py' -k archive -v` 复跑多步失败归档和回读。检查拒绝覆盖、路径别名、写入失败、空与缺失、部分记录容量上限、伪造完整性、清单字段、重算摘要后的错误字节、重复成员、压缩或超限输入、本地头与目录不一致和命令行输出。设置 `WIREPEEK_EXE` 后运行完整 Python 套件，还会回读迟到、立即不匹配和额外写入的实际回环失败包，确认通过报告不能归档。测试包只留在临时目录。固定回环包的核验与比较仍在 `test_verify_evidence.py` 单独复跑。
 
 ## 正式版本
 

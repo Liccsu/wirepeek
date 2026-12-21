@@ -1,12 +1,15 @@
 """Verify only explicitly supplied plan evidence, including real MCP output."""
 import copy
 import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -212,7 +215,7 @@ class VerifyPlan(unittest.TestCase):
                                    "--output", self.plan.parent], capture_output=True, timeout=30)
             self.assertEqual(proc.returncode, 0 if mode == "success" else 1, proc.stderr)
             root = Path(json.loads(proc.stdout)["artifacts"])
-            from archive_plan import collect
+            from archive_plan import collect, publish
 
             paths = [self.plan, root / "result.json", root / "tx.raw", root / "rx.raw"]
             self.assertEqual(self.cli(0, paths)["result"], "PASS" if mode == "success" else "FAIL")
@@ -220,7 +223,11 @@ class VerifyPlan(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     collect(*paths)
             else:
-                self.assertEqual(collect(*paths)[0], "consistent")
+                outcome, files = collect(*paths)
+                self.assertEqual(outcome, "consistent")
+                archive = root / "failure.zip"
+                publish(archive, files)
+                self.check_archive(archive, 0)
 
     def test_compare_verified_runs(self):
         from compare_plans import compare
@@ -313,8 +320,6 @@ class VerifyPlan(unittest.TestCase):
         self.assertEqual(compare(self.paths, right)["firstChangedStep"], 2)
 
     def archive(self, code, *streams):
-        import zipfile
-
         output = self.plan.with_name("failure.zip")
         proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("archive_plan.py"),
                                self.plan, self.result, output, *streams], capture_output=True, timeout=10)
@@ -328,6 +333,7 @@ class VerifyPlan(unittest.TestCase):
             return
         if os.name != "nt":
             self.assertEqual(output.stat().st_mode & 0o077, 0)
+        self.check_archive(output, code)
         with zipfile.ZipFile(output) as archive:
             files = {name: archive.read(name) for name in archive.namelist()}
         output.unlink()
@@ -427,3 +433,136 @@ class VerifyPlan(unittest.TestCase):
         self.assertFalse(target.exists())
         self.result.write_bytes(b'{"schema":"x","schema":"y"}')
         self.archive(2)
+
+    def check_archive(self, path, code):
+        before = path.read_bytes()
+        proc = subprocess.run([sys.executable, "-B", SCRIPT.with_name("verify_plan_archive.py"), path],
+                              capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
+        self.assertEqual(proc.stderr, b"")
+        expected = [{"outcome": "consistent", "result": "FAIL"},
+                    {"outcome": "insufficient"}, {"outcome": "invalid_evidence"}]
+        self.assertEqual(json.loads(proc.stdout), expected[code])
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_archive_reader_checks_present_bytes_even_when_missing_or_rehashed(self):
+        from archive_plan import collect
+        from verify_plan_archive import verify
+
+        _, files = collect(*self.paths)
+        files.pop("manifest.json")
+
+        def package(payload, outcome="consistent"):
+            manifest = dict(schema="wirepeek.plan-archive.v1", outcome=outcome,
+                            files={k: summary(v) for k, v in payload.items()})
+            return self.pack({**payload, "manifest.json": json.dumps(manifest).encode()})
+
+        for key, other in (("tx", "rx"), ("rx", "tx")):
+            changed = {**files, key + ".raw": b"PRIVATE"}
+            with self.assertRaises(ValueError):
+                verify(package(changed))
+            del changed[other + ".raw"]
+            with self.assertRaises(ValueError):
+                verify(package(changed, "insufficient"))
+            report = json.loads(files["result.json"])
+            report[key] = summary(b"PRIVATE")
+            changed["result.json"] = json.dumps(report).encode()
+            with self.assertRaises(ValueError):
+                verify(package(changed, "insufficient"))
+        for wrong in ({"artifacts": "../PRIVATE"}, {"result": "PASS"}, {"count": 4}):
+            report = {**json.loads(files["result.json"]), **wrong}
+            with self.assertRaises(ValueError):
+                verify(package({**files, "result.json": json.dumps(report).encode()}))
+        with self.assertRaises(ValueError):
+            verify(package({**files, "plan.json": files["plan.json"] + b" "}))
+        with self.assertRaises(ValueError):
+            verify(package(files, "insufficient"))
+        self.report.update(evidenceComplete=False, peerEOF=False, stage="disconnect", error="OSError",
+                           partial=dict(tx=self.report.pop("tx"), rx=self.report.pop("rx")))
+        self.write(self.report)
+        _, partial = collect(*self.paths)
+        partial.pop("manifest.json")
+        with self.assertRaises(ValueError):
+            verify(package(partial))
+        partial.pop("tx.raw")
+        partial["rx.raw"] = b"PRIVATE"
+        with self.assertRaises(ValueError):
+            verify(package(partial, "insufficient"))
+
+    @staticmethod
+    def pack(files, compression=zipfile.ZIP_STORED):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", compression=compression) as archive:
+            for name, raw in files.items():
+                archive.writestr(name, raw)
+        return output.getvalue()
+
+    def test_archive_reader_bounds_and_manifest(self):
+        from archive_plan import collect
+        from verify_plan_archive import verify
+        import verify_evidence
+
+        _, files = collect(*self.paths)
+        good = self.pack(files)
+        self.assertEqual(verify(good), "consistent")
+        with self.assertRaises(ValueError):
+            verify_evidence.verify(good)
+        raw = files["manifest.json"]
+        for edit in (lambda m: m.update(schema="wirepeek.loopback.v1"),
+                     lambda m: m.update(extra=True), lambda m: m["files"].pop("tx.raw"),
+                     lambda m: m["files"]["tx.raw"].update(sha256="a" * 64),
+                     lambda m: m["files"]["tx.raw"].update(bytes=float(len(files["tx.raw"])))):
+            manifest = json.loads(raw)
+            edit(manifest)
+            with self.assertRaises(ValueError):
+                verify(self.pack({**files, "manifest.json": json.dumps(manifest).encode()}))
+        _, without_streams = collect(self.plan, self.result)
+        dup = io.BytesIO(self.pack(without_streams))
+        with warnings.catch_warnings(), zipfile.ZipFile(dup, "a") as archive:
+            warnings.simplefilter("ignore", UserWarning)
+            archive.writestr("manifest.json", raw)
+        for bad in (good[:-1], good + b"x", dup.getvalue(), self.pack(files, zipfile.ZIP_DEFLATED),
+                    good.replace(b"plan.json", b"evil.json", 1),
+                    self.pack({**files, "manifest.json": b'{"schema":"wirepeek.plan-archive.v1",' + raw[1:]}),
+                    self.pack({**files, "tx.raw": bytes(8193)}),
+                    self.pack({**without_streams, "../PRIVATE": b"x"}), self.pack({"manifest.json": b"{}"})):
+            with self.assertRaises(ValueError):
+                verify(bad)
+        path = self.plan.with_name("PRIVATE.zip")
+        path.write_bytes(good[:-1])
+        self.check_archive(path, 2)
+        path.write_bytes(good)
+        with patch("builtins.open", wraps=open) as reader, patch("subprocess.Popen") as start, \
+                patch("socket.socket") as socket, patch("zipfile.ZipFile.extractall") as extract:
+            self.assertEqual(verify(good), "consistent")
+        for action in (reader, start, socket, extract):
+            action.assert_not_called()
+
+    def test_archive_reader_partial_limits_and_legacy_format(self):
+        from archive_plan import collect
+        from verify_plan_archive import verify
+        import verify_evidence
+
+        legacy = dict(schema="wirepeek.loopback.v1", files={},
+                      run=dict(result="FAIL", stage="startup", error="RuntimeError"))
+        old = self.pack({"manifest.json": json.dumps(legacy).encode()})
+        self.assertEqual(verify_evidence.verify(old), legacy["run"])
+        with self.assertRaises(ValueError):
+            verify(old)
+
+        r = self.report
+        r.pop("tx")
+        r.pop("rx")
+        r.update(evidenceComplete=False, peerEOF=False, stage="disconnect", error="OSError")
+        for tx, rx in ((bytes(8192), bytes(2 << 20)), (b"x", b"")):
+            self.tx.write_bytes(tx)
+            self.rx.write_bytes(rx)
+            r["partial"] = dict(tx=summary(tx), rx=summary(rx))
+            self.write(r)
+            _, files = collect(*self.paths)
+            self.assertEqual(verify(self.pack(files)), "insufficient")
+        for key, size in (("tx.raw", True), ("rx.raw", False)):
+            manifest = json.loads(files["manifest.json"])
+            manifest["files"][key]["bytes"] = size
+            with self.assertRaises(ValueError):
+                verify(self.pack({**files, "manifest.json": json.dumps(manifest).encode()}))

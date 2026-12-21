@@ -17,12 +17,19 @@ LIMITS = {"rx.raw": 2 << 20, "rx.raw.wpidx": 1 << 20, "fault.json": 8 << 20,
 MAX_ARCHIVE = sum(LIMITS.values()) + 1024
 
 
-def members(data):
+def members(data, limits=LIMITS):
+    try:
+        return _members(data, limits)
+    except (zipfile.BadZipFile, NotImplementedError, struct.error, OSError, EOFError) as exc:
+        raise ValueError("invalid archive") from exc
+
+
+def _members(data, limits):
     # Limit the directory BEFORE ZipFile builds an object for every entry.
     # The harness writes plain, seekable ZIP_STORED files without ZIP64.
-    require(22 <= len(data) <= MAX_ARCHIVE)
+    require(22 <= len(data) <= sum(limits.values()) + 1024)
     sig, disk, start, count, total, size, offset, comment = struct.unpack_from("<4s4H2IH", data, len(data)-22)
-    require(sig == b"PK\x05\x06" and disk == start == comment == 0 and 1 <= count == total <= len(LIMITS))
+    require(sig == b"PK\x05\x06" and disk == start == comment == 0 and 1 <= count == total <= len(limits))
     require(size <= 512 and offset + size == len(data)-22 and data[-42:-38] != b"PK\x06\x07")
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         require(len(z.infolist()) == count)
@@ -31,9 +38,9 @@ def members(data):
         names = set()
         for item in z.infolist():
             name = item.orig_filename
-            require(name in LIMITS and name not in names and item.filename == name)
+            require(name in limits and name not in names and item.filename == name)
             require(item.header_offset == pos and not (item.extra or item.comment or item.flag_bits))
-            require(item.compress_type == zipfile.ZIP_STORED and item.compress_size == item.file_size <= LIMITS[name])
+            require(item.compress_type == zipfile.ZIP_STORED and item.compress_size == item.file_size <= limits[name])
             require(stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG) and not item.external_attr & 0x10)
             # Check the local record too. ZIP readers often trust just the directory.
             flags, method, crc, packed, length, n, extra = struct.unpack_from("<HH4xIIIHH", data, pos+6)
@@ -49,10 +56,7 @@ def members(data):
 
 
 def verified_contents(data):
-    try:
-        files = members(data)
-    except (zipfile.BadZipFile, NotImplementedError, struct.error, OSError, EOFError) as exc:
-        raise ValueError("invalid archive") from exc
+    files = members(data)
     manifest = json.loads(files.pop("manifest.json").decode("utf-8"), object_pairs_hook=unique)
     require(type(manifest) is dict and manifest.keys() == {"schema", "run", "files"})
     require(manifest["schema"] == "wirepeek.loopback.v1")
