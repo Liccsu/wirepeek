@@ -4,20 +4,31 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 // A minute at the payload rate of 921600 baud 8N1. TCP supplies the byte
 // stream, so this checks the engine and recorder independently of UART drivers.
-func TestSustainedCapture(t *testing.T)      { sustainedCapture(t, false) }
+func TestSustainedCapture(t *testing.T) {
+	// Run both independent minute-long streams under the existing CI timeout,
+	// even on a runner with -parallel=1. Join both Run calls before returning.
+	var runs sync.WaitGroup
+	runs.Go(func() { t.Run("timed", TestSustainedTimedCapture) })
+	t.Run("rows", func(t *testing.T) { sustainedCapture(t, false) })
+	runs.Wait()
+}
+
 func TestSustainedTimedCapture(t *testing.T) { sustainedCapture(t, true) }
 
 func sustainedCapture(t *testing.T, timed bool) {
@@ -51,14 +62,24 @@ func sustainedCapture(t *testing.T, timed bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var monitor *soakMonitor
+	if timed {
+		monitor = newSoakMonitor(t, e)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	var waiter sync.WaitGroup
+	defer func() {
+		cancel()
+		waiter.Wait()
+	}()
 	match := make(chan error, 1)
-	go func() {
-		hit, err := e.WaitForLog(t.Context(), Query{Text: `^HardFault PC=0x08001234`, Regex: true}, &mark, true)
+	waiter.Go(func() {
+		hit, err := e.WaitForLog(ctx, Query{Text: `^HardFault PC=0x08001234`, Regex: true}, &mark, true)
 		if err == nil && hit.Line.ID != triggerBatch*rows+1 {
 			err = fmt.Errorf("waiter matched %d", hit.Line.ID)
 		}
 		match <- err
-	}()
+	})
 	if err := conn.SetWriteDeadline(time.Now().Add(80 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +88,7 @@ func sustainedCapture(t *testing.T, timed bool) {
 	var cursor, version, epoch uint64
 	var batch bytes.Buffer
 	batch.Grow(batchSize)
-	for i := 0; i < batches; i++ {
+	makeBatch := func(i int) []byte {
 		batch.Reset()
 		for j := 0; j < rows; j++ {
 			if i == triggerBatch && j == 0 {
@@ -79,10 +100,18 @@ func sustainedCapture(t *testing.T, timed bool) {
 		if batch.Len() != batchSize {
 			t.Fatalf("batch size %d", batch.Len())
 		}
+		return batch.Bytes()
+	}
+	for i := 0; i < batches; i++ {
+		data := makeBatch(i)
 		time.Sleep(time.Until(start.Add(time.Duration(i+1) * 100 * time.Millisecond)))
-		write(t, conn, batch.Bytes())
-		write(t, expected, batch.Bytes())
-		// No UI consumer for twenty seconds, including the trigger.
+		if monitor != nil && i > triggerBatch && i%5 == 0 {
+			monitor.sample(t, triggerBatch*rows+1, func() { write(t, conn, data) })
+		} else {
+			write(t, conn, data)
+		}
+		write(t, expected, data)
+		// No UI frame consumer for twenty seconds, including the trigger.
 		if i >= 200 && i < 400 {
 			continue
 		}
@@ -100,6 +129,12 @@ func sustainedCapture(t *testing.T, timed bool) {
 			}
 		}
 	}
+	if monitor != nil {
+		if monitor.retained == 0 || monitor.expired == 0 || monitor.retained+monitor.expired != 59 {
+			t.Fatal("missing sampling phase", monitor.retained, monitor.expired)
+		}
+		t.Logf("concurrent freezes: retained=%d evicted=%d", monitor.retained, monitor.expired)
+	}
 	if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +144,13 @@ func sustainedCapture(t *testing.T, timed bool) {
 			len(v.Frame.Lines) > 0 && v.Frame.Lines[len(v.Frame.Lines)-1].ID == batches*rows
 	})
 	e.StopRecording()
-	if err := <-match; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-match:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("log waiter did not finish after EOF")
 	}
 	v := e.Poll(0)
 	s := v.Frame.Stats
@@ -135,8 +175,16 @@ func sustainedCapture(t *testing.T, timed bool) {
 		t.Fatal(err)
 	}
 	actual := sha256.New()
-	if _, err = io.Copy(actual, f); err != nil {
-		t.Error(err)
+	reader := io.TeeReader(f, actual)
+	var got [batchSize]byte
+	for i := range batches {
+		if _, err := io.ReadFull(reader, got[:]); err != nil || !bytes.Equal(got[:], makeBatch(i)) {
+			t.Errorf("RAW differs at batch %d: %v", i, err)
+			break
+		}
+	}
+	if n, err := reader.Read(got[:1]); n != 0 || err != io.EOF {
+		t.Error("unexpected RAW suffix", n, err)
 	}
 	if err = f.Close(); err != nil {
 		t.Fatal(err)
@@ -145,4 +193,125 @@ func sustainedCapture(t *testing.T, timed bool) {
 		t.Fatal("recorder mismatch")
 	}
 	t.Logf("elapsed=%s rx=%d dropped=%d evicted=%d ring=%d trigger=%d sha256=%x", time.Since(start), s.RX, s.DroppedBytes, s.Evicted, s.Memory, c.TriggerID, actual.Sum(nil))
+}
+
+// The peer brackets the primary trigger. Flood its tail after observing
+// the trigger so that manual and triggered samples must be different.
+type soakMonitor struct {
+	group             ExtraChannels
+	primary, peer     *Engine
+	conn              net.Conn
+	id                uint64
+	retained, expired int
+	first             *TimelineTrigger
+}
+
+func newSoakMonitor(t *testing.T, primary *Engine) *soakMonitor {
+	t.Helper()
+	m := &soakMonitor{primary: primary}
+	l := listen(t)
+	t.Cleanup(m.group.Close)
+	id, err := m.group.Open(config(l.Addr().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.id = id
+	m.peer, err = m.group.lookup(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	m.conn, err = l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.conn.Close() })
+	m.send(t, "before\n", 1)
+	return m
+}
+
+func (m *soakMonitor) send(t *testing.T, data string, last uint64) {
+	t.Helper()
+	if err := m.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, m.conn, []byte(data))
+	waitFor(t, "peer marker", func() bool {
+		mark, err := m.peer.Mark()
+		return err == nil && mark.Line == last
+	})
+}
+
+func (m *soakMonitor) sample(t *testing.T, trigger uint64, send func()) {
+	t.Helper()
+	if m.first == nil {
+		waitFor(t, "trigger beyond manual tail", func() bool {
+			mark, err := m.primary.Mark()
+			return err == nil && mark.Line >= trigger+400
+		})
+		m.send(t, "after\n"+strings.Repeat("z\n", 720), 722)
+	}
+	var manual, joint Timeline
+	var event *TimelineTrigger
+	var manualErr, jointErr error
+	var reads sync.WaitGroup
+	reads.Go(func() { manual, manualErr = m.group.Timeline(m.primary, m.id) })
+	reads.Go(func() { joint, event, jointErr = m.group.TriggeredTimeline(m.primary, 0, 1, m.id) })
+	defer reads.Wait() // Also join if the loopback write fails.
+	send()
+	reads.Wait()
+	if manualErr != nil || jointErr != nil || event == nil || len(manual.Channels) != 2 || len(joint.Channels) != 2 {
+		t.Fatal("timeline read", manualErr, jointErr)
+	}
+	for _, sample := range []Timeline{manual, joint} {
+		if len(sample.Order) != 800 {
+			t.Fatal("missing ordered rows", len(sample.Order))
+		}
+		for _, lane := range sample.Channels {
+			if len(lane.Lines) != 400 || lane.DroppedBytes != 0 || lane.PendingGap != 0 {
+				t.Fatal("unexpected timeline loss", len(lane.Lines), lane.DroppedBytes, lane.PendingGap)
+			}
+			for i, l := range lane.Lines {
+				if l.ID != lane.Evicted+uint64(lane.Omitted+i+1) || l.Gap != 0 {
+					t.Fatal("non-contiguous timeline", l.ID)
+				}
+			}
+		}
+	}
+	tail, recent := manual.Channels[0], manual.Channels[1]
+	source, peer := joint.Channels[0], joint.Channels[1]
+	if tail.Window != nil || tail.Omitted != logCapacity-400 || tail.Lines[0].ID <= trigger ||
+		recent.Window != nil || recent.Lines[0].ID != 323 || peer.Window == nil || peer.Window.After != 322 ||
+		peer.Window.Relation != "between" && peer.Window.Relation != "equal" ||
+		peer.Lines[0].Hex != "6265666f72650a" || peer.Lines[1].Hex != "61667465720a" {
+		t.Fatal("wrong manual tail or peer context")
+	}
+	want := hex.EncodeToString([]byte(fmt.Sprintf("%-31s\n", "HardFault PC=0x08001234")))
+	if event.Channel != 0 || event.Line.ID != trigger || event.Line.Trigger != 1 || event.Line.Hex != want ||
+		event.At == "" || source.Window == nil || source.Window.Uncertain ||
+		source.Omitted+len(source.Lines)+source.Window.After != logCapacity {
+		t.Fatal("wrong trigger or window", event, source.Window)
+	}
+	if m.first == nil {
+		m.first = event
+	}
+	if event.Line != m.first.Line || event.At != m.first.At || event.InTail != (source.Evicted < trigger) {
+		t.Fatal("trigger changed or crossed the wrong boundary")
+	}
+	if event.InTail {
+		index := trigger - source.Lines[0].ID
+		if index >= uint64(len(source.Lines)) || source.Lines[index] != event.Line ||
+			source.Received[index].Format(time.RFC3339Nano) != event.At || source.Window.Relation != "equal" {
+			t.Fatal("retained trigger missing")
+		}
+		m.retained++
+	} else {
+		if source.Omitted != 0 || source.Lines[0].ID <= trigger ||
+			source.Window.Relation != "later" && source.Window.Relation != "equal" {
+			t.Fatal("expired trigger displaced the oldest retained row")
+		}
+		m.expired++
+	}
 }
