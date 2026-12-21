@@ -173,8 +173,10 @@ def evidence_stamp(info):
 
 
 def read_evidence(root, name, optional=False):
-    path = root / name
-    limit = LIMITS[name]
+    return read_evidence_file(root / name, LIMITS[name], optional)
+
+
+def read_evidence_file(path, limit, optional=False):
     try:
         info = path.lstat()
     except FileNotFoundError:

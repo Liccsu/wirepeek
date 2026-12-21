@@ -110,6 +110,27 @@ python -B scripts/verify_plan.py plan.json runs/example/result.json runs/example
 
 报告标记为不完整时，仅检查计划、报告及部分摘要的格式，不读取 RAW，不核实部分摘要与文件是否相符。部分记录不能证明没有重发。本工具只核对程序摘要的格式，不读取程序。EOF 和超时先后由运行时报告记录，仅凭 RAW 无法独立证明时序。文件未经签名，若整套输入被一致改写，不能据此认证来源。
 
+### 归档多步回环失败证据
+
+仅在需要保存失败记录时，在源码目录显式运行 [archive_plan.py](../scripts/archive_plan.py)。将示例中的目录替换为本轮目录。第三个参数是要新建的 ZIP 文件。脚本不启动程序、不连接设备、不上传、不按报告中的路径寻找文件。
+
+```sh
+python -B scripts/archive_plan.py plan.json runs/example/result.json failure.zip --tx runs/example/tx.raw --rx runs/example/rx.raw
+```
+
+计划和报告各限 64 KiB，只接受 `FAIL` 报告。输入须为单链接普通文件。完整记录按上文重建收发内容，每份 RAW 最多 4 KiB。部分报告的对端实收最多 8 KiB，录制最多 2 MiB。传入的部分记录须与报告 `partial` 中对应方向的长度和 SHA-256 一致，保留意外多发等异常字节，不能据此确认收发符合计划。没有相应摘要时请省略该方向的参数。未指定的文件不会打包。
+
+| 退出码 | outcome | 归档结果 |
+| --- | --- | --- |
+| 0 | `consistent` | 已归档证据完整的失败。例如第二步超时且有迟到回复，测试结果仍为 `FAIL`。 |
+| 1 | `insufficient` | 报告标记为部分证据，或至少一份 RAW 未指定或不存在。已归档可核对的部分，可能只有计划、报告和清单。 |
+| 2 | `invalid_evidence` | 输入不合要求或相互矛盾，未写包。缺少一份 RAW 时仍检查另一份。 |
+| 3 | `archive_error` | 输出已存在、写入失败或文件系统不支持发布。请勿使用同名旧文件。 |
+
+ZIP 含原始 `plan.json`、重新序列化且清空 `artifacts` 的 `result.json`、可用的 `tx.raw` 与 `rx.raw`。`manifest.json` 使用 `wirepeek.plan-archive.v1`，记录整包判定和其余各成员的长度与 SHA-256。以清单的 `outcome` 判断归档完整性，报告的 `evidenceComplete` 仅描述原运行。摘要不认证来源。计划和原始字节仍可能含敏感数据，分享前请检查。
+
+使用可信、已存在、支持硬链接的本地输出目录。脚本先写同目录临时文件，关闭成功后以硬链接独占发布，不替换现有目标。Unix 临时文件只授予当前用户读写权限，Windows 请先确认目录的继承 ACL。操作期间避免其他进程更改输入或目录。
+
 ### 比较两次多步回环
 
 在源码目录运行 [compare_plans.py](../scripts/compare_plans.py)。前四个文件是基线，后四个是待核对记录。每组依次提供原计划、报告、对端实收、WirePeek 录制。两个版本使用同一份计划时，可以重复指定这个计划文件。

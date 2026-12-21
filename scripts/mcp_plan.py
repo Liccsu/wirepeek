@@ -17,7 +17,10 @@ from mcp_harness import check, executable_input, read_evidence, session
 
 
 def load_plan(path):
-    data = read_regular(path, 64 << 10)
+    return parse_plan(read_regular(path, 64 << 10))
+
+
+def parse_plan(data):
     plan = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
     check(type(plan) is dict and plan.keys() == {"schema", "steps"} and
           plan["schema"] == "wirepeek.plan.v1", "schema")

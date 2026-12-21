@@ -165,8 +165,13 @@ class LoopbackPlan(unittest.TestCase):
         self.assertFalse(report["evidenceComplete"])
         self.assertFalse(report["peerEOF"])
         root = Path(report["artifacts"])
+        from archive_plan import collect
+
+        outcome, files = collect(self.path, root / "result.json", root / "tx.raw", root / "rx.raw")
+        self.assertEqual(outcome, "insufficient")
         for key, raw in (("tx", b"status\nX\n"), ("rx", b"READY\nREADY\n")):
             self.assertEqual((root / (key + ".raw")).read_bytes(), raw)
+            self.assertEqual(files[key + ".raw"], raw)
             self.assertEqual(report["partial"][key], dict(bytes=len(raw), sha256=digest(raw)))
 
     @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "requires packaged WirePeek")
