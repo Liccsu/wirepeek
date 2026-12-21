@@ -146,6 +146,9 @@ func compare(ctx context.Context, a, x, b, y string, limit int) (comparison, err
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "lookup" {
+		return runLookup(ctx, args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "group" {
 		return runGroup(ctx, args[1:], out)
 	}

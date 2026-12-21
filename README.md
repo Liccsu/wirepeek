@@ -87,6 +87,19 @@ go run ./cmd/faultdiff group -apply-reviews -review ab.json -review bc.json -- a
 
 `appliedReviews.sameGroups` 只合并由人工 `same` 直接或间接连通的档案。若其中任意两份被明确拆分，整组移到 `withheldGroups`，等待复核。连接不同组或独立档案的直接拆分列在 `separatePairs`，即使其中一组暂缓，该组与外部的直接拆分也保留。人工 `same` 可以纳入 `insufficient` 的档案，原证据状态保持不变。其余自动候选不会补入人工分组。分歧本身不阻止人工纠正。要更正一条决定，请用原双案输入和新文件名保存复核记录，重跑时用新记录替换对应的旧记录。
 
+### 按批量报告编号回查触发前事件
+
+例如把分组输出另存为新的 UTF-8 JSON 文件，再按报告中第 1 和第 3 份档案的顺序，明确给出各自的快照与固件。请使用未占用的输出文件名，避免重定向覆盖原始证据。
+
+```sh
+go run ./cmd/faultdiff group -- a.json a.elf b.json b.axf c.json c.elf > group.json
+go run ./cmd/faultdiff lookup -report group.json -context 30 -- 1 a.json a.elf 3 c.json c.elf
+```
+
+编号对应 `cases` 的位置，从 1 开始，须递增。必须明确指定回看 1 至 100 行，预览可能包含敏感信息。报告须为完整的 `group` 输出（普通文件，最多 64 KiB）。报告未经签名，仅用于核对编号与摘要，不能证明来源。命令检查分组结构，不读取报告中的路径，不需要其他档案文件。两份快照和两份固件的 SHA-256 均须按顺序匹配，无可用 PC 时也核对固件。输入无效或指纹不符时不输出比较结果。
+
+输出中的 `beforeCase` 和 `afterCase` 标明编号。`comparison` 按双案规则从本次提供的文件重新计算，含两边的 `context` 与 `eventChanges`。不会沿用报告中的函数名、人工决定或分组结论，也不会创建复核文件。
+
 [客户端配置与工具参数](docs/mcp.md) · [可运行的 Harness](examples/mcp_harness.py)
 
 ## 工作区
