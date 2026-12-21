@@ -3499,3 +3499,49 @@ test('poll accepts the first capture automatically opening the inspector', async
   assert.equal(state().follow, false);
   assert.deepEqual(replies, [[id, state(), '']]);
 });
+
+for (const mode of ['failure', 'success', 'cancel']) {
+  test(`joint wait ignores a late poll after cancellation: ${mode}`, async t => {
+    const late = Promise.withResolvers(), triggered = [];
+    const expected = mode === 'failure' ? 2 : 3;
+    let refresh, polls = 0, marks = 0;
+    const frame = id => ({id:42, primary:{status:{}}, secondary:{status:{}, frame:{
+      version:id, stats:{rx:1}, captures:[{id}], lines:[{id, text:`poll-${id}`, hex:`poll-${id}`}]
+    }}});
+    t.mock.method(globalThis, 'setTimeout', fn => { refresh = fn; });
+    t.mock.method(window.mygo, 'call', async (method, id, capture) => {
+      if (method === 'Terminal.ChannelList') return [{id:42, kind:'tcp', address:'127.0.0.1:1'}];
+      if (method === 'Terminal.ChannelTriggerMark') return mode === 'failure' ? 1 : ++marks;
+      if (method === 'Terminal.PollChannels') return ++polls === 2 ? late.promise : frame(polls);
+      if (method === 'Terminal.TriggerTimeline') {
+        triggered.push([id, capture]);
+        return {id:71, tabs:[], sample:{Channels:[], Order:null}};
+      }
+      if (method !== 'Terminal.ReleaseTimeline') throw Error(method);
+    });
+    await $('openChannels').click();
+    try {
+      await nextTurn();
+      await $('armExtra').click();
+      const first = refresh();
+      await $('cancelArm').click();
+      if (mode !== 'cancel') {
+        await $('armExtra').click();
+        assert.ok($('armState').textContent.includes('#' + expected));
+      }
+      if (mode === 'failure') late.reject(Error('old poll failed'));
+      else late.resolve(frame(3));
+      await first;
+      assert.deepEqual(triggered, []);
+      assert.match($('extraLog').textContent, /poll-1/);
+      assert.equal($('channelActionError').textContent, '');
+      if (mode === 'failure') assert.match($('channelError').textContent, /old poll failed/);
+      if (mode !== 'cancel') assert.ok($('armState').textContent.includes('#' + expected));
+      await refresh();
+      assert.deepEqual(triggered, mode === 'cancel' ? [] : [[42,expected]]);
+    } finally {
+      $('timelineDialog').close();
+      $('channelDialog').close();
+    }
+  });
+}
