@@ -26,6 +26,7 @@ type rawChunk struct {
 	start segment
 }
 type recorder struct {
+	channelRecordID  uint64 // immutable once published, zero for primary recordings
 	path             string
 	queue            chan rawChunk
 	stop             chan struct{}

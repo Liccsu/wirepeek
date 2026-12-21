@@ -22,7 +22,7 @@ func TestDesktopChannelMonitor(t *testing.T) {
 			t.Fatal(v, id, err)
 		}
 	}
-	if len(app.ChannelList()) != 0 || app.RemoveChannel(0) == nil {
+	if _, err := app.RemoveChannel(0); len(app.ChannelList()) != 0 || err == nil {
 		t.Fatal("invalid channel")
 	}
 	for _, kind := range []string{"tcp", "rtt"} {
@@ -95,7 +95,7 @@ func TestDesktopChannelMonitor(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if err := app.RemoveChannel(id); err != nil {
+		if _, err := app.RemoveChannel(id); err != nil {
 			t.Fatal(err)
 		}
 		if app.SendChannel(context.Background(), id, 1, "x", "ascii", "raw") == nil {
@@ -151,7 +151,7 @@ func TestDesktopTimeline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err = app.RemoveChannel(ids[1]); err != nil {
+	if _, err = app.RemoveChannel(ids[1]); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(4 * time.Second)
@@ -282,7 +282,7 @@ func TestJointTrigger(t *testing.T) {
 			}
 		}
 	}
-	if err = app.RemoveChannel(id); err != nil {
+	if _, err = app.RemoveChannel(id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = app.TriggerTimeline(id, 1); err == nil {

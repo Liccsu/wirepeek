@@ -355,7 +355,7 @@
       <h2 id="channelHeading">多通道分栏</h2>
       <div class="row"><button id="openTimeline" aria-haspopup="dialog">打开联合记录</button><button id="freezeChannels" aria-haspopup="dialog" disabled>冻结时间线</button><button id="channelHex" aria-pressed="false">HEX</button><button data-close>收起</button></div>
     </div>
-    <p class="hint">最多 3 个附加通道。收起后继续接收，移除会断开该通道并清除其缓冲区。显示各通道最新片段。</p>
+    <p class="hint">最多 3 个附加通道。收起后继续接收和录制。移除会断开该通道、结束录制并清除其缓冲区。</p>
     <div class="channel-fields">
       <label>连接类型<select id="channelKind"><option value="tcp">TCP 客户端</option><option value="rtt">已有 RTT 服务</option></select></label>
       <label>主机和端口<input id="channelAddress" maxlength="260" spellcheck="false" autocomplete="off" placeholder="127.0.0.1:7150"></label>
@@ -373,6 +373,13 @@
       <button id="cancelArm" hidden>取消等待</button>
       <span id="armState" class="hint" role="status"></span>
     </div>
+    <div class="row extra-record">
+      <button id="startExtraRecord" disabled aria-haspopup="dialog">录制所选通道 RAW</button>
+      <button id="stopExtraRecord" disabled>停止录制</button>
+      <span id="extraRecording" class="hint"></span>
+    </div>
+    <div id="extraRecordingError" class="record-error" role="alert"></div>
+    <div id="removedRecording" class="hint" role="status"></div>
     <details id="extraTX">
       <summary id="extraTXSummary">向所选附加通道发送</summary>
       <div class="extra-fields">
