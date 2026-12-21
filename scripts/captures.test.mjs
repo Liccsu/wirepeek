@@ -3883,6 +3883,9 @@ test('secondary RAW tabs show background failure and resume polling only on reop
   assert.match(tab(1), /录制异常/);
   assert.match(tab(2), /收尾中/);
   assert.equal(polls, 2);
+  $('channelTabs').children[2].onclick();
+  assert.equal($('removeChannel').disabled, true);
+  await nextTurn();
 });
 
 for (const state of ['file conflict', 'removed recording']) {
@@ -3917,5 +3920,236 @@ for (const state of ['file conflict', 'removed recording']) {
     await $('openChannels').click();
     await nextTurn();
     assert.doesNotMatch(details(), /PRIVATE\.raw/);
+  });
+}
+
+// Hold the first terminal call until the second operation has completed.
+// No physical device or timer is involved in these handler-level races.
+for (const action of ['stop peer', 'freeze', 'reopen', 'return to tab', 'late error']) {
+  test('secondary RAW pending stop permits ' + action, async t => {
+    const late = Promise.withResolvers(), calls = [];
+    const tabs = [601,602].map(id => ({id,kind:'tcp',address:'127.0.0.1:7500'}));
+    const a = {id:71,path:'PRIVATE-A.raw',active:true,bytes:10,dropped:0};
+    const b = {id:72,path:'B.raw',active:true,bytes:20,dropped:0};
+    const done = {...a, active:false, finished:true, error:'RAW_CLOSE PRIVATE-A.raw',dropped:2};
+    const dialog = $('channelDialog'), stop = $('stopExtraRecord'), detail = $('extraRecording');
+    let pending = false, peer = b;
+    t.mock.method(globalThis, 'setTimeout', () => 0);
+    t.mock.method(window.mygo, 'call', async (method, ...args) => {
+      const [id] = args;
+      if (method === 'Terminal.ChannelList') return tabs;
+      if (method === 'Terminal.PollChannels') return {id, primary:{status:{}}, secondary:{
+        status:{state:'CONNECTED'},connectionId:1,recording:id === 602 ? peer : pending ? done : a,
+      }};
+      if (method === 'Terminal.PreviewSend') return {bytes:2,hex:'41 0a'};
+      calls.push([method,...args]);
+      if (method === 'Terminal.StopChannelRecording') {
+        if (id === 601) {
+          pending = true;
+          return late.promise;
+        }
+        return peer = {...b, active:false, finished:true, bytes:27};
+      }
+      if (method === 'Terminal.ChannelTimeline') return {id:33,tabs,sample:{Channels:[{},{},{}],Order:[]}};
+      if (method === 'Terminal.ReleaseTimeline') return;
+      throw Error(method);
+    });
+    const selectTab = async i => {
+      $('channelTabs').children[i].onclick();
+      await nextTurn();
+      assert.equal($('extraName').textContent, '附加 #' + tabs[i].id);
+    };
+    await $('openChannels').click();
+    let first;
+    try {
+      await nextTurn();
+      await selectTab(0);
+      $('extraTX').open = true;
+      $('extraInput').value = 'A';
+      $('extraInput').events.input();
+      $('extraMode').value = 'ascii';
+      $('extraEnding').value = 'lf';
+      await $('extraPreview').click();
+      assert.equal($('extraSend').disabled, false);
+      first = stop.click();
+      assert.deepEqual(calls, [['Terminal.StopChannelRecording',601,71]]);
+      assert.equal($('extraSend').disabled, true);
+      assert.equal(stop.disabled, true);
+      assert.equal($('removeChannel').disabled, true);
+      if (action === 'freeze') {
+        await $('freezeChannels').click();
+        assert.ok($('timelineDialog').open);
+        $('timelineDialog').close();
+        assert.deepEqual(calls.slice(1), [['Terminal.ChannelTimeline'],['Terminal.ReleaseTimeline',33]]);
+      } else if (action === 'reopen') {
+        dialog.close();
+        await $('openChannels').click();
+        await nextTurn();
+        assert.equal(dialog.open, true);
+      } else {
+        await selectTab(1);
+        assert.match(detail.textContent, /B\.raw/);
+        if (action === 'return to tab') await selectTab(0);
+        else {
+          await stop.click();
+          assert.deepEqual(calls.at(-1), ['Terminal.StopChannelRecording',602,72]);
+          assert.match(detail.textContent, /B\.raw.*27 B/);
+        }
+      }
+      if (action === 'reopen' || action === 'return to tab') {
+        // The writer can be finished before the IPC reply gets back.
+        assert.match(detail.textContent, /RAW_CLOSE/);
+        assert.equal($('startExtraRecord').disabled, true);
+        assert.equal($('removeChannel').disabled, true);
+        assert.equal(stop.disabled, true);
+      }
+      if (action === 'late error') late.reject(Error('PRIVATE-A.raw'));
+      else late.resolve(done);
+      await first;
+      if (action === 'stop peer' || action === 'late error') {
+        assert.match(detail.textContent, /B\.raw.*27 B/);
+        assert.doesNotMatch(detail.textContent + $('extraRecordingError').textContent, /PRIVATE-A/);
+      } else {
+        assert.match(detail.textContent, /丢失 2 B.*RAW_CLOSE/);
+        assert.equal($('startExtraRecord').disabled, false);
+      }
+      assert.equal($('removeChannel').disabled, false);
+      assert.equal(calls.filter(([method,id]) => method === 'Terminal.StopChannelRecording' && id === 601).length, 1);
+    } finally {
+      late.resolve(done);
+      await first;
+      if ($('timelineDialog').open) $('timelineDialog').close();
+      dialog.close();
+    }
+  });
+}
+
+test('secondary RAW pending stop respects armed waits and consumes old polls', async t => {
+  const late = Promise.withResolvers(), calls = [];
+  const active = {id:12, path:'guard.raw', active:true, bytes:0, dropped:0};
+  const current = {id:611,primary:{status:{}},secondary:{status:{state:'CONNECTED'},connectionId:1,recording:active}};
+  let refresh, polls = 0;
+  t.mock.method(globalThis,'setTimeout',fn => { refresh = fn; });
+  t.mock.method(window.mygo,'call',async (method,...args) => {
+    if (method === 'Terminal.ChannelList') return [{id:611,kind:'tcp',address:'127.0.0.1:7500'}];
+    if (method === 'Terminal.PollChannels') return ++polls === 1 ? current : late.promise;
+    if (method === 'Terminal.ChannelTriggerMark') return 0;
+    calls.push([method,...args]);
+    if (method === 'Terminal.StopChannelRecording') return {...active,active:false,finished:true,bytes:9};
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  await nextTurn();
+  await $('armExtra').click();
+  assert.equal($('stopExtraRecord').disabled, true);
+  await $('stopExtraRecord').events.click();
+  assert.deepEqual(calls, []);
+  await $('cancelArm').click();
+  const poll = refresh();
+  await $('stopExtraRecord').click();
+  late.resolve(current);
+  await poll;
+  assert.equal($('stopExtraRecord').disabled, true);
+  assert.match($('extraRecording').textContent, /已停止.*9 B/);
+  assert.deepEqual(calls, [['Terminal.StopChannelRecording',611,12]]);
+});
+
+test('secondary RAW pending stop blocks removal after IPC failure while draining', async t => {
+  let refresh, removed = 0, r = {id:28,path:'wait.raw',active:true,bytes:0,dropped:0};
+  t.mock.method(globalThis,'setTimeout',fn => { refresh = fn; });
+  t.mock.method(window.mygo,'call',async (method,id) => {
+    if (method === 'Terminal.ChannelList') return [{id:612,kind:'tcp',address:'127.0.0.1:7500'}];
+    if (method === 'Terminal.PollChannels') return {id,primary:{status:{}},secondary:{status:{state:'CONNECTED'},connectionId:1,recording:r}};
+    if (method === 'Terminal.StopChannelRecording') {
+      r = {...r,active:false,finished:false};
+      await refresh();
+      throw Error('timeout');
+    }
+    if (method === 'Terminal.RemoveChannel') removed++;
+  });
+  await $('openChannels').click();
+  t.after(() => $('channelDialog').close());
+  await nextTurn();
+  await $('stopExtraRecord').click();
+  assert.match($('extraRecording').textContent, /收尾中/);
+  assert.equal($('removeChannel').disabled, true);
+  await $('removeChannel').events.click();
+  assert.equal(removed, 0);
+  r = {...r, finished:true};
+  await refresh();
+  assert.equal($('removeChannel').disabled, false);
+});
+
+for (const action of ['return to tab', 'reopen', 'stale active poll', 'disk failure without stop']) {
+  test('secondary RAW pending stop waits for a fresh poll on ' + action, async t => {
+    const tabs = [613,614].map(id => ({id,kind:'tcp',address:'127.0.0.1:7500'}));
+    const active = {id:30,path:'PRIVATE.raw',active:true,bytes:8,dropped:0};
+    const draining = {...active,active:false,finished:false};
+    const delay = Promise.withResolvers(), calls = [];
+    const remove = $('removeChannel'), stop = $('stopExtraRecord'), dialog = $('channelDialog');
+    let refresh, held = false, r = active;
+    t.mock.method(globalThis,'setTimeout',fn => { refresh = fn; });
+    t.mock.method(window.mygo,'call',async (method,...args) => {
+      const [id] = args;
+      if (method === 'Terminal.ChannelList') return tabs;
+      if (method === 'Terminal.PollChannels') {
+        const recording = id === 613 ? r : null;
+        if (held) await delay.promise;
+        return {id,primary:{status:{}},secondary:{status:{state:'CONNECTED'},connectionId:1,recording}};
+      }
+      calls.push([method,...args]);
+      if (method === 'Terminal.StopChannelRecording') {
+        r = draining;
+        if (!held) await refresh();
+        throw Error('timeout PRIVATE.raw');
+      }
+      throw Error(method);
+    });
+    await $('openChannels').click();
+    t.after(async () => {
+      dialog.close();
+      delay.resolve();
+      await nextTurn();
+    });
+    await nextTurn();
+    held = action === 'stale active poll';
+    const old = held && refresh();
+    const diskFailure = action === 'disk failure without stop';
+    if (diskFailure) {
+      r = {...draining,error:'RAW_WRITE PRIVATE.raw'};
+      await refresh();
+    } else await stop.click();
+    if (old) {
+      delay.resolve();
+      await old;
+    } else {
+      assert.match($('extraRecording').textContent, /收尾中/);
+      if (action === 'return to tab' || diskFailure) {
+        $('channelTabs').children[1].onclick();
+        await nextTurn();
+        assert.equal(remove.disabled, false);
+        held = true;
+        $('channelTabs').children[0].onclick();
+      } else {
+        dialog.close();
+        held = true;
+        await $('openChannels').click();
+      }
+      assert.equal($('extraRecording').textContent + $('extraRecordingError').textContent, '');
+    }
+    assert.equal(remove.disabled, true);
+    assert.equal(stop.disabled, true);
+    await remove.events.click();
+    await stop.events.click();
+    assert.deepEqual(calls, diskFailure ? [] : [['Terminal.StopChannelRecording',613,30]]);
+    delay.resolve();
+    if (old) await refresh();
+    else await nextTurn();
+    assert.match($('extraRecording').textContent, /收尾中/);
+    assert.equal(remove.disabled, true);
+    r = {...draining,finished:true};
+    await refresh();
+    assert.equal(remove.disabled, false);
   });
 }

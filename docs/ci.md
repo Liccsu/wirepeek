@@ -39,6 +39,8 @@ node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 
 单独复跑收尾隔离用 `go test -race -count=10 -timeout=2m -run '^TestChannelRecordingDrain$' ./internal/engine`。同一地址的 TCP 与模拟 RTT 各接一路。TCP 用可控写入替身阻塞刷盘，分别接受全部 5 字节、只接受前 3 字节、接受全部后在关闭时报错。放行前检查两路继续收流、手动与触发取样、模拟 RTT 独立停止及临时 RAW。放行后核对实际写入前缀、已知丢失、状态和移除回执。限时放行只为避免回归时卡住清理，触发超时则测试失败。
 
+用 `node --test --test-name-pattern='secondary RAW pending stop' scripts/captures.test.mjs` 单独复跑分栏停止录制。模拟两路同址，延迟第一路停止回执，核对切换后独立停止、撤销原预览、冻结、收起重开、回切、逆序回复和错误路径隔离。另测已布防时禁止停止、迟到的旧轮询、停止超时与写盘失败。回切或重开时暂缓第一次轮询，核对已知收尾或结果未知的通道不能重复停止、移除，其他通道仍可操作。此项不模拟真实磁盘或原生窗口。
+
 ### 复跑 Python 回归
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。

@@ -7,6 +7,9 @@ export function initChannels() {
   const showTimeline = initTimeline();
   let armed = null;
   let recording, picker, recordRevision = 0;
+  // Keep only a phase per tab, never a path or error across selections.
+  // Removal is blocked while listed, so there are at most three entries.
+  const stopping = new Map();
 
   function describeRecording(id, r) {
     const state = r.active ? '录制中' : !r.finished ? '收尾中' : r.error || r.dropped ? '录制异常' : '已停止';
@@ -27,12 +30,17 @@ export function initChannels() {
 
   function showRecording(r) {
     recording = r?.id ? r : null;
+    // A write failure can also initiate drainage without a stop IPC.
+    if (recording && stopping.get(selected) !== 'pending') {
+      if (recording.active || recording.finished) stopping.delete(selected);
+      else stopping.set(selected, 'refresh');
+    }
     text('extraRecording', recording ? describeRecording(selected, r) : '');
     $('extraRecording').classList.toggle('record-error', !!(r?.error || r?.dropped));
   }
 
   click('startExtraRecord', () => change(async () => {
-    if (!dialog.open || armed || !selected || !connection || (recording && !recording.finished)) return;
+    if (!dialog.open || armed || !selected || !connection || stopping.has(selected) || (recording && !recording.finished)) return;
     const request = epoch;
     invalidate();
     picker = new AbortController();
@@ -51,16 +59,35 @@ export function initChannels() {
     }
   }, 'extraRecordingError'));
 
-  click('stopExtraRecord', () => change(async () => {
-    if (!dialog.open || armed || !selected || !recording?.active) return;
-    const request = epoch;
+  click('stopExtraRecord', async () => {
+    if (busy || armed || !dialog.open || !selected || stopping.has(selected) || !recording?.active) return;
+    const id = selected, generation = recording.id;
+    stopping.set(id, 'pending');
+    text('extraRecordingError', '');
     invalidate();
-    const r = await call('StopChannelRecording', selected, recording.id);
-    if (request === epoch && dialog.open) {
-      recordRevision++;
-      showRecording(r);
+    // A different tab may have been selected, or the dialog closed and
+    // reopened. Bind the receipt to the writer, never to the active pane.
+    const currentWriter = () => dialog.open && id === selected && (!recording || recording.id === generation);
+    try {
+      const r = await call('StopChannelRecording', id, generation);
+      if (r?.id !== generation || !r.finished) throw Error('停止录制结果未知，请重新查看该通道');
+      stopping.delete(id);
+      if (currentWriter()) {
+        recordRevision++;
+        showRecording(r);
+      }
+    } catch (error) {
+      // IPC failure doesn't mean the writer stopped. Ignore polls issued
+      // before this failure, and wait for fresh status even after reopening.
+      stopping.set(id, 'refresh');
+      if (currentWriter()) {
+        recordRevision++;
+        text('extraRecordingError', error?.message || String(error));
+      } else report(Error('附加 #' + id + ' 停止录制结果未知，请重新查看该通道'));
+    } finally {
+      controls();
     }
-  }, 'extraRecordingError'));
+  });
 
   const frames = new Map();
 
@@ -321,7 +348,12 @@ export function initChannels() {
         controls();
       }
       tabs.forEach((ch, i) => {
-        if (ch.id !== selected) labelTab($('channelTabs').children[i], ch, r.recordingStates?.[ch.id]);
+        if (ch.id === selected) return;
+        const state = r.recordingStates?.[ch.id];
+        // A background error alone doesn't tell us whether closing finished.
+        if ((state === 'draining' || state === 'error') && !stopping.has(ch.id))
+          stopping.set(ch.id, 'refresh');
+        labelTab($('channelTabs').children[i], ch, state);
       });
       text('channelError', '');
       update('main', r.primary);
@@ -348,8 +380,9 @@ export function initChannels() {
 
   function controls() {
     const locked = busy || !!armed;
-    $('startExtraRecord').disabled = locked || !selected || !connection || !!(recording && !recording.finished);
-    $('stopExtraRecord').disabled = locked || !selected || !recording?.active;
+    const stopPending = stopping.has(selected);
+    $('startExtraRecord').disabled = locked || stopPending || !selected || !connection || !!(recording && !recording.finished);
+    $('stopExtraRecord').disabled = locked || stopPending || !selected || !recording?.active;
     $('armMain').disabled = locked || !tabs.length;
     $('armExtra').disabled = locked || !selected;
     $('cancelArm').hidden = !armed;
@@ -363,7 +396,7 @@ export function initChannels() {
     $('openTimeline').disabled = locked;
     $('freezeChannels').disabled = locked || !tabs.length;
     $('addChannel').disabled = locked || tabs.length >= 3 || !addressDraft.ready() || !addressField.value.trim();
-    $('removeChannel').disabled = locked || !selected;
+    $('removeChannel').disabled = locked || !selected || stopPending;
     for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = locked;
     text('channelCount', tabs.length);
   }
@@ -410,6 +443,7 @@ export function initChannels() {
 
   click('openChannels', () => change(async () => {
     tabs = await call('ChannelList') ?? [];
+    for (const id of stopping.keys()) if (!tabs.some(ch => ch.id === id)) stopping.delete(id);
     dialog.showModal();
     select(tabs.some(t => t.id === selected) ? selected : tabs[0]?.id ?? 0);
   }));
@@ -424,9 +458,10 @@ export function initChannels() {
     if (dialog.open) select(id);
   }));
   click('removeChannel', () => change(async () => {
-    if (!dialog.open || !selected) return;
+    if (!dialog.open || !selected || stopping.has(selected)) return;
     const id = selected;
     const final = await call('RemoveChannel', id);
+    stopping.delete(id); // A poll may have seen drainage during removal.
     tabs = tabs.filter(t => t.id !== id);
     if (dialog.open) select(0); // A repeated click must not remove another channel.
     if (final?.id) {
