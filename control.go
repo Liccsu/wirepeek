@@ -194,9 +194,8 @@ func (t *Terminal) ViewApplied(id uint64, state harness.ViewState, message strin
 	d.finishView(state, err)
 }
 
-func (t *Terminal) LinkConfig() transport.Config {
-	c, _ := t.core.Configuration()
-	return c
+func (t *Terminal) LinkConfig(sessionID, connectionID uint64, at string) *transport.Config {
+	return t.core.ConfigurationForPoll(sessionID, connectionID, at)
 }
 
 type MCPConfig struct {
