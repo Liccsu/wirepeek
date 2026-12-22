@@ -2,7 +2,7 @@ import { closeLivePlot } from './plot.js';
 import { $, call, click, on, pressed, text } from './ui.js';
 import { resetSendOptions } from './send.js';
 import { panel } from './panels.js';
-import { applyConfig, applyPolicy, reconnectPoll } from './connection.js';
+import { applyConfig, applyPolicy, formRevision, reconnectPoll } from './connection.js';
 import { commitView, viewGuard, resetView, resume, terminalState } from './terminal.js';
 import { prepareCapture } from './captures.js';
 
@@ -96,23 +96,26 @@ export function initMCP() {
 
 // Only touch the connection form after a remote operation. Polling must not
 // overwrite a port or address the user is editing while disconnected.
-export async function syncRemote(remote, guard, revision = reconnectPoll(), frame) {
+export async function syncRemote(remote, guard, revision = reconnectPoll(), frame, form = formRevision) {
   if (!switching) status(remote.mcp);
-  // Open publishes the new session before the MCP link notification. Even
-  // without a changed revision, a live replacement needs the entire form.
-  // Ignore imports and preserve offline drafts on a local open.
+  if (!form || form !== formRevision) return null;
+  // A remote open can be visible before its link notice, even on the
+  // first poll. Only the local form already has the new session's config.
+  // Still validate a late notice against Poll, without resetting drafts
+  // twice or attributing a previous notice to a new local session.
   const next = frame?.status.source ? 0 : frame?.sessionId || 0;
-  const changed = remote.link !== link || (session !== 0 && next !== 0 && session !== next);
-  if (changed || remote.policy !== policy) {
+  const notice = remote.link !== link;
+  const changed = next ? session !== next && !(frame.localSession && form.submitted) : notice;
+  if (changed || notice || remote.policy !== policy) {
     const config = await call('LinkConfig', frame?.sessionId, frame?.connectionId, frame?.sourceId);
     // A replacement can happen after Poll. Leave both counters untouched so
     // the next poll retries even if the remote revisions have not advanced.
-    if (config === null) return null;
+    if (form !== formRevision || config === null || (next && !config.kind)) return null;
     if (changed) closeLivePlot();
     guard?.check();
     if (config.kind) {
       if (changed) applyConfig(config);
-      else applyPolicy(config, revision);
+      else if (remote.policy !== policy) applyPolicy(config, revision);
     }
     link = remote.link;
     policy = remote.policy;
@@ -128,6 +131,9 @@ export async function syncRemote(remote, guard, revision = reconnectPoll(), fram
     resetView();
     guard?.rebase();
   }
+  // Only the first synchronized poll after a successful open can
+  // claim its form. A reloaded window has no such submission.
+  form.submitted = false;
   session = next;
   return changed;
 }

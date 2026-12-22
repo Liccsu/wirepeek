@@ -114,6 +114,42 @@ async function mockConnections() {
 const mock = await mockConnections();
 // The Go config always includes these numeric fields, even when zero.
 const defaultTimes = { reconnectMs: 1500, keepAliveSeconds: 15, idleTimeoutSeconds: 0 };
+// No open has been submitted by this window yet. A desktop session
+// already in progress must load its configuration before enabling writes.
+test('desktop profile restores an existing local session on first poll', async () => {
+  globalThis.ResizeObserver = class { observe() {} };
+  const { syncRemote } = await import('../frontend/mcp.js');
+  const { get, connectionStatus } = mock;
+  const remote = { mcp: { mode: 'off' }, link: 0, policy: 0, reset: 0 };
+  const status = { state: 'CONNECTED', endpoint: 'COM7', error: '', at: new Date().toISOString() };
+  const frame = { status, localSession: true, sessionId: 12, connectionId: 13, sourceId: 14 };
+  const original = window.mygo.call, calls = [];
+  window.mygo.call = (method, ...args) => {
+    if (method === 'Terminal.PortDetails') return original(method, ...args);
+    if (method === 'Terminal.Connect') throw Error('LINK_BUSY');
+    calls.push([method, ...args]);
+    return { ...defaultTimes, kind: 'serial', port: 'COM7', baud: 115200, parity: 'none',
+      dataBits: 8, stopBits: '1', dtr: true, rts: false, reconnect: false };
+  };
+  try {
+    const changed = await syncRemote(remote, null, undefined, frame);
+    connectionStatus(status, {}, changed, 13, 12, false);
+    await get('applySignals').events.click();
+    assert.deepEqual(calls, [['Terminal.LinkConfig', 12, 13, 14], ['Terminal.Signals', 13, true, false]]);
+    await syncRemote(remote);
+    await serialDraft(9600);
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    assert.equal(get('noticeText').textContent, 'LINK_BUSY');
+    assert.equal(await syncRemote(remote, null, undefined, frame), true);
+    assert.equal(get('baudPreset').value, '115200');
+  } finally {
+    window.mygo.call = original;
+    connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, false);
+    await syncRemote(remote);
+    await new Promise(setImmediate);
+  }
+});
+
 test('delayed refresh cannot submit a stale port or a display label', async () => {
   const { get, sent, setDevices } = mock;
   const submit = () => get('connectionForm').events.submit({ preventDefault() {} });
@@ -1829,6 +1865,143 @@ test('desktop profile retries both replacements and policy updates when LinkConf
       assert.equal(saved.reconnect, config.reconnect);
       assert.equal(saved.reconnectMs, config.reconnectMs);
     }
+  } finally {
+    globalThis.setTimeout = timeout;
+    window.mygo.call = original;
+  }
+});
+
+test('desktop profile follows new remote sessions before the link notice', async () => {
+  globalThis.ResizeObserver = class { observe() {} };
+  const { get } = mock;
+  const { createPoll } = await import('../frontend/poll.js');
+  const { initSend } = await import('../frontend/send.js');
+  initSend();
+  await timerDraft();
+  const tcp = { ...defaultTimes, kind: 'tcp-client', address: '127.0.0.1:8100', reconnect: true, reconnectMs: 4000 };
+  const serial = { ...defaultTimes, kind: 'serial', port: 'COM7', baud: 115200, parity: 'none', dataBits: 8,
+    stopBits: '1', dtr: true, rts: false, reconnect: false };
+  const remote = { mcp: { mode: 'control' }, link: 0, policy: 0, reset: 0 };
+  const original = window.mygo.call, timeout = globalThis.setTimeout;
+  let current, config, opening, requested;
+  const requests = [], signals = [];
+  window.mygo.call = (method, ...args) => {
+    if (method === 'Terminal.Startup') return { revision: 0, settings: { profiles: [], highlights: [] } };
+    if (method === 'Terminal.Poll') return { ...current, remote: { ...remote } };
+    if (method === 'Terminal.LinkConfig') {
+      requests.push(args);
+      if (config instanceof Error) throw config;
+      return config;
+    }
+    if (method === 'Terminal.Connect' && opening) {
+      requested = args[0];
+      return opening.promise;
+    }
+    if (method === 'Terminal.Signals') return signals.push(args);
+    return original(method, ...args);
+  };
+  get('empty').hidden = true;
+  globalThis.setTimeout = () => {};
+  try {
+    const poll = createPoll(() => {});
+    const show = async (c, id, state = 'CONNECTED', localSession = false, reply = c) => {
+      config = reply;
+      current = {
+        status: { state, endpoint: c.address || c.port, error: '', source: state === 'IMPORTING' ? 'file' : '', at: new Date().toISOString() },
+        recording: { active: false, path: '' }, revision: 0, localSession,
+        connectionId: state === 'CONNECTED' ? id : 0, sessionId: state === 'DISCONNECTED' ? 0 : id + 10,
+        sourceId: id + 20, liveReconnect: c.reconnect,
+      };
+      await poll();
+    };
+    await show(tcp, 501);
+    assert.deepEqual(requests, [[511, 501, 521]]);
+    assert.equal((await saveOnline()).address, tcp.address);
+    await show(tcp, 502, 'DISCONNECTED');
+    get('sendText').value = 'old device';
+    await get('sendText').events.input({ inputType: 'insertText', data: 'old device' });
+    await show(serial, 503);
+    assert.equal(get('sendText').value, '');
+    await show(serial, 504, 'DISCONNECTED');
+    const b = { ...serial, port: 'COM8', baud: 9600, dtr: false, rts: true, reconnect: true };
+    await show(b, 505, 'CONNECTED', false, null);
+    assert.equal(get('saveProfile').disabled, true);
+    assert.equal(get('applySignals').disabled, true);
+    config = Error('configuration unavailable');
+    await poll();
+    assert.equal(get('saveProfile').disabled, true);
+    assert.equal(get('applySignals').disabled, true);
+    config = b;
+    await poll();
+    assert.deepEqual(requests.slice(-3), Array(3).fill([515, 505, 525]));
+    assert.equal(get('activeEndpoint').textContent, 'COM8');
+    assert.equal(get('applySignals').disabled, false);
+    await get('applySignals').events.click();
+    assert.deepEqual(signals, [[505, false, true]]);
+    assert.equal((await saveOnline()).baud, 9600);
+    await show(b, 506, 'IMPORTING');
+    remote.policy++;
+    await show(tcp, 507);
+    const saved = await saveOnline();
+    assert.deepEqual([saved.address, saved.reconnectMs], [tcp.address, 4000]);
+
+    // A late link notice must not clear a command typed for this session.
+    get('sendText').value = 'draft';
+    remote.link++;
+    await poll();
+    assert.equal(get('sendText').value, 'draft');
+    await show(tcp, 508, 'DISCONNECTED');
+    await enterTime('reconnectMs', '4321', 'paste');
+    await setRetry(false);
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    get('sendText').value = 'local';
+    await get('sendText').events.input({ inputType: 'insertText', data: 'local' });
+    remote.link++;
+    await show({ ...tcp, reconnectMs: 1500, reconnect: false }, 509, 'CONNECTED', true);
+    assert.equal(get('sendText').value, 'local');
+    assert.equal((await saveOnline()).reconnectMs, 1500);
+    await show(tcp, 510, 'DISCONNECTED');
+    await setRetry(true);
+    assert.equal(get('reconnectMs').value, '4321');
+
+    // An earlier LinkConfig can arrive during or after a local open.
+    const earlier = { ...serial, port: 'COM8' };
+    for (const state of ['CONNECTED', 'DISCONNECTED']) {
+      await serialDraft(9600);
+      get('reconnect').checked = false;
+      get('dtr').checked = false;
+      get('rts').checked = true;
+      requested = undefined;
+      remote.link++;
+      const reply = Promise.withResolvers();
+      const stale = show(earlier, 511, state, false, reply.promise);
+      await new Promise(setImmediate);
+      opening = Promise.withResolvers();
+      const submit = get('connectionForm').events.submit({ preventDefault() {} });
+      assert.equal(requested.port, 'COM7');
+      if (state === 'CONNECTED') {
+        opening.resolve();
+        await submit;
+      }
+      reply.resolve(earlier);
+      await stale;
+      if (state === 'DISCONNECTED') {
+        await poll(); // The entire poll falls inside the local call.
+        opening.resolve();
+        await submit;
+      }
+      await show(requested, 512, 'CONNECTED', true);
+      assert.equal(get('activeEndpoint').textContent, 'COM7');
+      const actual = await saveOnline();
+      assert.deepEqual([actual.port, actual.baud], ['COM7', 9600]);
+      signals.length = 0;
+      await get('applySignals').events.click();
+      assert.deepEqual(signals, [[512, false, true]]);
+      await show(requested, 513, 'DISCONNECTED');
+    }
+    // A consumed submission cannot claim a different desktop session.
+    await show(tcp, 514, 'CONNECTED', true);
+    assert.equal((await saveOnline()).address, tcp.address);
   } finally {
     globalThis.setTimeout = timeout;
     window.mygo.call = original;

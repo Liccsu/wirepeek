@@ -38,6 +38,7 @@ type Status struct {
 	SourceID        uint64 `json:"-"` // Desktop poll identity, including idle transitions.
 	ReceiveEncoding string `json:"receiveEncoding,omitempty"`
 	SessionID       uint64 `json:"-"` // One manual open or import, including retries.
+	LocalSession    bool   `json:"-"` // Opened by the desktop form, including automatic retries.
 	ConnectionID    uint64 `json:"-"` // Desktop write guard, local to this process.
 	CanResume       bool   `json:"canResume,omitempty"`
 	ReleasedAtMS    int64  `json:"releasedAtMs,omitempty"`

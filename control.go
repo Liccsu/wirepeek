@@ -14,6 +14,7 @@ import (
 )
 
 type DesktopFrame struct {
+	LocalSession  bool   `json:"localSession"`
 	SourceID      uint64 `json:"sourceId"`
 	LiveReconnect *bool  `json:"liveReconnect,omitempty"`
 	SessionID     uint64 `json:"sessionId"`

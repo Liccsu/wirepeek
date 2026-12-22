@@ -272,6 +272,7 @@ func (e *Engine) updateStatus(s transport.Status, expected uint64) bool {
 		}
 		// Publish the source and status together. Neither wall time nor the
 		// pair of zero IDs distinguishes successive completed imports.
+		next.LocalSession = next.SessionID != 0 && next.SessionID == prev.SessionID && prev.LocalSession
 		next.SourceID = prev.SourceID
 		if next.SessionID != prev.SessionID || next.ConnectionID != prev.ConnectionID || next.State != prev.State {
 			next.SourceID++
@@ -289,6 +290,16 @@ func (e *Engine) Connect(c transport.Config) error {
 // Open leaves an existing link, listener, import or retry untouched unless
 // replacement was explicitly requested.
 func (e *Engine) Open(c transport.Config, replace bool) error {
+	return e.openSession(c, replace, false)
+}
+
+// OpenDesktop identifies the form that already holds this configuration.
+// Publish the origin with the session, before any asynchronous notification.
+func (e *Engine) OpenDesktop(c transport.Config) error {
+	return e.openSession(c, false, true)
+}
+
+func (e *Engine) openSession(c transport.Config, replace, local bool) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -300,7 +311,7 @@ func (e *Engine) Open(c transport.Config, replace bool) error {
 	if s := e.status.Load(); !replace && (s.State != "DISCONNECTED" || s.RetryAt != 0) {
 		return fmt.Errorf("LINK_BUSY: %s %s", s.State, s.Endpoint)
 	}
-	return e.startLocked(c, 0)
+	return e.startLocked(c, 0, local)
 }
 
 // ResumeSerial requires a specific successful release and the same USB
@@ -316,7 +327,7 @@ func (e *Engine) ResumeSerial(c transport.Config, at string) error {
 		c.Kind != "serial" || c.SerialBinding == "" || prior.SerialBinding != c.SerialBinding {
 		return transport.ErrSerialIdentity
 	}
-	return e.startLocked(c, s.ReleasedAtMS)
+	return e.startLocked(c, s.ReleasedAtMS, true)
 }
 
 func (e *Engine) nextSessionLocked() (uint64, error) {
@@ -327,7 +338,7 @@ func (e *Engine) nextSessionLocked() (uint64, error) {
 	return e.lastSessionID, nil
 }
 
-func (e *Engine) startLocked(c transport.Config, releasedAt int64) error {
+func (e *Engine) startLocked(c transport.Config, releasedAt int64, local bool) error {
 	id, err := e.nextSessionLocked()
 	if err != nil {
 		return err
@@ -339,7 +350,7 @@ func (e *Engine) startLocked(c transport.Config, releasedAt int64) error {
 	e.sessionDone = make(chan struct{})
 	// A manual connect starts a new session: drop the previous link's error
 	// instead of carrying it into the status bar.
-	e.status.Store(&transport.Status{SourceID: e.status.Load().SourceID + 1, SessionID: id, State: "CONNECTING", ReleasedAtMS: releasedAt, Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
+	e.status.Store(&transport.Status{SourceID: e.status.Load().SourceID + 1, SessionID: id, LocalSession: local, State: "CONNECTING", ReleasedAtMS: releasedAt, Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
 	go e.session(ctx, c, id, e.sessionDone)
 	return nil
 }

@@ -174,7 +174,7 @@ func (t *Terminal) edit(change func(*workspace.Settings) error) error {
 	return nil
 }
 
-func (t *Terminal) Connect(c transport.Config) error    { return t.core.Open(c, false) }
+func (t *Terminal) Connect(c transport.Config) error    { return t.core.OpenDesktop(c) }
 func (t *Terminal) ReleaseSerial(port, at string) error { return t.core.ReleaseSerial(port, at) }
 func (t *Terminal) ResumeSerial(c transport.Config, at string) error {
 	return t.core.ResumeSerial(c, at)
@@ -185,6 +185,7 @@ func (t *Terminal) Reconnect(id uint64, enabled bool) error {
 }
 func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame {
 	f := DesktopFrame{View: t.core.Update(version, cursor, epoch, paused), Revision: t.revision.Load()}
+	f.LocalSession = f.Status.LocalSession
 	f.SourceID = f.Status.SourceID
 	f.SessionID, f.ConnectionID = f.Status.SessionID, f.Status.ConnectionID
 	f.LiveReconnect = t.core.LiveReconnect(f.ConnectionID)
