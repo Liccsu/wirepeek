@@ -10,7 +10,6 @@ import (
 
 	"github.com/Liccsu/wirepeek/internal/firmware"
 	"github.com/Liccsu/wirepeek/internal/stream"
-	"github.com/Liccsu/wirepeek/internal/workspace"
 	"github.com/egoist/mygo"
 )
 
@@ -105,5 +104,5 @@ func (t *Terminal) saveAnnotations(ctx context.Context, id uint64, digest string
 	if err != nil {
 		return "", err
 	}
-	return path, workspace.WriteFile(path, b)
+	return writeDesktopExport(path, b)
 }

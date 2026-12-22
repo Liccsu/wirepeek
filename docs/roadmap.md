@@ -1279,3 +1279,15 @@ Go 1.27.3 的依赖校验、vet、定向竞态 10 轮、Node 411 项通过。全
 本机 Go 1.27.3 依赖校验、vet、定向竞态 10 轮、Node 418 项及 Python 66 项通过。全量常规与竞态均仅上节四项 Unix 域套接字用例因权限失败，排除后两套各九包通过。Linux amd64 打包回读核对程序和七个随包文件，MCP 回环、证据核验和八组边界通过，旧故障 100 轮零误判。与主通道停录修复的本机包逐字节对照，接收的 6,485 字节一致。两种一分钟持续收流每路收到 5,529,600 字节，丢弃 0，RAW 逐字节及摘要一致。未验原生窗口和真实设备。
 
 截至北京时间 12:16，[主通道停录 CI](https://github.com/Liccsu/wirepeek/actions/runs/50969628918) 的 Windows 和 Linux 已通过，macOS 正在运行。下一步核对三端结果，再单独处理桌面快照、联合记录和定位摘要导出时选到分界索引路径的问题。
+
+### 2026-12-22　桌面导出 JSON 时避免覆盖 RAW 分界索引
+
+[主通道停录 CI](https://github.com/Liccsu/wirepeek/actions/runs/50969628918) 与[录制索引名 CI](https://github.com/Liccsu/wirepeek/actions/runs/50970840836) 三端通过。基于 8cf05933，用选择器替身将故障快照、联合记录和去敏定位摘要分别保存到已有索引。三次均报告成功，原来能通过核验的 57 字节索引被 JSON 替换，整份 RAW 检索随之报错。选到尚不存在的分界索引路径也会创建文件。
+
+三种桌面导出现在共用录制文件名检查，在创建目录、临时文件和替换目标之前拒绝 `.wpidx`。只判断末段文件名，忽略大小写和末尾的空格、句点。该检查不识别所有文件系统别名，也不阻止选中 RAW 本体。普通文件仍可覆盖，写盘失败的路径返回规则不变。快照仍先取证据再选路径，并在选址前后检查取消。未改通用写文件接口、MCP、录制与接收。
+
+用 `go test -race -count=10 -run '^Test(DesktopExportIndex|PrivateAnnotationExport|TimelineExport|SummaryPickerCancellationAndExclusion)$' .` 复跑。逐字节检查索引不变，按分界检索时不会把 `Hard` 与 `Fault` 拼成一次命中。另测拒绝后不建目录、取消和选择器报错、以目录作写入目标、父目录名带 `.wpidx`、无扩展名和 `.wpidx.json` 的正常保存与覆盖。
+
+Go 1.27.3 依赖校验、vet、主包常规和竞态、定向竞态 10 轮、Node 418 项通过。Linux amd64 打包回读核对程序和七个随包文件。MCP 回环、证据包核验及八组边界通过，旧故障 100 轮零误判。与上轮本机包接收的 6,485 字节逐字节一致。
+
+最终程序 Python 66 项通过。全量 Go 常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，仅排除这四项后两套各九包通过。未复跑一分钟持续收流，未验原生保存框、Windows 文件系统别名或真实设备。下一步核对本轮三端 CI 和原生保存框中的实际文件名。
