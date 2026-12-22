@@ -218,6 +218,79 @@ class HarnessReport(unittest.TestCase):
                     for member in ("rx.raw", "fault.json"):
                         self.assertEqual(z.read(member), (folder / member).read_bytes())
 
+    @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "requires WirePeek build")
+    def test_capture_pages_loopback(self):
+        import verify_evidence
+
+        original = harness.Client.call
+        for broken in (False, True):
+            with self.subTest(broken=broken), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                # More than 128 KiB of text + HEX, even before the trigger.
+                trace = b"".join(bytes([0xff])*1024 + str(i).encode() + b"\n" for i in range(100))
+                trace += b"HardFault PC=0x08001234\n" + b"after\r\n"*30
+                (root / "uart-fault.txt").write_bytes(trace)
+                offsets = []
+
+                def call(client, name, /, **args):
+                    reply = original(client, name, **args)
+                    if name == "get_capture":
+                        offsets.append(args.get("offset", 0))
+                        if broken and len(offsets) == 2:
+                            reply["nextOffset"] = offsets[-1]
+                    return reply
+
+                with patch.object(harness, "__file__", str(root / "mcp_harness.py")), \
+                        patch.object(harness.Client, "call", call):
+                    status, report = self.invoke(root, os.environ["WIREPEEK_EXE"], archive=True)
+                self.assertEqual(status, int(broken), report)
+                self.assertGreaterEqual(len(offsets), 2)
+                folder = Path(report["artifacts"])
+                verified = verify_evidence.verify((folder / report["archive"]).read_bytes())
+                self.assertEqual(verified["result"], "FAIL" if broken else "PASS")
+                self.assertTrue((folder / "rx.raw").read_bytes().endswith(trace))
+                if broken:
+                    self.assertEqual(report["stage"], "verify_capture")
+                    self.assertEqual(len(offsets), 2)
+                    self.assertFalse((folder / "fault.json").exists())
+                else:
+                    snapshot = json.loads((folder / "fault.json").read_bytes())
+                    self.assertEqual(len(snapshot["lines"]), 131)
+                    self.assertEqual(b"".join(bytes.fromhex(l["hex"]) for l in snapshot["lines"]), trace)
+
+    def test_capture_pages_checks_boundaries(self):
+        fault = {"id": 1, "triggerId": 101}
+        lines = [{"id": i, "hex": "0a", "text": "", "continued": False} for i in range(1, 132)]
+
+        def page(start, end):
+            capture = dict(fault, metadata={"channel": 1}, lines=lines[start:end])
+            return dict(capture=capture, total=131, nextOffset=end, more=end < 131)
+
+        call = Mock(side_effect=[page(0, 1), page(1, 100), page(100, 131)])
+        self.assertEqual(harness.capture_window(call, fault), page(0, 131)["capture"])
+        self.assertEqual([args.kwargs["offset"] for args in call.call_args_list], [0, 1, 100])
+        for invalid in (page(0, 0), dict(page(0, 1), total=131.0), dict(page(0, 1), total=130),
+                        dict(page(0, 1), capture=list(fault.items())), dict(page(0, 1), more=1), dict(page(0, 1), more=False),
+                        dict(page(0, 1), nextOffset=True), dict(page(0, 1), nextOffset=0),
+                        dict(page(0, 1), nextOffset=2), dict(page(0, 131), more=True)):
+            with self.subTest(keys=invalid.keys()), self.assertRaises(RuntimeError):
+                harness.capture_window(Mock(return_value=invalid), fault)
+        for change in (dict(id=2), dict(id=True), dict(triggerId=102), dict(triggerId=101.0),
+                       dict(metadata={"channel": True}), dict(lines=lines), dict(lines=lines[:1])):
+            last = page(130, 131)
+            last["capture"].update(change)
+            with self.subTest(key=list(change)), self.assertRaises(RuntimeError):
+                harness.capture_window(Mock(side_effect=[page(0, 130), last]), fault)
+        for change in (dict(id=131.0), dict(id=130), dict(hex="0"), dict(hex="0a "),
+                       dict(hex="0a"*4097), dict(hex=None), dict(hex="GG"),
+                       dict(text="x"*4097), dict(text=None), dict(other=[1]), dict(continued=0)):
+            last = page(130, 131)
+            last["capture"]["lines"] = [dict(lines[-1], **change)]
+            with self.subTest(key=list(change)), self.assertRaises(RuntimeError):
+                harness.capture_window(Mock(side_effect=[page(0, 130), last]), fault)
+        with patch.dict(harness.LIMITS, {"fault.json": 5000}), self.assertRaises(RuntimeError):
+            harness.capture_window(Mock(side_effect=[page(0, 65), page(65, 131)]), fault)
+
     def test_replay_cursor_checks_order_and_ids(self):
         index = {"lastId": 4, "cursor": {"line": 155}, "captures": [{"id": 4}, {"id": 2}]}
         replay = {"rule": "HardFault", "id": 5, "triggerId": 280, "at": "",
