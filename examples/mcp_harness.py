@@ -293,10 +293,49 @@ def replay_capture(call, live_id):
     # RAW has no receive clock. Line IDs continue across clear/import.
     check(replay["at"] == "" and type(replay["triggerId"]) is int
           and last_line < replay["triggerId"] < 2**53, "invalid replay source")
-    check(replay["rule"] == "HardFault" and replay["complete"] is True
-          and replay.get("timed", False) is False and replay.get("reason", "") == ""
-          and type(replay["before"]) is int and replay["before"] == 100
-          and type(replay["after"]) is int and replay["after"] == 30, "invalid replay window")
+    check_complete_window(replay)
+    return replay, last_line
+
+
+def check_complete_window(window):
+    check(window["rule"] == "HardFault" and window["complete"] is True
+          and window.get("timed", False) is False and window.get("reason", "") == ""
+          and window.get("beforeReason", "") == ""
+          and type(window["before"]) is int and window["before"] == 100
+          and type(window["after"]) is int and window["after"] == 30, "invalid capture window")
+
+
+def relative_marker(row, center):
+    marker = row.get("trigger", 0)
+    check(type(marker) is int and 0 <= marker < 2**53, "invalid trigger marker")
+    return marker - center if marker else None
+
+
+def check_replay_content(live, replay, live_start, replay_start):
+    # IDs continue across imports. Compare positions within the two streams,
+    # not absolute IDs, clock fields or annotations referring to line IDs.
+    check(live["triggerId"] - live_start == replay["triggerId"] - replay_start,
+          "replay trigger moved")
+    for window in (live, replay):
+        check_complete_window(window)
+        meta = window["metadata"]
+        check(meta.get("receive_encoding", "") in ("", "utf-8")
+              and meta.get("trigger_prefix_missing", "false") == "false", "invalid capture source")
+        check(relative_marker(window["lines"][100], window["id"]) == 0, "wrong trigger marker")
+    for i, (before, after) in enumerate(zip(live["lines"], replay["lines"])):
+        for row in (before, after):
+            gap = row.get("gap", 0)
+            session = row.get("session", "")
+            check(type(gap) is int and gap == 0 and type(session) is str and (i == 0 or not session),
+                  "discontinuous window")
+        check(after["time"] == "", "unexpected replay clock")
+        check(before["hex"].lower() == after["hex"].lower()
+              and before["continued"] is after["continued"] and before["text"] == after["text"]
+              and relative_marker(before, live["id"]) == relative_marker(after, replay["id"]),
+              "replay frame mismatch")
+    check(replay["triggeredAt"] == "" and replay["metadata"]["transport"] == "file"
+          and replay["metadata"]["endpoint"] == "rx.raw",
+          "unexpected replay source")
 
 
 def exercise(client, listener, root, progress):
@@ -313,7 +352,10 @@ def exercise(client, listener, root, progress):
     call("start_recording", name="rx.raw")
     progress["stage"] = "connect"
     call("connect", kind="tcp-client", address=address)
-    baseline = call("list_captures")["lastId"]
+    start = call("list_captures")
+    baseline = start["lastId"]
+    live_start = start["cursor"]["line"]
+    check(type(live_start) is int and 0 <= live_start < 2**53, "invalid live cursor")
     peer, _ = listener.accept()
     with peer, ThreadPoolExecutor(max_workers=1) as pool:
         peer.settimeout(8)
@@ -363,7 +405,8 @@ def exercise(client, listener, root, progress):
     check(snapshot_bytes(exported) == snapshot_bytes(capture), "exported snapshot mismatch")
     progress["snapshotSha256"] = hashlib.sha256(snapshot).hexdigest()
     progress["stage"] = "replay"
-    replay_capture(call, fault["id"])
+    replay, replay_start = replay_capture(call, fault["id"])
+    check_replay_content(capture, capture_window(call, replay), live_start, replay_start)
     check(call("get_log_stats")["stats"]["droppedBytes"] == 0, "ingest loss")
     return {"result": "PASS", "tools": len(names), "trigger": fault["triggerId"],
             "lines": len(capture["lines"]), "artifacts": str(root)}
