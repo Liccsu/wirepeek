@@ -279,7 +279,7 @@ test('favorites persist only by choice and restore CRC without a write', async (
   ui.prefs.profiles = [{ name: 'A', config: { kind: 'tcp-client', address: 'localhost:1' } }];
   initSend();
   resetSendOptions('A');
-  sendStatus(true);
+  sendStatus(true, 42);
   get('sendText').value = '01 03';
   get('sendMode').value = 'hex';
   get('ending').value = 'raw';

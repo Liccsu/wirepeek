@@ -9,6 +9,9 @@ let index = 0,
   previewing = false,
   previewDraft = null,
   connectionId = 0,
+  lastConnectionId = 0,
+  connectionRevision = 0,
+  editedOffline = false,
   previewBytes = 0,
   armed = false,
   connected = false;
@@ -27,14 +30,15 @@ function same(a, b) {
   return a && a.data === b.data && a.mode === b.mode && a.ending === b.ending &&
     a.crc?.order === b.crc?.order && a.crc?.start === b.crc?.start && (a.crc?.end ?? null) === (b.crc?.end ?? null);
 }
-function invoke(method, c) {
-  return c.crc ? call(method + 'CRC', c.data, c.mode, c.ending, c.crc)
-    : call(method, c.data, c.mode, c.ending);
+function invoke(method, c, ...target) {
+  return c.crc ? call(method + 'CRC', ...target, c.data, c.mode, c.ending, c.crc)
+    : call(method, ...target, c.data, c.mode, c.ending);
 }
 function crcLabel(opt) {
   return opt ? `CRC [${opt.start}, ${opt.end ?? '末尾'}) · ${opt.order === 'little' ? '低' : '高'}字节在前` : '';
 }
 function fill(c) {
+  editedOffline = !!c.editedOffline;
   crc = c.crc;
   rejectedInput = c.rejectedInput || (c.mode !== 'hex' && lineBreaks.test(c.data) ? lineWarning : '');
   resetCommandEdit?.(!!rejectedInput);
@@ -66,7 +70,7 @@ function updateSize() {
   if (previewDraft && (rejectedInput || !same(c, previewDraft))) {
     previewDraft = null;
     armed = false;
-    sendStatus(connected);
+    updateSendControls();
     text('previewHex', '');
     text('previewSummary', '内容或格式已变化，请重新预览。');
   }
@@ -118,7 +122,7 @@ async function preview() {
   dialog.showModal();
   previewDraft = c;
   previewing = $('sendSize').disabled = true;
-  sendStatus(connected);
+  updateSendControls();
   try {
     const result = await invoke('PreviewSend', c);
     if (!dialog.open || previewDraft !== c) return;
@@ -133,7 +137,7 @@ async function preview() {
     if (dialog.open && previewDraft === c) text('previewSummary', String(err?.message || err));
   } finally {
     previewing = false;
-    sendStatus(connected);
+    updateSendControls();
     updateSize();
   }
 }
@@ -162,6 +166,7 @@ export function resetSendOptions(name = '') {
   stopQueries();
   clearSteps();
   generation++;
+  editedOffline = false;
   for (const id of ['crcDialog', 'historyDialog', 'previewDialog', 'profileDialog']) {
     if ($(id).open) $(id).close();
   }
@@ -188,7 +193,7 @@ function showCommands() {
       element('span', `${modeLabel(item.mode)} · ${item.ending.toUpperCase()}${item.crc ? ' · ' + crcLabel(item.crc) : ''}`, 'muted')
     );
     entry.onclick = () => {
-      if (index === history.length) draft = { ...command(), rejectedInput };
+      if (index === history.length) draft = { ...command(), rejectedInput, editedOffline };
       index = favorite ? history.length : history.length - i - 1;
       $('historyDialog').close();
       fill(item);
@@ -220,18 +225,39 @@ function showCommands() {
   text('recentTitle', history.length ? '本次发送' : '暂无发送历史');
   $('historyList').replaceChildren(...[...history].reverse().map((item, i) => row(item, false, i)));
 }
-export function sendStatus(live, id = connectionId) {
-  if (!live || id !== connectionId) {
+export function sendStatus(live, id) {
+  if (!live || !Number.isSafeInteger(id) || id <= 0) id = 0;
+  if (id !== connectionId) connectionRevision++;
+  if (id && lastConnectionId && id !== lastConnectionId) {
+    // Keep text explicitly edited offline, never the old history or CRC.
+    const saved = editedOffline && { value: input.value, error: rejectedInput };
+    resetSendDraft();
+    if (saved) {
+      input.value = saved.value;
+      rejectedInput = saved.error;
+      resetCommandEdit?.(!!rejectedInput);
+      updateSize();
+    }
+  }
+  if (id) {
+    lastConnectionId = id;
+    if (draft) draft.editedOffline = false;
+    editedOffline = false;
+  }
+  if (!id || id !== connectionId) {
     if (steps.length) clearSteps();
     armed = false;
     stopQueries();
   }
   connectionId = id;
-  connected = live;
+  connected = id !== 0;
+  updateSendControls();
+}
+function updateSendControls() {
   $('exchangeButton').disabled = !armed || checking || sending || previewing || !connected;
   stepControls();
   $('sendButton').disabled = sending || !connected || !!rejectedInput;
-  $('sendButton').title = live ? '发送  Enter' : '连接设备后发送';
+  $('sendButton').title = connected ? '发送  Enter' : '连接设备后发送';
 }
 function remember(c) {
   const last = history.at(-1);
@@ -348,7 +374,7 @@ async function addStep() {
   if (steps.reduce((n, s) => n + s.bytes, previewBytes) > 65538) throw new Error('步骤总发送量不能超过 65538 字节。');
   const { req } = draft;
   checking = true;
-  sendStatus(connected);
+  updateSendControls();
   try {
     await call('ValidateExchange', req);
     if (!armed || previewDraft !== c || !$('previewDialog').open || connectionId !== req.connectionId) return;
@@ -364,7 +390,7 @@ async function addStep() {
     text('exchangeResult', '已加入列表，尚未发送。可关闭预览编辑下一条命令。');
   } finally {
     checking = false;
-    sendStatus(connected);
+    updateSendControls();
   }
 }
 
@@ -385,7 +411,7 @@ async function exchange(useSteps = false) {
   sending = $('expectFields').disabled = true;
   $('stopQueries').hidden = !signal;
   $('stopQueries').disabled = false;
-  sendStatus(connected);
+  updateSendControls();
   text('exchangeResult', '');
   try {
     for (let i = 1; i <= count; i++) {
@@ -424,7 +450,7 @@ async function exchange(useSteps = false) {
     series = null;
     $('stopQueries').hidden = true;
     sending = false;
-    sendStatus(connected);
+    updateSendControls();
   }
 }
 function bindSingleLine(id, mode, limit, tooLong, edit) {
@@ -634,7 +660,7 @@ export function initSend() {
     stopQueries();
     previewDraft = null;
     armed = false;
-    sendStatus(connected);
+    updateSendControls();
     text('previewHex', '');
   });
   on('sendMode', 'change', () => {
@@ -645,6 +671,7 @@ export function initSend() {
   on('ending', 'change', updateSize);
   resetCommandEdit = bindSingleLine('sendText', 'sendMode', 65536, '超过 64 KiB，请重新输入', message => {
     // An empty draft with a line ending is itself sendable.
+    editedOffline = !connected;
     rejectedInput = message;
     if (index === history.length) draft = null;
     updateSize();
@@ -655,25 +682,35 @@ export function initSend() {
     if (sending || !connected) return;
     if (!updateSize()) return;
     clearNotice();
-    const c = command(), target = generation;
+    const c = command(), target = generation, id = connectionId, revision = connectionRevision;
+    const previous = message => {
+      if ($('notice').hidden && !document.querySelector('dialog[open]')) report(Error(message));
+    };
     sending = true;
-    sendStatus(connected);
+    updateSendControls();
     try {
-      await invoke('Send', c);
+      try {
+        await invoke('Send', c, id);
+      } catch (err) {
+        if (target === generation && revision === connectionRevision) throw err;
+        previous('上次发送结果未确认，未重发。');
+        return;
+      }
       if (target !== generation) return;
+      if (revision !== connectionRevision) return previous('上次发送已完成。');
       remember(c);
       if (same(command(), c)) input.value = '';
       updateSize();
       input.focus();
     } finally {
       sending = false;
-      sendStatus(connected);
+      updateSendControls();
     }
   });
   on('sendText', 'keydown', (e) => {
     if (e.isComposing || !history.length || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
     e.preventDefault();
-    if (index === history.length) draft = { ...command(), rejectedInput };
+    if (index === history.length) draft = { ...command(), rejectedInput, editedOffline };
     index = Math.max(0, Math.min(history.length, index + (e.key === 'ArrowUp' ? -1 : 1)));
     fill(history[index] || draft);
   });

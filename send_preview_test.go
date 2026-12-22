@@ -73,6 +73,7 @@ func TestCRCPreviewMatchesWire(t *testing.T) {
 	if err := peer.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
+	id := term.Poll(0, 0, 0, false).ConnectionID
 	end := 12
 	for _, tc := range []struct {
 		data, mode, ending string
@@ -88,7 +89,7 @@ func TestCRCPreviewMatchesWire(t *testing.T) {
 			t.Fatal(p, err)
 		}
 		done := make(chan error, 1)
-		go func() { done <- term.SendCRC(tc.data, tc.mode, tc.ending, tc.crc) }()
+		go func() { done <- term.SendCRC(id, tc.data, tc.mode, tc.ending, tc.crc) }()
 		wire := make([]byte, p.Bytes)
 		if _, err := io.ReadFull(peer, wire); err != nil {
 			t.Fatal(err)
@@ -97,14 +98,14 @@ func TestCRCPreviewMatchesWire(t *testing.T) {
 			t.Fatal(wire, p, err)
 		}
 	}
-	if err := term.Send("🧪", "gbk", "lf"); err == nil {
+	if err := term.Send(id, "🧪", "gbk", "lf"); err == nil {
 		t.Fatal("unsupported character sent")
 	}
 	for _, bad := range []stream.CRC16Modbus{{}, {Order: "little", Start: 1}, {Order: "big", End: &end}} {
 		if _, err := term.PreviewSendCRC("x", "ascii", "raw", bad); err == nil {
 			t.Fatal("invalid preview")
 		}
-		if err := term.SendCRC("x", "ascii", "raw", bad); err == nil {
+		if err := term.SendCRC(id, "x", "ascii", "raw", bad); err == nil {
 			t.Fatal("invalid send")
 		}
 	}
@@ -113,5 +114,72 @@ func TestCRCPreviewMatchesWire(t *testing.T) {
 	}
 	if n, err := peer.Read(make([]byte, 1)); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatal(n, err)
+	}
+}
+
+type desktopSendLog struct {
+	net.Conn
+	frames []string
+}
+
+func (l *desktopSendLog) Write(b []byte) (int, error) {
+	l.frames = append(l.frames, fmt.Sprintf("% X", b))
+	return len(b), nil
+}
+
+func TestDesktopSendReplacedLink(t *testing.T) {
+	a, first := net.Pipe()
+	b, second := net.Pipe()
+	defer first.Close()
+	defer second.Close()
+	old, next := &desktopSendLog{Conn: a}, &desktopSendLog{Conn: b}
+	links := []*desktopSendLog{old, next}
+	term := &Terminal{core: engine.NewWithOpen(func(context.Context, transport.Config, func(transport.Status)) (transport.Link, error) {
+		l := links[0]
+		links = links[1:]
+		return l, nil
+	})}
+	defer term.core.Close()
+	open := func() uint64 {
+		t.Helper()
+		if err := term.Connect(transport.Config{Kind: "tcp-client", Address: "127.0.0.1:1234", ReconnectMS: 500}); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if id := term.Poll(0, 0, 0, false).ConnectionID; id != 0 {
+				return id
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("no connected session")
+		return 0
+	}
+	prev := open()
+	term.Disconnect()
+	current := open()
+	if current == prev {
+		t.Fatal("reused connection ID")
+	}
+	crc := stream.CRC16Modbus{Order: "little"}
+	plain := func(id uint64) error { return term.Send(id, "abc", "ascii", "lf") }
+	checked := func(id uint64) error { return term.SendCRC(id, "01 03 00 00 00 0A", "hex", "raw", crc) }
+	for _, id := range []uint64{prev, 0} {
+		firstErr, secondErr := plain(id), checked(id)
+		if firstErr == nil || secondErr == nil {
+			t.Errorf("accepted connection %d", id)
+		}
+	}
+	if len(old.frames) != 0 || len(next.frames) != 0 {
+		t.Fatal(old.frames, next.frames)
+	}
+	if err := plain(current); err != nil {
+		t.Fatal(err)
+	}
+	if err := checked(current); err != nil {
+		t.Fatal(err)
+	}
+	if len(next.frames) != 2 || next.frames[0] != "61 62 63 0A" || next.frames[1] != "01 03 00 00 00 0A C5 CD" {
+		t.Fatal(next.frames)
 	}
 }
