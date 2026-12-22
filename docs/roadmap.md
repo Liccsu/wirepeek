@@ -1251,3 +1251,19 @@ Go 1.27.3 的依赖校验、vet、定向竞态 10 轮、Node 411 项通过。全
 复跑用 `go test -race -count=10 -run '^Test(DesktopSignalsReplacedLink|SerialSignals)$' . ./internal/engine` 和 `node --test --test-name-pattern='desktop signal controls' scripts/ports.test.mjs`。本机 Go 1.27.3 依赖校验、vet、主包及引擎常规测试、定向竞态 10 轮、Node 413 项、Linux amd64 构建通过。使用内存管道和界面替身，未测真实电平、复位或原生窗口。
 
 截至北京时间 11:28，[主发送栏 CI](https://github.com/Liccsu/wirepeek/actions/runs/50963051960) 的 macOS 已通过，Windows 和 Linux 仍在执行。下一步核对三端结果，补本项全量 Go 与竞态、打包回读、MCP 回环、Python、八组边界和持续收流。
+
+### 2026-12-22　主通道停止录制前核对桌面显示的文件
+
+[主发送栏 CI](https://github.com/Liccsu/wirepeek/actions/runs/50963051960) 和[控制线 CI](https://github.com/Liccsu/wirepeek/actions/runs/50968253520) 三端通过。控制线修复另在本机补跑两种一分钟持续收流，每路接收 5,529,600 字节，丢弃 0，逐字节及 SHA-256 核对通过，时长模式完成 59 轮联合取样。控制线修复本机全量 Go 与竞态仅下述四项受限，打包、MCP 回环、Python 66 项和八组边界均通过。
+
+在 2935017b 先用内存管道与临时文件复现。桌面显示第一份录制时，直接调用控制端使用的引擎接口，停止第一份并启动第二份。未刷新就调用桌面停录接口，第二份只写入了 `before` 和 LF，随后收到的 `after` 和 LF 可以检索，却没有落盘。
+
+现在同一主引擎每次开录都分配独立编号。桌面从同一个录制器读取编号、状态和收尾进度。停止只作用于该编号，旧编号和零编号都被拒绝。换连接或断开不改变录制编号。正在导入、等待回执、收尾或轮询失败时禁用按钮，操作结束后须等新发起的轮询确认。旧停录错误不能覆盖换号或轮询中断后的提示。未改 MCP 协议、附加通道或录制格式。
+
+用 `go test -race -count=10 -run '^Test(DesktopStopReplacedRecording|RecordingGenerationDrain|RecordingGenerationLimit)$' . ./internal/engine` 复跑。改名保留旧文件后在原路径开录，拒绝旧请求，断开后用新编号停录，逐字节核对两份文件。慢写替身另测旧录制尚未排空时替换录制器。用 `node --test --test-name-pattern='primary RAW' scripts/captures.test.mjs` 检查迟到的轮询和回执、同号恢复、首次录制与收尾状态。
+
+本机 Go 1.27.3 依赖校验、vet、定向竞态 10 轮和 Node 418 项通过。全量常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，排除这四项后两套各九包通过。Linux amd64 打包回读核对程序和七个随包文件。Python 66 项、MCP 回环、证据包核验和八组边界通过。与控制线修复本机包收到的 6,485 字节逐字节一致，旧故障 100 轮零误判。
+
+本轮两种一分钟持续收流通过，每路收到 5,529,600 字节，零丢弃，RAW 逐字节及摘要一致，时长模式完成 59 轮联合取样。未验原生窗口、真实慢盘、串口、探针或目标板。
+
+下一步核对三端 CI，检查主通道录制能否误占另一份 RAW 尚未创建的 .wpidx 分界索引文件名，保留外部文件冲突时拒绝覆盖的规则。

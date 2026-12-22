@@ -255,7 +255,7 @@ func (t *Terminal) Record(ctx context.Context) (string, error) {
 	}
 	return path, t.core.StartRecording(path)
 }
-func (t *Terminal) StopRecording() { t.core.StopRecording() }
+func (t *Terminal) StopRecording(id uint64) error { return t.core.StopRecordingByID(id) }
 
 func (t *Terminal) onFileDrop(event *mygo.FileDropEvent) {
 	t.dropMu.Lock()

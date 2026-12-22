@@ -4364,3 +4364,136 @@ for (const lost of ['add', 'remove and add']) {
     assert.deepEqual(calls, [['Terminal.RemoveChannel',761], ['Terminal.AddChannel','tcp']]);
   });
 }
+
+async function primaryRecorder(t) {
+  const { createPoll } = await import('../frontend/poll.js');
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  initUI({ settings: { rules: [], highlights: [] }, revision: 1 });
+  $('status').parentElement = new Element();
+  $('kind').value = 'tcp-client';
+  const active = { active: true, path: 'a.raw', bytes: 5 };
+  const frame = {
+    status: { state: 'DISCONNECTED' }, recording: active, recordingId: 81, recordingFinished: false,
+    revision: 1, remote: { mcp: { mode: 'control' }, link: pollLink, policy: pollPolicy, reset: pollReset },
+  };
+  const gate = Promise.withResolvers(), actions = [];
+  t.mock.method(window.mygo, 'call', (method, ...args) => {
+    if (method === 'Terminal.Poll') {
+      if (!state.reply) throw Error('poll failed');
+      return state.reply;
+    }
+    actions.push([method, ...args]);
+    return gate.promise;
+  });
+  const state = { poll: createPoll(() => {}), reply: frame, frame, gate, actions };
+  return state;
+}
+
+test('primary RAW stop uses the displayed writer, discards stale polls and waits for a fresh status', async t => {
+  const state = await primaryRecorder(t);
+  const { frame, gate, actions, poll } = state;
+  const late = Promise.withResolvers();
+  await poll();
+  const stopping = $('record').click();
+  assert.deepEqual(actions, [['Terminal.StopRecording', 81]]);
+  await poll();
+  assert.equal($('record').disabled, true);
+  await $('record').click();
+  state.reply = late.promise;
+  const waiting = poll();
+  gate.resolve();
+  await stopping;
+  late.resolve(frame);
+  await waiting;
+  assert.equal($('record').disabled, true);
+  assert.equal(actions.length, 1);
+  state.reply = { ...frame, recordingId: 82, recording: { ...frame.recording, path: 'b.raw' } };
+  await poll();
+  assert.match($('recordState').textContent, /b\.raw/);
+  await $('record').click();
+  assert.deepEqual(actions[1], ['Terminal.StopRecording', 82]);
+});
+
+test('primary RAW disables actions on invalid status, poll failure, import and drain', async t => {
+  const state = await primaryRecorder(t);
+  const { frame, gate, actions, poll } = state;
+  gate.resolve();
+  const blocked = async () => {
+    await poll();
+    assert.equal($('record').disabled, true);
+    await $('record').events.click();
+    assert.deepEqual(actions, []);
+  };
+  for (const id of [undefined, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    frame.recordingId = id;
+    await blocked();
+  }
+  frame.recordingId = 91;
+  await poll();
+  assert.equal($('record').disabled, false);
+  state.reply = null;
+  await blocked();
+  state.reply = frame;
+  frame.recording.active = false;
+  frame.recordingFinished = false;
+  await blocked();
+  assert.match($('recordState').textContent, /收尾中/);
+  frame.recordingFinished = true;
+  frame.status.state = 'IMPORTING';
+  await blocked();
+  frame.status.state = 'DISCONNECTED';
+  await poll();
+  assert.match($('recordState').textContent, /已停止/);
+  await $('record').click();
+  assert.deepEqual(actions, [['Terminal.Record']]);
+});
+
+test('primary RAW ignores a late stop error after replacement', async t => {
+  const { frame, gate, poll } = await primaryRecorder(t);
+  await poll();
+  const stopping = $('record').click();
+  frame.recordingId++;
+  frame.recording.path = 'b.raw';
+  await poll();
+  $('noticeText').textContent = 'new notice';
+  gate.reject(Error('stale stop'));
+  await stopping;
+  assert.equal($('noticeText').textContent, 'new notice');
+  assert.match($('recordState').textContent, /b\.raw/);
+});
+
+test('primary RAW ignores a late stop error across a failed poll and same-writer recovery', async t => {
+  const state = await primaryRecorder(t);
+  const { frame, gate, poll, actions } = state;
+  await poll();
+  const stopping = $('record').click();
+  state.reply = null;
+  await poll();
+  state.reply = frame;
+  await poll();
+  assert.equal($('record').disabled, true);
+  await $('record').events.click();
+  assert.deepEqual(actions, [['Terminal.StopRecording', 81]]);
+  $('noticeText').textContent = 'recovered';
+  gate.reject(Error('old receipt'));
+  await stopping;
+  assert.equal($('noticeText').textContent, 'recovered');
+  assert.equal($('record').disabled, true);
+  await poll();
+  assert.equal($('record').disabled, false);
+});
+
+test('primary RAW permits a first recording after a valid empty poll', async t => {
+  const { frame, gate, poll, actions } = await primaryRecorder(t);
+  frame.recording = { active: false, path: '', bytes: 0 };
+  frame.recordingId = 0;
+  await poll();
+  const starting = $('record').click();
+  await poll();
+  assert.equal($('record').disabled, true);
+  await $('record').events.click();
+  assert.deepEqual(actions, [['Terminal.Record']]);
+  gate.resolve();
+  await starting;
+  assert.equal($('record').disabled, true);
+});

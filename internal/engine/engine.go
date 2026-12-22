@@ -52,9 +52,11 @@ type Frame struct {
 	highlights  []*regexp.Regexp
 }
 type View struct {
-	Frame     *Frame           `json:"frame"`
-	Status    transport.Status `json:"status"`
-	Recording Recording        `json:"recording"`
+	Frame             *Frame           `json:"frame"`
+	Status            transport.Status `json:"status"`
+	Recording         Recording        `json:"recording"`
+	RecordingID       uint64           `json:"recordingId"`
+	RecordingFinished bool             `json:"recordingFinished"`
 }
 type packet struct {
 	timed    bool
@@ -165,6 +167,7 @@ type Engine struct {
 	status          atomic.Pointer[transport.Status]
 	configured      atomic.Pointer[transport.Config]
 	record          atomic.Pointer[recorder]
+	lastRecordingID uint64 // protected by control
 	retiring        sync.WaitGroup
 	rx, tx, dropped atomic.Uint64
 	control         sync.Mutex
@@ -749,9 +752,9 @@ func (e *Engine) Update(version, cursor, epoch uint64, paused bool) View {
 		}
 		v.Frame = &frame
 	}
-	if r := e.record.Load(); r != nil {
-		v.Recording = r.status()
-	}
+	// The desktop must name the same writer whose status it displays.
+	rec := channelRecording(e.record.Load())
+	v.Recording, v.RecordingID, v.RecordingFinished = rec.Recording, rec.ID, rec.Finished
 	return v
 }
 
@@ -884,11 +887,17 @@ func (e *Engine) startRecording(create func() (*recorder, error)) (Recording, er
 		e.control.Unlock()
 		return Recording{}, fmt.Errorf("读取日志期间无法录制")
 	}
+	if e.lastRecordingID >= 1<<53-1 {
+		e.control.Unlock()
+		return Recording{}, errors.New("录制编号已用尽")
+	}
 	r, err := create()
 	if err != nil {
 		e.control.Unlock()
 		return Recording{}, err
 	}
+	e.lastRecordingID++
+	r.channelRecordID = e.lastRecordingID
 	prev := e.record.Swap(r)
 	if prev != nil {
 		e.retiring.Add(1)
@@ -902,6 +911,18 @@ func (e *Engine) startRecording(create func() (*recorder, error)) (Recording, er
 	}
 	return r.status(), nil
 }
+
+// StopRecordingByID retains the displayed writer across a concurrent swap.
+// A recording can span multiple connections, including a disconnect.
+func (e *Engine) StopRecordingByID(id uint64) error {
+	r := e.record.Load()
+	if r == nil || id == 0 || id != r.channelRecordID {
+		return errors.New("录制已变化，请重新核对当前录制")
+	}
+	r.close()
+	return nil
+}
+
 func (e *Engine) StopRecording() Recording {
 	// Draining the old recorder must not hold the session-control lock.
 	// close is idempotent and the recorder pointer remains valid after a swap.
