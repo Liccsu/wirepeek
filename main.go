@@ -185,6 +185,7 @@ func (t *Terminal) Reconnect(id uint64, enabled bool) error {
 }
 func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame {
 	f := DesktopFrame{View: t.core.Update(version, cursor, epoch, paused), Revision: t.revision.Load()}
+	f.SourceID = f.Status.SourceID
 	f.SessionID, f.ConnectionID = f.Status.SessionID, f.Status.ConnectionID
 	f.LiveReconnect = t.core.LiveReconnect(f.ConnectionID)
 	if t.desktop != nil {
@@ -200,8 +201,8 @@ func (t *Terminal) Send(connectionID uint64, text, mode, ending string) error {
 func (t *Terminal) Signals(connectionID uint64, dtr, rts bool) error {
 	return t.core.SetSignalsOnConnection(connectionID, dtr, rts)
 }
-func (t *Terminal) Clear(sessionID, connectionID uint64, at string) error {
-	return t.core.ClearForPoll(sessionID, connectionID, at)
+func (t *Terminal) Clear(sessionID, connectionID, sourceID uint64) error {
+	return t.core.ClearForPoll(sessionID, connectionID, sourceID)
 }
 func (t *Terminal) Search(q engine.Query) (engine.Page, error) { return t.core.Search(q) }
 

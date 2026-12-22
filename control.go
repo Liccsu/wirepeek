@@ -14,6 +14,7 @@ import (
 )
 
 type DesktopFrame struct {
+	SourceID      uint64 `json:"sourceId"`
 	LiveReconnect *bool  `json:"liveReconnect,omitempty"`
 	SessionID     uint64 `json:"sessionId"`
 	ConnectionID  uint64 `json:"connectionId"`
@@ -194,8 +195,8 @@ func (t *Terminal) ViewApplied(id uint64, state harness.ViewState, message strin
 	d.finishView(state, err)
 }
 
-func (t *Terminal) LinkConfig(sessionID, connectionID uint64, at string) *transport.Config {
-	return t.core.ConfigurationForPoll(sessionID, connectionID, at)
+func (t *Terminal) LinkConfig(sessionID, connectionID, sourceID uint64) *transport.Config {
+	return t.core.ConfigurationForPoll(sessionID, connectionID, sourceID)
 }
 
 type MCPConfig struct {

@@ -211,7 +211,7 @@ func NewTimed() *Engine { return newEngine(transport.Open, true) }
 
 func newEngine(open transport.OpenFunc, timed bool) *Engine {
 	e := &Engine{timed: timed, input: make(chan packet, 256), done: make(chan struct{}), open: open}
-	e.status.Store(&transport.Status{State: "DISCONNECTED"})
+	e.status.Store(&transport.Status{SourceID: 1, State: "DISCONNECTED"})
 	e.frame.Store(&Frame{Lines: []stream.Line{}, Captures: []CaptureSummary{}})
 	go e.process()
 	return e
@@ -258,6 +258,12 @@ func (e *Engine) updateStatus(s transport.Status, expected uint64) bool {
 			next.SessionID = 0
 		} else if expected != 0 || next.SessionID == 0 {
 			next.SessionID = prev.SessionID
+		}
+		// Publish the source and status together. Neither wall time nor the
+		// pair of zero IDs distinguishes successive completed imports.
+		next.SourceID = prev.SourceID
+		if next.SessionID != prev.SessionID || next.ConnectionID != prev.ConnectionID || next.State != prev.State {
+			next.SourceID++
 		}
 		next.At = now.Format(time.RFC3339Nano)
 		if e.status.CompareAndSwap(prev, &next) {
@@ -322,22 +328,22 @@ func (e *Engine) startLocked(c transport.Config, releasedAt int64) error {
 	e.sessionDone = make(chan struct{})
 	// A manual connect starts a new session: drop the previous link's error
 	// instead of carrying it into the status bar.
-	e.status.Store(&transport.Status{SessionID: id, State: "CONNECTING", ReleasedAtMS: releasedAt, Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
+	e.status.Store(&transport.Status{SourceID: e.status.Load().SourceID + 1, SessionID: id, State: "CONNECTING", ReleasedAtMS: releasedAt, Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
 	go e.session(ctx, c, id, e.sessionDone)
 	return nil
 }
 
 // ConfigurationForPoll keeps an intervening manual open from pairing a new
 // configuration with the old status. During automatic retries the connection
-// can change within one session. For idle states both IDs are zero, so also
-// compare the status timestamp there. Live diagnostics may refresh At.
-func (e *Engine) ConfigurationForPoll(sessionID, connectionID uint64, at string) *transport.Config {
+// can change within one session. Idle states retain the source ID even
+// when the session and connection IDs have both returned to zero.
+func (e *Engine) ConfigurationForPoll(sessionID, connectionID, sourceID uint64) *transport.Config {
 	e.control.Lock()
 	defer e.control.Unlock()
 	e.linkMu.Lock()
 	defer e.linkMu.Unlock()
 	s := e.status.Load()
-	if s.SessionID != sessionID || s.ConnectionID != connectionID || (sessionID == 0 && s.At != at) {
+	if s.SessionID != sessionID || s.ConnectionID != connectionID || s.SourceID != sourceID {
 		return nil
 	}
 	c, _ := e.Configuration()
@@ -903,11 +909,11 @@ func (e *Engine) Clear() error { return e.command(clearHistory) }
 
 // ClearForPoll checks the target inside the ordered command. A reconnect
 // can replace a peer even while the caller holds the manual control lock.
-func (e *Engine) ClearForPoll(sessionID, connectionID uint64, at string) error {
+func (e *Engine) ClearForPoll(sessionID, connectionID, sourceID uint64) error {
 	var stale bool
 	err := e.command(func(w *worker) {
 		s := e.status.Load()
-		if s.SessionID != sessionID || s.ConnectionID != connectionID || (connectionID == 0 && s.State != "IMPORTING" && s.At != at) {
+		if s.SessionID != sessionID || s.ConnectionID != connectionID || s.SourceID != sourceID {
 			stale = true
 			return
 		}

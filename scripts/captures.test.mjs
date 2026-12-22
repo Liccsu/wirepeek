@@ -4501,7 +4501,7 @@ test('primary RAW permits a first recording after a valid empty poll', async t =
 test('desktop clear guards recovered, paused and replaced targets against delayed receipts', async t => {
   const { syncClearTarget } = await import('../frontend/terminal.js');
   resume();
-  const target = { sessionId: 31, connectionId: 47, status: { at: 'first' } };
+  const target = { sessionId: 31, connectionId: 47, sourceId: 88, status: { at: 'first' } };
   const gate = Promise.withResolvers(), seen = [];
   t.mock.method(window.mygo, 'call', (method, ...args) => {
     seen.push([method, ...args]);
@@ -4513,7 +4513,7 @@ test('desktop clear guards recovered, paused and replaced targets against delaye
   assert.equal($('clear').disabled, true);
   syncClearTarget(target);
   await $('clear').events.click();
-  assert.deepEqual(seen, [['Terminal.Clear', 31, 47, 'first']]);
+  assert.deepEqual(seen, [['Terminal.Clear', 31, 47, 88]]);
   await $('pause').click();
   syncClearTarget({ ...target, connectionId: 48 });
   assert.equal($('clear').disabled, true);
@@ -4530,7 +4530,7 @@ test('desktop clear guards recovered, paused and replaced targets against delaye
 
 test('desktop clear keeps post-clear rows and new bookmarks while retiring untouched old marks', async t => {
   const { syncClearTarget, resetView } = await import('../frontend/terminal.js');
-  const target = { sessionId: 1, connectionId: 1, status: { at: 'now' } };
+  const target = { sessionId: 1, connectionId: 1, sourceId: 11, status: { at: 'now' } };
   let gate;
   t.mock.method(window.mygo, 'call', () => gate.promise);
   const frame = id => ({
@@ -4561,5 +4561,29 @@ test('desktop clear keeps post-clear rows and new bookmarks while retiring untou
     assert.equal($('rows').childElementCount, 1);
   }
   resetView();
+  syncClearTarget();
+});
+
+test('desktop clear distinguishes idle imports with identical timestamps', async t => {
+  const { syncClearTarget } = await import('../frontend/terminal.js');
+  resume();
+  const target = { sessionId: 0, connectionId: 0, status: { at: 'same' } };
+  const gate = Promise.withResolvers(), seen = [];
+  t.mock.method(window.mygo, 'call', (method, ...args) => {
+    seen.push([method, ...args]);
+    return gate.promise;
+  });
+  syncClearTarget(target);
+  assert.equal($('clear').disabled, true);
+  syncClearTarget({ ...target, sourceId: 5 });
+  const old = $('clear').click();
+  syncClearTarget({ ...target, sourceId: 7 });
+  assert.equal($('clear').disabled, false);
+  $('filter').value = 'second import';
+  gate.resolve();
+  await old;
+  assert.equal($('filter').value, 'second import');
+  await $('clear').click();
+  assert.deepEqual(seen, [['Terminal.Clear', 0, 0, 5], ['Terminal.Clear', 0, 0, 7]]);
   syncClearTarget();
 });
