@@ -76,6 +76,18 @@ UTF8_PENDING = re.compile(
 )
 
 
+# stream.display replaces each malformed UTF-8 byte separately. Python's
+# "replace" can collapse an incomplete sequence into one replacement.
+DISPLAY_CHARS = {code: "·" for code in range(32) if code != 9}
+DISPLAY_CHARS[127] = "·"
+DISPLAY_CHARS.update(dict.fromkeys(range(0xdc80, 0xdd00), "�"))
+
+
+def display_text(frame):
+    content = frame.removesuffix(b"\n").removesuffix(b"\r")
+    return content.decode("utf-8", "surrogateescape").translate(DISPLAY_CHARS)
+
+
 def check_window(recording, lines):
     # The fixed harness starts recording before its sole connection. Line
     # IDs count from one, including frames before the capture window.
@@ -98,7 +110,9 @@ def check_window(recording, lines):
             require(line.get("continued") is continued)
             value = line.get("hex")
             require(type(value) is str and len(value) == 2 * (end - start))
-            require(value.isascii() and value.lower() == recording[start:end].hex())
+            frame = recording[start:end]
+            require(value.isascii() and value.lower() == frame.hex())
+            require(line.get("text") == display_text(frame))
         start = end
 
 
@@ -140,6 +154,8 @@ def check_snapshot(raw, run, recording):
             require(type(fault[key]) is int and 0 <= fault[key] < 2**63)
     metadata = fault.get("metadata")
     require(type(metadata) is dict and metadata.get("transport") == "tcp-client")
+    # The fixed harness connects with the default UTF-8 receive codec.
+    require(metadata.get("receive_encoding", "") in ("", "utf-8"))
     require(metadata.get("trigger_prefix_missing", "false") == "false")
     lines = fault.get("lines")
     require(type(lines) is list and len(lines) == run["lines"] == before + 1 + after)
