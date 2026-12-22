@@ -148,6 +148,26 @@ export function updateEmpty() {
     text('emptyText', description);
   }
 }
+let clearTarget;
+const pendingClears = new Set();
+export function syncClearTarget(frame, request) {
+  const { sessionId, connectionId, status } = frame || {};
+  if (!Number.isSafeInteger(sessionId) || sessionId < 0 ||
+      !Number.isSafeInteger(connectionId) || connectionId < 0 || typeof status?.at !== 'string') {
+    clearTarget = undefined;
+  } else {
+    // Listeners may accept a peer and return to listening between polls.
+    // File progress changes At without changing the import session.
+    const key = sessionId + '/' + connectionId + '/' +
+      (connectionId || status.state === 'IMPORTING' ? '' : status.at);
+    if (key !== clearTarget?.key) {
+      // A paused or invalidated request can leave rows from the old target on screen.
+      const skipped = request && (request.generation !== generation || request.args[3]);
+      clearTarget = paused || skipped ? undefined : { sessionId, connectionId, at: status.at, key };
+    }
+  }
+  $('clear').disabled = !clearTarget || pendingClears.has(clearTarget.key);
+}
 export function updateFrame(f, request) {
   if (request.generation !== generation) return;
   version = f.version;
@@ -303,11 +323,14 @@ export function resume() {
   press('follow', true);
   $('reviewBar').hidden = true;
 }
-export function resetView() {
+function resetBookmarks() {
   if ($('bookmarkDialog').open) $('bookmarkDialog').close();
   bookmarks.clear();
   bookmarkRequest++;
   renderBookmarks();
+}
+export function resetView() {
+  resetBookmarks();
   resume();
   lines = [];
   partial = partialHex = '';
@@ -699,6 +722,7 @@ async function findSample(line) {
 }
 
 export function initTerminal() {
+  syncClearTarget();
   initRawSearch();
   click('livePlot', () => {
     if (paused) plotPage();
@@ -729,9 +753,24 @@ export function initTerminal() {
   click('follow', togglePause);
   click('resume', resume);
   click('clear', async () => {
+    const target = clearTarget;
+    if (!target || pendingClears.has(target.key)) return;
     viewChanged();
-    await call('Clear');
-    resetView();
+    const revision = viewRevision, displayedEpoch = epoch, marks = bookmarkRequest;
+    pendingClears.add(target.key);
+    $('clear').disabled = true;
+    try {
+      await call('Clear', target.sessionId, target.connectionId, target.at);
+      if (target !== clearTarget || revision !== viewRevision || marks !== bookmarkRequest) return;
+      // A poll may have already rendered rows received after the clear.
+      if (displayedEpoch === epoch) resetView();
+      else resetBookmarks();
+    } catch (err) {
+      if (target === clearTarget) throw err;
+    } finally {
+      pendingClears.delete(target.key);
+      if (target.key === clearTarget?.key) $('clear').disabled = false;
+    }
   });
   click('ascii', () => format('ascii'));
   click('hex', () => format('hex'));

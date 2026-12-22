@@ -200,7 +200,9 @@ func (t *Terminal) Send(connectionID uint64, text, mode, ending string) error {
 func (t *Terminal) Signals(connectionID uint64, dtr, rts bool) error {
 	return t.core.SetSignalsOnConnection(connectionID, dtr, rts)
 }
-func (t *Terminal) Clear() error                               { return t.core.Clear() }
+func (t *Terminal) Clear(sessionID, connectionID uint64, at string) error {
+	return t.core.ClearForPoll(sessionID, connectionID, at)
+}
 func (t *Terminal) Search(q engine.Query) (engine.Page, error) { return t.core.Search(q) }
 
 // desktopCapture adds optional device hints only to the detail view.
