@@ -1763,3 +1763,74 @@ test('desktop reconnect waits for a fresh poll before saving after same-link rec
     window.mygo.call = original;
   }
 });
+
+test('desktop profile retries both replacements and policy updates when LinkConfig no longer matches Poll', async () => {
+  globalThis.ResizeObserver = class { observe() {} };
+  const { get } = mock;
+  const { createPoll } = await import('../frontend/poll.js');
+  const { initSend } = await import('../frontend/send.js');
+  initSend();
+  await timerDraft();
+  const a = { ...defaultTimes, kind: 'tcp-client', address: '127.0.0.1:7100', reconnect: false };
+  const b = { ...a, address: '127.0.0.1:8100', reconnect: true, reconnectMs: 4000 };
+  const remote = { mcp: { mode: 'control' }, link: 101, policy: 0, reset: 0 };
+  const frame = (config, id) => ({
+    status: { state: 'CONNECTED', endpoint: config.address, error: '', at: new Date().toISOString() },
+    recording: { active: false, path: '' }, revision: 0, remote: { ...remote },
+    connectionId: id, sessionId: id + 10, liveReconnect: config.reconnect,
+  });
+  const original = window.mygo.call, timeout = globalThis.setTimeout;
+  let current = frame(a, 101), config = a, requests = [];
+  window.mygo.call = (method, ...args) => {
+    if (method === 'Terminal.Startup') return { revision: 0, settings: { profiles: [], highlights: [] } };
+    if (method === 'Terminal.Poll') return current;
+    if (method === 'Terminal.LinkConfig') {
+      requests.push(args);
+      return config;
+    }
+    return original(method, ...args);
+  };
+  get('empty').hidden = true;
+  globalThis.setTimeout = () => {};
+  try {
+    const poll = createPoll(() => {});
+    await poll();
+    for (const change of ['policy', 'link']) {
+      remote[change]++;
+      current = frame(a, 101);
+      const stale = Promise.withResolvers();
+      config = stale.promise;
+      requests = [];
+      const pending = poll();
+      await new Promise(setImmediate);
+      stale.resolve(null);
+      await pending;
+      assert.equal(get('saveProfile').disabled, true);
+      await get('saveProfile').events.click();
+      assert.equal(get('profileDialog').open, false);
+      assert.deepEqual(requests, [[111, 101, current.status.at]]);
+      config = a;
+      await poll();
+      assert.equal(requests.length, 2);
+      assert.equal(get('saveProfile').disabled, false);
+      assert.equal(get('reconnect').checked, false);
+    }
+    // The engine has opened B but the MCP link notification is still pending.
+    // A policy notification for A may already be visible, or neither counter
+    // may have changed. Neither case can reuse A's form or its timers.
+    for (const [configForSession, id] of [[b, 102], [a, 103]]) {
+      if (id === 102) remote.policy++;
+      current = frame(configForSession, id);
+      config = configForSession;
+      await poll();
+      assert.equal(get('activeEndpoint').textContent, config.address);
+      const saved = await saveOnline();
+      assert.equal(saved.address, config.address);
+      assert.equal(saved.reconnect, config.reconnect);
+      assert.equal(saved.reconnectMs, config.reconnectMs);
+    }
+  } finally {
+    globalThis.setTimeout = timeout;
+    window.mygo.call = original;
+  }
+});

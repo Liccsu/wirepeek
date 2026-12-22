@@ -327,6 +327,23 @@ func (e *Engine) startLocked(c transport.Config, releasedAt int64) error {
 	return nil
 }
 
+// ConfigurationForPoll keeps an intervening manual open from pairing a new
+// configuration with the old status. During automatic retries the connection
+// can change within one session. For idle states both IDs are zero, so also
+// compare the status timestamp there. Live diagnostics may refresh At.
+func (e *Engine) ConfigurationForPoll(sessionID, connectionID uint64, at string) *transport.Config {
+	e.control.Lock()
+	defer e.control.Unlock()
+	e.linkMu.Lock()
+	defer e.linkMu.Unlock()
+	s := e.status.Load()
+	if s.SessionID != sessionID || s.ConnectionID != connectionID || (sessionID == 0 && s.At != at) {
+		return nil
+	}
+	c, _ := e.Configuration()
+	return &c
+}
+
 // Configuration returns the last requested link, even after a failed dial.
 // Poll reports the actual state independently.
 func (e *Engine) Configuration() (transport.Config, bool) {

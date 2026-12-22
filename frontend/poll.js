@@ -28,7 +28,7 @@ export function createPoll(throughput) {
   let handled;
   return async function poll() {
     const request = pollRequest(), policyRevision = reconnectPoll();
-    let delay = 100, command;
+    let delay = 100, command, stale;
     try {
       const result = await call('Poll', ...request.args);
       const { status, recording, frame, revision, remote, connectionId, sessionId } = result;
@@ -36,7 +36,11 @@ export function createPoll(throughput) {
       handled = remote.command?.id;
       const guard = command && Object.keys(command.request).length ? watchView() : null;
       await syncSettings(revision, guard);
-      const changed = await syncRemote(remote, guard, policyRevision);
+      const changed = await syncRemote(remote, guard, policyRevision, result);
+      if (changed === null) {
+        stale = true;
+        throw Error('连接已变化，正在重新同步。');
+      }
       const conflict = guard?.check();
       connectionStatus(status, recording, changed, connectionId, sessionId, result.liveReconnect, policyRevision);
       sendStatus(status.state === 'CONNECTED', connectionId);
@@ -61,10 +65,15 @@ export function createPoll(throughput) {
         await applyCommand(command, Error('桌面同步失败。')).catch(() => {});
       }
       sendStatus(false, 0);
-      text('status', 'IPC ERROR');
-      $('status').parentElement.dataset.state = 'DISCONNECTED';
-      report(err);
-      delay = 1000;
+      if (stale) {
+        $('saveProfile').disabled = true;
+        text('status', '正在同步');
+      } else {
+        text('status', 'IPC ERROR');
+        $('status').parentElement.dataset.state = 'DISCONNECTED';
+        report(err);
+        delay = 1000;
+      }
     }
     setTimeout(poll, delay);
   };

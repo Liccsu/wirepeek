@@ -10,7 +10,8 @@ const modes = { off: '未共享', 'read-only': '只读', control: '完全控制'
 let current,
   command,
   switching = false;
-let link = 0,
+let session = 0,
+  link = 0,
   policy = 0,
   reset = 0;
 
@@ -95,12 +96,19 @@ export function initMCP() {
 
 // Only touch the connection form after a remote operation. Polling must not
 // overwrite a port or address the user is editing while disconnected.
-export async function syncRemote(remote, guard, revision = reconnectPoll()) {
+export async function syncRemote(remote, guard, revision = reconnectPoll(), frame) {
   if (!switching) status(remote.mcp);
-  const changed = remote.link !== link;
-  if (changed) closeLivePlot();
+  // Open publishes the new session before the MCP link notification. Even
+  // without a changed revision, a live replacement needs the entire form.
+  // Ignore imports and preserve offline drafts on a local open.
+  const next = frame?.status.source ? 0 : frame?.sessionId || 0;
+  const changed = remote.link !== link || (session !== 0 && next !== 0 && session !== next);
   if (changed || remote.policy !== policy) {
-    const config = await call('LinkConfig');
+    const config = await call('LinkConfig', frame?.sessionId, frame?.connectionId, frame?.status.at);
+    // A replacement can happen after Poll. Leave both counters untouched so
+    // the next poll retries even if the remote revisions have not advanced.
+    if (config === null) return null;
+    if (changed) closeLivePlot();
     guard?.check();
     if (config.kind) {
       if (changed) applyConfig(config);
@@ -120,6 +128,7 @@ export async function syncRemote(remote, guard, revision = reconnectPoll()) {
     resetView();
     guard?.rebase();
   }
+  session = next;
   return changed;
 }
 
