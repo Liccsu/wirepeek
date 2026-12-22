@@ -136,7 +136,7 @@ func safeLabel(s string, limit int) bool {
 }
 
 func validTimelineLine(l stream.Line, enc string, gapAfter bool) bool {
-	if l.ID == 0 || l.ID > safeInt || l.Trigger > safeInt || l.Gap > safeInt || len(l.Session) > 4096 || len(l.Hex) == 0 || len(l.Hex) > stream.MaxLineBytes*2 {
+	if l.ID == 0 || l.ID > safeInt || l.Trigger > l.ID || l.Gap > safeInt || len(l.Session) > 4096 || len(l.Hex) == 0 || len(l.Hex) > stream.MaxLineBytes*2 {
 		return false
 	}
 	if !l.HasDelta && l.DeltaMS != 0 || l.HasDelta && (l.Time == "" || l.Gap != 0 || l.Session != "") {
@@ -228,6 +228,7 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 			}
 		}
 		budget := 256 << 10
+		var lastTrigger uint64
 		for j, l := range c.Lines {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -236,6 +237,15 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 			gapAfter := j+1 == len(c.Lines) && endGap != 0 || j+1 < len(c.Lines) && c.Lines[j+1].Gap != 0
 			if budget < 0 || j > 0 && l.ID != c.Lines[j-1].ID+1 || !validTimelineLine(l, encodings[i], gapAfter) {
 				return errTimelineFile
+			}
+			// Each row can consume at most one capture ID. A zero
+			// marker consumes none, even at a session or loss boundary.
+			if l.Trigger != 0 {
+				if lastTrigger == 0 && l.Trigger > c.Lines[0].ID ||
+					lastTrigger != 0 && l.Trigger != lastTrigger+1 {
+					return errTimelineFile
+				}
+				lastTrigger = l.Trigger
 			}
 			gaps[i] += l.Gap
 			at := c.Received[j]
@@ -311,8 +321,18 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 		!p.Continued || p.ID+1 != tr.Line.ID || !validTimelineLine(*p, encodings[lane], false)) {
 		return errTimelineFile
 	}
+	if p := tr.Previous; p != nil {
+		if p.Trigger != 0 && p.Trigger+1 != tr.Line.Trigger ||
+			p.Trigger == 0 && tr.Line.Trigger == tr.Line.ID {
+			return errTimelineFile
+		}
+	}
 	found := false
+	var firstTrigger uint64
 	for j, l := range lanes[lane].Lines {
+		if firstTrigger == 0 {
+			firstTrigger = l.Trigger
+		}
 		if l.Trigger == tr.Line.Trigger && l.ID != tr.Line.ID {
 			return errTimelineFile
 		}
@@ -335,6 +355,12 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 	// The trigger and its predecessor are also saved independently.
 	// Only rows preceding the sample contribute an additional gap.
 	if !found {
+		// Only unobserved rows between the old trigger and the sample
+		// can account for skipped IDs before the first visible trigger.
+		if firstTrigger != 0 && (firstTrigger <= tr.Line.Trigger ||
+			firstTrigger-tr.Line.Trigger > tail[0].ID-tr.Line.ID) {
+			return errTimelineFile
+		}
 		gaps[lane] += tr.Line.Gap
 	}
 	if p := tr.Previous; p != nil && (len(tail) == 0 || p.ID < tail[0].ID) {
