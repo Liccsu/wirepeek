@@ -37,7 +37,16 @@ type CaptureIndex struct {
 	Suppressed   uint64           `json:"suppressed"`
 	DroppedBytes uint64           `json:"droppedBytes"`
 }
+
+// ClearBoundary identifies the first frame after a successful buffer reset
+// and the last line that preceded it. Highlights also change Epoch.
+type ClearBoundary struct {
+	Version uint64 `json:"version"`
+	Through uint64 `json:"through"`
+}
+
 type Frame struct {
+	Cleared     ClearBoundary    `json:"cleared"`
 	LastID      uint64           `json:"lastId"` // Monotonic even when paused updates omit the tail.
 	Version     uint64           `json:"version"`
 	Epoch       uint64           `json:"epoch"`
@@ -80,6 +89,7 @@ type worker struct {
 	framer              stream.Framer
 	detector            *stream.Detector
 	seq, version, epoch uint64
+	cleared             ClearBoundary
 	generation          uint64
 	nextGap             uint64
 	reset               uint64
@@ -112,6 +122,7 @@ func (w *worker) bufferSpan() (int, int64) {
 }
 
 func (w *worker) clearBuffer() {
+	w.cleared = ClearBoundary{Version: w.version + 1, Through: w.seq}
 	w.linkEnd = ""
 	w.ring = newLogRing()
 	w.ordered = 0
@@ -909,7 +920,8 @@ func (e *Engine) Clear() error { return e.command(clearHistory) }
 
 // ClearForPoll checks the target inside the ordered command. A reconnect
 // can replace a peer even while the caller holds the manual control lock.
-func (e *Engine) ClearForPoll(sessionID, connectionID, sourceID uint64) error {
+func (e *Engine) ClearForPoll(sessionID, connectionID, sourceID uint64) (ClearBoundary, error) {
+	var cleared ClearBoundary
 	var stale bool
 	err := e.command(func(w *worker) {
 		s := e.status.Load()
@@ -918,11 +930,12 @@ func (e *Engine) ClearForPoll(sessionID, connectionID, sourceID uint64) error {
 			return
 		}
 		clearHistory(w)
+		cleared = w.cleared
 	})
 	if stale {
-		return errors.New("日志来源已变化，请核对当前日志后再清屏")
+		return ClearBoundary{}, errors.New("日志来源已变化，请核对当前日志后再清屏")
 	}
-	return err
+	return cleared, err
 }
 
 func (e *Engine) History(before uint64) ([]stream.Line, error) {
@@ -1083,7 +1096,7 @@ func (e *Engine) process() {
 		}
 		spanLines, spanMS := w.bufferSpan()
 		e.frame.Store(&Frame{
-			Version: w.version, Epoch: w.epoch, LastID: w.seq, FirstID: firstID, Lines: lines, highlights: w.highlights,
+			Cleared: w.cleared, Version: w.version, Epoch: w.epoch, LastID: w.seq, FirstID: firstID, Lines: lines, highlights: w.highlights,
 			Partial: partial, PartialHex: w.framer.PreviewHex(), PartialRule: rule,
 			Stats: Stats{RX: e.rx.Load(), TX: e.tx.Load(), DroppedBytes: e.dropped.Load(),
 				Evicted: w.ring.Evicted, Lines: w.ring.Len(), Memory: w.ring.Bytes(), Suppressed: w.detector.Suppressed,

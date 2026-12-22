@@ -168,6 +168,8 @@ export function syncClearTarget(frame, request) {
 }
 export function updateFrame(f, request) {
   if (request.generation !== generation) return;
+  if (f.version < clearVersion) return; // A pre-clear poll may arrive after the receipt.
+  retireBookmarks(f.cleared);
   version = f.version;
   latestLine = f.lastId;
   if (paused) updatePausedLines();
@@ -330,6 +332,9 @@ function resetBookmarks() {
 export function resetView() {
   resetBookmarks();
   resume();
+  resetRows();
+}
+function resetRows() {
   lines = [];
   partial = partialHex = '';
   draw([]);
@@ -605,7 +610,21 @@ function inspectMatch(e) {
 }
 
 const bookmarks = new Set();
-let bookmarkRequest = 0;
+let bookmarkRequest = 0, clearVersion = 0;
+// Poll and Clear can arrive in either order. Apply each boundary only once:
+// a retained snapshot can be bookmarked again, even at the same line ID.
+function retireBookmarks(cleared) {
+  if (!cleared || !Number.isSafeInteger(cleared.version) || cleared.version <= clearVersion ||
+      !Number.isSafeInteger(cleared.through) || cleared.through < 0) return;
+  clearVersion = cleared.version;
+  const before = bookmarks.size;
+  for (const id of bookmarks) {
+    if (id > cleared.through) continue;
+    bookmarks.delete(id);
+    $('rows').querySelector(`[data-line="${id}"]`)?.classList.remove('bookmarked');
+  }
+  if (before !== bookmarks.size) renderBookmarks();
+}
 function markLine(id, remove) {
   if (!Number.isSafeInteger(id) || id < 1) return '行号超出有效范围，无法添加书签。';
   if (remove) bookmarks.delete(id);
@@ -641,7 +660,7 @@ async function jumpBookmark(id) {
   viewChanged();
   const dialog = $('bookmarkDialog');
   const request = ++bookmarkRequest, serial = sequence;
-  const current = () => dialog.open && request === bookmarkRequest && serial === sequence;
+  const current = () => dialog.open && bookmarks.has(id) && request === bookmarkRequest && serial === sequence;
   const index = snapshot?.lines.findIndex(line => line.id === id) ?? -1;
   if (index >= 0) {
     snapshotPage = capturePageIndex(snapshot, index);
@@ -758,9 +777,21 @@ export function initTerminal() {
     pendingClears.add(target.key);
     $('clear').disabled = true;
     try {
-      await call('Clear', target.sessionId, target.connectionId, target.sourceId);
-      if (target !== clearTarget || revision !== viewRevision || marks !== bookmarkRequest) return;
-      // A poll may have already rendered rows received after the clear.
+      const cleared = await call('Clear', target.sessionId, target.connectionId, target.sourceId);
+      if (target !== clearTarget) return;
+      retireBookmarks(cleared);
+      if (cleared) {
+        if (cleared.version !== clearVersion || (!paused && version >= clearVersion)) return;
+        // Keep newer searches and pauses. Format changes still leave obsolete
+        // live rows available to re-bookmark until the next poll.
+        if (revision === viewRevision) resume();
+        else if (paused) return;
+        else suspendPaging();
+        resetRows();
+        return;
+      }
+      // Older desktops returned no boundary. Preserve their view guards.
+      if (revision !== viewRevision || marks !== bookmarkRequest) return;
       if (displayedEpoch === epoch) resetView();
       else resetBookmarks();
     } catch (err) {

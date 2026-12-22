@@ -51,7 +51,7 @@ func TestDesktopClearReplaced(t *testing.T) {
 	if len(h) != 2 || err != nil || c.Reason != "" || mark.PartialBytes != 7 {
 		t.Fatal(h, err, c.Reason, mark)
 	}
-	if err := app.Clear(old.SessionID, old.ConnectionID, old.SourceID); err == nil {
+	if _, err := app.Clear(old.SessionID, old.ConnectionID, old.SourceID); err == nil {
 		t.Fatal("accepted a stale clear request")
 	}
 	next, _ := app.core.Mark()
@@ -78,8 +78,23 @@ func TestDesktopClearReplaced(t *testing.T) {
 	if cur.SessionID == old.SessionID || cur.ConnectionID == old.ConnectionID || cur.Status.State != "CONNECTED" || readErr != nil || string(raw) != start+end || rec.Dropped != 0 || rec.Error != "" {
 		t.Fatal(old, cur, readErr, string(raw), rec)
 	}
-	if err := app.Clear(cur.SessionID, cur.ConnectionID, cur.SourceID); err != nil {
+	cleared, err := app.Clear(cur.SessionID, cur.ConnectionID, cur.SourceID)
+	if err != nil || cleared.Through != next.Line+1 || cleared.Version <= cur.Frame.Version {
+		t.Fatal(cleared, err)
+	}
+	paused := app.Poll(0, 0, 0, true).Frame
+	if paused.Cleared != cleared || paused.LastID != cleared.Through {
+		t.Fatal(paused)
+	}
+	if err := app.core.Highlights([]string{"ok"}); err != nil {
 		t.Fatal(err)
+	}
+	if highlighted := app.Poll(0, 0, 0, false).Frame; highlighted.Cleared != cleared || highlighted.Epoch <= paused.Epoch {
+		t.Fatal(highlighted)
+	}
+	again, err := app.Clear(cur.SessionID, cur.ConnectionID, cur.SourceID)
+	if err != nil || again.Through != cleared.Through || again.Version <= cleared.Version {
+		t.Fatal(again, err)
 	}
 	if h, err := app.core.History(0); err != nil || len(h) != 0 {
 		t.Fatal(h, err)
@@ -93,7 +108,7 @@ func TestDesktopClearIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	idle := app.Poll(0, 0, 0, false)
-	if err := app.Clear(0, 0, idle.SourceID); err != nil {
+	if _, err := app.Clear(0, 0, idle.SourceID); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.OpenExample(); err != nil {
@@ -108,13 +123,13 @@ func TestDesktopClearIdle(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		f = app.Poll(0, 0, 0, false)
 	}
-	if app.Clear(0, 0, idle.SourceID) == nil {
+	if _, err := app.Clear(0, 0, idle.SourceID); err == nil {
 		t.Fatal("cleared a newer import")
 	}
 	if h, err := app.core.History(0); err != nil || len(h) == 0 {
 		t.Fatal(len(h), err)
 	}
-	if err := app.Clear(0, 0, f.SourceID); err != nil {
+	if _, err := app.Clear(0, 0, f.SourceID); err != nil {
 		t.Fatal(err)
 	}
 	if h, err := app.core.History(0); err != nil || len(h) != 0 {
@@ -161,7 +176,7 @@ func TestDesktopClearRetry(t *testing.T) {
 	if _, err := peer.Write([]byte("NEW\nHardFault new\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.Clear(f.SessionID, f.ConnectionID, f.SourceID); err == nil {
+	if _, err := app.Clear(f.SessionID, f.ConnectionID, f.SourceID); err == nil {
 		t.Fatal("accepted old live peer")
 	}
 	peer.Close()
@@ -170,12 +185,12 @@ func TestDesktopClearRetry(t *testing.T) {
 	if len(before) != 2 || old.SourceID == now.SourceID || old.SessionID != now.SessionID || old.ConnectionID != 0 || now.ConnectionID != 0 {
 		t.Fatal(before, old.Status, now.Status)
 	}
-	err := app.Clear(old.SessionID, old.ConnectionID, old.SourceID)
+	_, err := app.Clear(old.SessionID, old.ConnectionID, old.SourceID)
 	after, _ := app.core.History(0)
 	if err == nil || len(after) != 2 {
 		t.Fatal("old retry cleared new peer")
 	}
-	if err := app.Clear(now.SessionID, now.ConnectionID, now.SourceID); err != nil {
+	if _, err := app.Clear(now.SessionID, now.ConnectionID, now.SourceID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -200,10 +215,10 @@ func TestDesktopClearSameTick(t *testing.T) {
 			if app.LinkConfig(0, 0, old.SourceID) != nil {
 				t.Error("accepted stale configuration at the same timestamp")
 			}
-			if app.Clear(0, 0, old.SourceID) == nil {
+			if _, err := app.Clear(0, 0, old.SourceID); err == nil {
 				t.Fatal("cleared a newer import at the same timestamp")
 			}
-			if err := app.Clear(0, 0, now.SourceID); err != nil {
+			if _, err := app.Clear(0, 0, now.SourceID); err != nil {
 				t.Fatal(err)
 			}
 			old = now
