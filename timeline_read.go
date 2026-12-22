@@ -199,16 +199,22 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 		if (c.Window != nil) != (f.Schema == timelineV2) {
 			return errTimelineFile
 		}
+		// Both formats count omitted rows in the ring separately from
+		// evictions. Clearing the ring keeps the sequence, so the first
+		// ID may be larger than the minimum implied by those counts.
+		if len(c.Lines) == 0 && c.Omitted != 0 ||
+			len(c.Lines) > 0 && c.Lines[0].ID <= c.Evicted+uint64(c.Omitted) {
+			return errTimelineFile
+		}
 		endGap := c.PendingGap
 		if win := c.Window; win != nil {
 			if win.After < 0 || win.After > 10000-len(c.Lines)-c.Omitted ||
 				win.GapAfter > safeInt || win.After == 0 && win.GapAfter != 0 ||
 				win.Uncertain && win.After != 0 || !win.Uncertain && c.ClockRegression ||
-				len(c.Lines) == 0 && (c.Omitted != 0 || win.After != 0) {
+				len(c.Lines) == 0 && win.After != 0 {
 				return errTimelineFile
 			}
-			if len(c.Lines) > 0 && (c.Lines[0].ID <= c.Evicted+uint64(c.Omitted) ||
-				c.Lines[len(c.Lines)-1].ID > safeInt-uint64(win.After)) {
+			if len(c.Lines) > 0 && c.Lines[len(c.Lines)-1].ID > safeInt-uint64(win.After) {
 				return errTimelineFile
 			}
 			if win.After > 0 {
