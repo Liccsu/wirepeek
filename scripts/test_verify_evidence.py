@@ -63,7 +63,7 @@ def recording(trigger=125):
 
 
 def snapshot(trigger=125):
-    lines = [{"id": i, "hex": frame(i).hex(), "continued": False}
+    lines = [{"id": i, "hex": frame(i).hex(), "continued": False, "text": f"private·�{i}"}
              for i in range(trigger - 100, trigger + 31)]
     lines[100]["trigger"] = 7
     return dict(id=7, triggerId=trigger, before=100, after=30, complete=True,
@@ -160,7 +160,7 @@ class VerifyEvidence(unittest.TestCase):
         prefix = b"x"*4095
         tail = b"\xe4\xb8\xad\r\n"
         raw = prefix + tail + recording(102)[len(frame(1)+frame(2)):]
-        first["hex"] = tail.hex().upper()
+        first.update(hex=tail.hex().upper(), text="中")
         self.verify(passing(json.dumps(fault).encode(), 102, raw))
         for invalid in (0, True, None):
             first["continued"] = invalid
@@ -176,11 +176,13 @@ class VerifyEvidence(unittest.TestCase):
         first["hex"], second["hex"] = first["hex"][:-2], "0a" + second["hex"]
         with self.assertRaises(ValueError):
             self.verify(passing(json.dumps(fault).encode(), 101))
-        for lead in (b"", b"\xe4", b"\xe4\xb8", b"\xf0\x90\x80", b"\xed\xa0", b"\xff"):
+        for lead, text in ((b"", "�"), (b"\xe4", "��"), (b"\xe4\xb8", "一"),
+                           (b"\xf0\x90\x80", "𐀀"), (b"\xed\xa0", "�"), (b"\xff", "�")):
             pending = lead if lead not in (b"\xed\xa0", b"\xff") else b""
             chunk = b"x"*(4096-len(lead)) + lead
             first.update(hex=chunk[:4096-len(pending)].hex(), continued=True)
-            second["hex"] = (pending + b"\x80\n").hex()
+            first["text"] = "x"*(4096-len(lead)) + ("�"*len(lead) if not pending else "")
+            second.update(hex=(pending + b"\x80\n").hex(), text=text)
             raw = chunk + b"\x80\n" + recording(101)[len(frame(1)+frame(2)):-2]
             fault["lines"][-1]["hex"] = frame(131)[:-2].hex()
             with self.subTest(lead=lead):
@@ -188,6 +190,43 @@ class VerifyEvidence(unittest.TestCase):
                 first["continued"] = False
                 with self.assertRaises(ValueError):
                     self.verify(passing(json.dumps(fault).encode(), 101, raw))
+
+    def test_rehashed_snapshot_text(self):
+        for i, value in ((0, None), (1, False), (100, "HardFault PC=0x0800ffff"),
+                         (130, ""), (130, "private·�155\r"), (130, "\udcff")):
+            fault = snapshot()
+            fault["lines"][i]["text"] = value
+            with self.subTest(i=i, value=value), self.assertRaises(ValueError):
+                self.verify(passing(json.dumps(fault).encode()))
+        fault = snapshot()
+        del fault["lines"][0]["text"]
+        with self.assertRaises(ValueError):
+            self.verify(passing(json.dumps(fault).encode()))
+        for encoding in ("", "utf-8", "gbk", "gb18030", None):
+            fault = snapshot()
+            fault["metadata"]["receive_encoding"] = encoding
+            archive = passing(json.dumps(fault).encode())
+            if encoding in ("", "utf-8"):
+                self.verify(archive)
+            else:
+                with self.subTest(encoding=encoding), self.assertRaises(ValueError):
+                    self.verify(archive)
+
+    def test_display_text_from_recorded_bytes(self):
+        prefix = recording()[:-len(frame(155))]
+        for raw, expected in ((b"\n", ""), (b"\r\n", ""), (b"a\r\r\n", "a·"),
+                              (b"a\rb\r", "a·b"), (b"\x00\t\x1f\x7f\xc2\x85\n", "·\t··\x85"),
+                              (b"\xe4\xb8", "��"), (b"\xed\xa0\x80\n", "���"),
+                              (b"\xf0\x90\x80x\n", "���x"), (" 中😀e\u0301 ".encode(), " 中😀e\u0301 "),
+                              (b"x"*4095 + b"\r", "x"*4095)):
+            fault = snapshot()
+            row = fault["lines"][-1]
+            row.update(hex=raw.hex(), continued=len(raw) == 4096, text=expected)
+            with self.subTest(size=len(raw), hex=raw[:10].hex()):
+                self.verify(passing(json.dumps(fault).encode(), raw=prefix+raw))
+                row["text"] += " "
+                with self.assertRaises(ValueError):
+                    self.verify(passing(json.dumps(fault).encode(), raw=prefix+raw))
 
     def test_snapshot_json_limits(self):
         raw = json.dumps(snapshot()).encode()
@@ -302,7 +341,10 @@ class CompareEvidence(unittest.TestCase):
         good = passing(fault)
         changed = snapshot()
         changed["lines"][0]["hex"] = "00" + changed["lines"][0]["hex"][2:]
+        forged = snapshot()
+        forged["lines"][100]["text"] = "HardFault PC=0x0800ffff"
         for bad in (passing(fault, trigger=126), passing(fault, lines=132),
+                    passing(json.dumps(forged).encode()),
                     passing(json.dumps(changed).encode())):
             for pair in ((bad, good), (good, bad)):
                 self.assertEqual(self.check_pair(*pair, 2), {"outcome": "invalid_evidence"})
