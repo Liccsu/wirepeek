@@ -49,6 +49,7 @@ let sequence = 0,
   matchIndex = -1;
 let stats = { lines: 0 },
   recording = false;
+let recorderEpoch = 0, recorderBusy = false, recorderTarget, displayedRecorder;
 const lastID = () => lines.at(-1)?.id || 0;
 const hex = (str) => str.replace(/(..)(?=.)/g, '$1 ').toUpperCase();
 const number = (n) => n.toLocaleString('en-US');
@@ -56,7 +57,7 @@ const reading = readingPosition(log, () => paused);
 const filterDraft = bindSingleLineDraft('filter', '搜索条件', () => scheduleSearch({}, 160), () => !$('filter').disabled);
 
 export function pollRequest() {
-  return { generation, args: [version, lastID(), epoch, paused] };
+  return { generation, recorderEpoch, args: [version, lastID(), epoch, paused] };
 }
 function row(line, index) {
   const el = element(
@@ -185,7 +186,19 @@ export function updateFrame(f, request) {
   draw(f.lines, f.delta);
   requestPlot();
 }
-export function updateRecorder(r) {
+export function clearRecorderTarget() {
+  recorderEpoch++;
+  recorderTarget = displayedRecorder = undefined;
+  $('record').disabled = true;
+}
+export function updateRecorder({ recording: r, recordingId: id, recordingFinished, status }, request) {
+  // A poll started before the last operation settled cannot unlock its button.
+  if (request.recorderEpoch !== recorderEpoch) return;
+  displayedRecorder = id;
+  const draining = !r.active && !!r.path && !recordingFinished;
+  const invalid = r.active && (!Number.isSafeInteger(id) || id <= 0);
+  $('record').disabled = recorderBusy || status.state === 'IMPORTING' || draining || invalid;
+  recorderTarget = $('record').disabled ? undefined : r.active ? id : 0;
   if (recording !== r.active) {
     recording = r.active;
     text('recordLabel', recording ? '停止' : '录制');
@@ -198,7 +211,7 @@ export function updateRecorder(r) {
   $('recordState').hidden = !r.path;
   $('recordState').classList.toggle('active', r.active);
   const file = r.path.split(/[/\\]/).at(-1);
-  text('recordState', `${r.active ? '录制中' : '已停止'} · ${bytes(r.bytes)} · ${file}`);
+  text('recordState', `${r.active ? '录制中' : draining ? '收尾中' : '已停止'} · ${bytes(r.bytes)} · ${file}`);
   const sidecar = r.index ? ' · 同时保留 ' + r.index : '';
   if (sidecar) $('recordState').textContent += sidecar;
   $('recordState').title = r.path + sidecar;
@@ -783,14 +796,22 @@ export function initTerminal() {
   new ResizeObserver(() => {
     if (!paused && lines.length) log.scrollTop = log.scrollHeight;
   }).observe(log);
+  clearRecorderTarget();
   click('record', async () => {
+    if (recorderTarget === undefined) return;
+    const id = recorderTarget, epoch = recorderEpoch;
     clearNotice();
+    recorderBusy = true;
+    recorderTarget = undefined;
     $('record').disabled = true;
     try {
-      if (recording) await call('StopRecording');
+      if (id) await call('StopRecording', id);
       else await call('Record');
+    } catch (err) {
+      if (!id || (epoch === recorderEpoch && displayedRecorder === id)) throw err;
     } finally {
-      $('record').disabled = false;
+      recorderBusy = false;
+      clearRecorderTarget();
     }
   });
   click('emptyOpen', () => $('openLog').click());

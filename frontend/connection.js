@@ -467,7 +467,6 @@ export function connectionStatus(s, recording, changed, connectionId) {
   if (active && !submitting && s.at !== releasedAt) $('releaseNotice').hidden = true;
   $('saveProfile').disabled = (busy && !live) || importing;
   $('openLog').disabled = $('emptyOpen').disabled = $('emptyExample').disabled = active || recording.active;
-  $('record').disabled = importing;
   text(
     'disconnectText',
     retry

@@ -1,7 +1,7 @@
 import { $, call, report, syncSettings, text } from './ui.js';
 import { applyCommand, syncRemote } from './mcp.js';
 import { clearSignalTarget, connectionStatus } from './connection.js';
-import { pollRequest, updateEmpty, updateFrame, updateRecorder, viewGuard } from './terminal.js';
+import { clearRecorderTarget, pollRequest, updateEmpty, updateFrame, updateRecorder, viewGuard } from './terminal.js';
 import { updateCaptures } from './captures.js';
 import { sendStatus } from './send.js';
 
@@ -30,7 +30,8 @@ export function createPoll(throughput) {
     const request = pollRequest();
     let delay = 100, command;
     try {
-      const { status, recording, frame, revision, remote, connectionId } = await call('Poll', ...request.args);
+      const result = await call('Poll', ...request.args);
+      const { status, recording, frame, revision, remote, connectionId } = result;
       if (remote.command?.id !== handled) command = remote.command;
       handled = remote.command?.id;
       const guard = command && Object.keys(command.request).length ? watchView() : null;
@@ -39,7 +40,7 @@ export function createPoll(throughput) {
       const conflict = guard?.check();
       connectionStatus(status, recording, changed, connectionId);
       sendStatus(status.state === 'CONNECTED', connectionId);
-      updateRecorder(recording);
+      updateRecorder(result, request);
       throughput(frame?.stats, status.state === 'CONNECTED');
       if (frame) {
         updateFrame(frame, request);
@@ -52,6 +53,7 @@ export function createPoll(throughput) {
       }
     } catch (err) {
       clearSignalTarget();
+      clearRecorderTarget();
       if (command) {
         // Keep local IPC details out of the remote error.
         await applyCommand(command, Error('桌面同步失败。')).catch(() => {});
