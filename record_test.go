@@ -59,7 +59,9 @@ func TestDesktopStopReplacedRecording(t *testing.T) {
 	if !current.Recording.Active || current.RecordingID == 0 || current.RecordingID == shown.RecordingID || current.Recording.Path != filepath.Join(dir, "B.raw") {
 		t.Fatal(current.RecordingID, current.Recording)
 	}
-	app.Disconnect()
+	if err := app.Disconnect(current.SessionID); err != nil {
+		t.Fatal(err)
+	}
 	if err := app.StopRecording(current.RecordingID); err != nil {
 		t.Fatal(err)
 	}

@@ -102,10 +102,14 @@ func (e *Engine) importLog(name string, f logSource, size int64, emptyOnly bool)
 			return errors.Join(fmt.Errorf("BUFFER_NOT_EMPTY: 已收到日志，保留当前缓冲区。清空后可打开。"), f.Close())
 		}
 	}
+	id, err := e.nextSessionLocked()
+	if err != nil {
+		return errors.Join(err, f.Close())
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	e.sessionDone = make(chan struct{})
-	state := transport.Status{ReceiveEncoding: f.encoding, State: "IMPORTING", Source: "file", Endpoint: name, FileSize: size}
+	state := transport.Status{SessionID: id, ReceiveEncoding: f.encoding, State: "IMPORTING", Source: "file", Endpoint: name, FileSize: size}
 	if f.index != nil {
 		state.IndexState = "checking"
 	}

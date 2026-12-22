@@ -1515,3 +1515,68 @@ test('desktop signal controls isolate pending requests across poll errors and ch
     window.mygo.call = original;
   }
 });
+
+test('desktop disconnect targets a single session across connection changes and imports', async () => {
+  const { get, connectionStatus } = mock;
+  const original = window.mygo.call;
+  const calls = [];
+  window.mygo.call = (...args) => args[0] === 'Terminal.Disconnect' ? calls.push(args) : original(...args);
+  const stop = () => get('disconnect').events.click();
+  const poll = (state, id, retryAt = 0) => connectionStatus({
+    state, retryAt, endpoint: 'COM7', error: '', at: new Date().toISOString(),
+  }, {}, true, state === 'CONNECTED' ? 9 : 0, id);
+  try {
+    for (const invalid of [undefined, 0, -1, 1.1, Number.MAX_SAFE_INTEGER + 1]) {
+      poll('CONNECTED', invalid);
+      assert.equal(get('disconnect').disabled, true);
+      await stop();
+    }
+    poll('DISCONNECTED', 1);
+    await stop();
+    assert.deepEqual(calls, []);
+    for (const [id, state] of ['CONNECTING','LISTENING','CONNECTED','IMPORTING','DISCONNECTED'].entries()) {
+      poll(state, id + 1, state === 'DISCONNECTED' ? Date.now() + 5000 : 0);
+      assert.equal(get('disconnect').disabled, false);
+      await stop();
+      assert.deepEqual(calls.at(-1), ['Terminal.Disconnect', id + 1]);
+    }
+  } finally {
+    window.mygo.call = original;
+  }
+});
+
+test('desktop disconnect ignores late errors and revokes the target after missed polls', async () => {
+  const { get, connectionStatus } = mock;
+  const { clearDisconnectTarget } = await import('../frontend/connection.js');
+  const original = window.mygo.call;
+  const poll = id => connectionStatus({state:'CONNECTED',endpoint:'COM7',error:'',at:new Date().toISOString()}, {}, true, 9, id);
+  const stop = () => get('disconnect').events.click();
+  try {
+    for (const action of ['replace','miss']) {
+      const pending = Promise.withResolvers();
+      const calls = [];
+      window.mygo.call = (...args) => { calls.push(args); return pending.promise; };
+      poll(21);
+      get('noticeText').textContent = 'new';
+      const old = stop();
+      if (action === 'miss') {
+        clearDisconnectTarget();
+        await stop();
+        poll(21);
+      } else poll(22);
+      await stop();
+      pending.reject(Error('old error'));
+      await old;
+      assert.deepEqual(calls, [['Terminal.Disconnect', 21]]);
+      assert.equal(get('noticeText').textContent, 'new');
+      clearDisconnectTarget();
+      assert.equal(get('disconnect').disabled, true);
+      await stop();
+      assert.equal(calls.length, 1);
+      poll(22);
+      assert.equal(get('disconnect').disabled, false);
+    }
+  } finally {
+    window.mygo.call = original;
+  }
+});

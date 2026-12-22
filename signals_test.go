@@ -57,7 +57,9 @@ func TestDesktopSignalsReplacedLink(t *testing.T) {
 		return 0
 	}
 	prev := open()
-	term.Disconnect()
+	if err := term.Disconnect(term.Poll(0, 0, 0, false).SessionID); err != nil {
+		t.Fatal(err)
+	}
 	current := open()
 	if current == prev {
 		t.Fatal("reused connection ID")

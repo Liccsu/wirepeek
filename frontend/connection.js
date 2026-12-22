@@ -412,7 +412,12 @@ export function clearSignalTarget() {
   signalTarget = undefined;
   $('applySignals').disabled = true;
 }
-export function connectionStatus(s, recording, changed, connectionId) {
+let disconnectTarget;
+export function clearDisconnectTarget() {
+  disconnectTarget = undefined;
+  $('disconnect').disabled = true;
+}
+export function connectionStatus(s, recording, changed, connectionId, sessionId) {
   const retry = !!s.retryAt,
     active = s.state !== 'DISCONNECTED' || retry;
   const importing = s.state === 'IMPORTING';
@@ -461,7 +466,12 @@ export function connectionStatus(s, recording, changed, connectionId) {
   }
   $('dtr').disabled = $('rts').disabled = active && !live;
   $('connect').disabled = submitting || active;
-  $('disconnect').disabled = submitting || !active;
+  if (!active || !Number.isSafeInteger(sessionId) || sessionId <= 0) {
+    clearDisconnectTarget();
+  } else {
+    if (disconnectTarget?.id !== sessionId) disconnectTarget = { id: sessionId };
+    $('disconnect').disabled = submitting;
+  }
   $('releaseSerial').hidden = !active || importing || kind() !== 'serial';
   $('releaseSerial').disabled = submitting || $('releaseSerial').hidden;
   if (active && !submitting && s.at !== releasedAt) $('releaseNotice').hidden = true;
@@ -792,11 +802,14 @@ export function initConnections(startup) {
     }
   });
   click('disconnect', async () => {
-    if (submitting) return;
+    const target = disconnectTarget;
+    if (submitting || !target) return;
     submitting = true;
     $('disconnect').disabled = true;
     try {
-      await call('Disconnect');
+      await call('Disconnect', target.id);
+    } catch (err) {
+      if (disconnectTarget === target) throw err;
     } finally {
       submitting = false;
     }

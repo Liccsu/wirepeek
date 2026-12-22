@@ -179,11 +179,11 @@ func (t *Terminal) ReleaseSerial(port, at string) error { return t.core.ReleaseS
 func (t *Terminal) ResumeSerial(c transport.Config, at string) error {
 	return t.core.ResumeSerial(c, at)
 }
-func (t *Terminal) Disconnect()                  { t.core.Disconnect() }
-func (t *Terminal) Reconnect(enabled bool) error { return t.core.SetReconnect(enabled) }
+func (t *Terminal) Disconnect(sessionID uint64) error { return t.core.DisconnectSession(sessionID) }
+func (t *Terminal) Reconnect(enabled bool) error      { return t.core.SetReconnect(enabled) }
 func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame {
 	f := DesktopFrame{View: t.core.Update(version, cursor, epoch, paused), Revision: t.revision.Load()}
-	f.ConnectionID = f.Status.ConnectionID
+	f.SessionID, f.ConnectionID = f.Status.SessionID, f.Status.ConnectionID
 	if t.desktop != nil {
 		f.Remote = t.desktop.poll()
 	}

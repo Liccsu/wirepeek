@@ -151,7 +151,9 @@ func TestDesktopExchangeRejectsReplacedLink(t *testing.T) {
 		return 0
 	}
 	old := open()
-	term.Disconnect()
+	if err := term.Disconnect(term.Poll(0, 0, 0, false).SessionID); err != nil {
+		t.Fatal(err)
+	}
 	if open() == old {
 		t.Fatal("reused connection ID")
 	}
