@@ -2,7 +2,7 @@ import { closeLivePlot } from './plot.js';
 import { $, call, click, on, pressed, text } from './ui.js';
 import { resetSendOptions } from './send.js';
 import { panel } from './panels.js';
-import { applyConfig, applyPolicy } from './connection.js';
+import { applyConfig, applyPolicy, reconnectPoll } from './connection.js';
 import { commitView, viewGuard, resetView, resume, terminalState } from './terminal.js';
 import { prepareCapture } from './captures.js';
 
@@ -95,7 +95,7 @@ export function initMCP() {
 
 // Only touch the connection form after a remote operation. Polling must not
 // overwrite a port or address the user is editing while disconnected.
-export async function syncRemote(remote, guard) {
+export async function syncRemote(remote, guard, revision = reconnectPoll()) {
   if (!switching) status(remote.mcp);
   const changed = remote.link !== link;
   if (changed) closeLivePlot();
@@ -104,7 +104,7 @@ export async function syncRemote(remote, guard) {
     guard?.check();
     if (config.kind) {
       if (changed) applyConfig(config);
-      else applyPolicy(config);
+      else applyPolicy(config, revision);
     }
     link = remote.link;
     policy = remote.policy;

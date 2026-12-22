@@ -14,8 +14,9 @@ import (
 )
 
 type DesktopFrame struct {
-	SessionID    uint64 `json:"sessionId"`
-	ConnectionID uint64 `json:"connectionId"`
+	LiveReconnect *bool  `json:"liveReconnect,omitempty"`
+	SessionID     uint64 `json:"sessionId"`
+	ConnectionID  uint64 `json:"connectionId"`
 	engine.View
 	Revision uint64      `json:"revision"`
 	Remote   remoteState `json:"remote"`

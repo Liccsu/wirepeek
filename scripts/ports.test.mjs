@@ -87,6 +87,11 @@ async function mockConnections() {
     call(method, config, at) {
       if (method === 'Terminal.ReleaseSerial') return release(config, at);
       if (method === 'Terminal.PortDetails') return devices;
+      if (method === 'Terminal.Reconnect') {
+        configs.push(at);
+        sent.push([method, config]);
+        return;
+      }
       configs.push(config);
       sent.push([method, config.port]);
     },
@@ -1295,7 +1300,7 @@ async function setRetry(enabled) {
   await mock.get('reconnect').events.change();
 }
 function timerStatus(state) {
-  mock.connectionStatus({ state, at: new Date().toISOString(), endpoint: '127.0.0.1:7100', error: '' }, {}, true);
+  mock.connectionStatus({ state, at: new Date().toISOString(), endpoint: '127.0.0.1:7100', error: '' }, {}, true, 19, 1, !!mock.get('reconnect').checked);
 }
 async function saveOnline() {
   const { get, configs, sent } = mock;
@@ -1576,6 +1581,184 @@ test('desktop disconnect ignores late errors and revokes the target after missed
       poll(22);
       assert.equal(get('disconnect').disabled, false);
     }
+  } finally {
+    window.mygo.call = original;
+  }
+});
+
+test('desktop reconnect ignores a late failure after a new link or remote policy update', async () => {
+  const { applyConfig, applyPolicy } = await import('../frontend/connection.js');
+  const { get, connectionStatus } = mock;
+  const original = window.mygo.call;
+  const config = { ...defaultTimes, kind: 'tcp-client', address: '127.0.0.1:7100', reconnect: false };
+  const poll = id => connectionStatus({ state: 'CONNECTED', endpoint: config.address, error: '', at: new Date().toISOString() }, {}, true, id, 1, id === 22);
+  try {
+    for (const action of ['replace', 'policy']) {
+      const pending = Promise.withResolvers();
+      const calls = [];
+      window.mygo.call = (...args) => { calls.push(args); return pending.promise; };
+      applyConfig(config);
+      poll(21);
+      const old = setRetry(true);
+      if (action === 'replace') {
+        applyConfig({...config,reconnect:true});
+        poll(22);
+      } else applyPolicy({...config,reconnect:true});
+      get('noticeText').textContent = 'new';
+      pending.reject(Error('old failure'));
+      await old;
+      assert.equal(get('reconnect').checked, true);
+      assert.equal(get('noticeText').textContent, 'new');
+      assert.deepEqual(calls, [['Terminal.Reconnect', 21, true]]);
+    }
+  } finally {
+    window.mygo.call = original;
+  }
+});
+
+test('desktop reconnect rejects duplicate writes and reconciles a new peer or poll recovery', async () => {
+  const { applyConfig, clearReconnectTarget, reconnectPoll } = await import('../frontend/connection.js');
+  const { get, connectionStatus } = mock;
+  const original = window.mygo.call;
+  const field = get('reconnect');
+  const config = { ...defaultTimes, kind: 'tcp-client', address: '127.0.0.1:7100', reconnect: false };
+  const poll = (id, value, revision) => connectionStatus({
+    state: 'CONNECTED', endpoint: config.address, error: '', at: new Date().toISOString(),
+  }, {}, false, id, 12, value, revision);
+  try {
+    applyConfig(config);
+    const pending = Promise.withResolvers();
+    const calls = [];
+    window.mygo.call = (...args) => { calls.push(args); return pending.promise; };
+    poll(81, false);
+    const before = reconnectPoll();
+    const old = setRetry(true);
+    assert.equal(field.disabled, true);
+    await field.events.change();
+    assert.equal(get('saveProfile').disabled, true);
+    clearReconnectTarget();
+    assert.equal(get('saveProfile').disabled, true);
+    await get('saveProfile').events.click();
+    assert.equal(!!get('profileDialog').open, false);
+    assert.equal(field.disabled, true);
+    await field.events.change();
+    poll(81, false);
+    assert.equal(field.disabled, true);
+    await field.events.change();
+    poll(82, false, before);
+    assert.equal(get('saveProfile').disabled, false);
+    assert.equal(field.disabled, false);
+    assert.equal(field.checked, false);
+    pending.reject(Error('late error'));
+    await old;
+    assert.deepEqual(calls, [['Terminal.Reconnect', 81, true]]);
+    assert.equal(field.checked, false);
+    window.mygo.call = (...args) => calls.push(args);
+    const stale = reconnectPoll();
+    await setRetry(true);
+    poll(82, false, stale);
+    assert.equal(field.checked, true);
+    poll(82, false);
+    assert.equal(field.checked, false);
+    assert.deepEqual(calls.at(-1), ['Terminal.Reconnect', 82, true]);
+    for (const [id, value] of [[0, false], [1.1, false], [81, undefined]]) {
+      poll(id, value);
+      assert.equal(field.disabled, true);
+      await field.events.change();
+    }
+    assert.equal(calls.length, 2);
+  } finally {
+    window.mygo.call = original;
+  }
+});
+
+test('desktop reconnect keeps offline edits and rolls back a current write failure', async () => {
+  const { get, connectionStatus } = mock;
+  const original = window.mygo.call;
+  const field = get('reconnect');
+  const poll = (state, id) => connectionStatus({
+    state, endpoint: '127.0.0.1:7100', error: '', at: new Date().toISOString(),
+  }, {}, false, id, 5, false);
+  const pending = Promise.withResolvers();
+  const calls = [];
+  try {
+    window.mygo.call = (...args) => { calls.push(args); return pending.promise; };
+    poll('CONNECTED', 91);
+    const old = setRetry(true);
+    poll('DISCONNECTED', 0);
+    assert.equal(field.disabled, false);
+    await setRetry(false);
+    await setRetry(true);
+    pending.reject(Error('old error'));
+    await old;
+    assert.equal(field.checked, true);
+    assert.equal(calls.length, 1);
+    poll('CONNECTED', 92);
+    await setRetry(true);
+    assert.equal(field.checked, false);
+    assert.equal(field.disabled, false);
+    assert.equal(calls.length, 2);
+  } finally {
+    window.mygo.call = original;
+  }
+});
+
+test('desktop reconnect ignores a delayed same-link policy after online and offline edits', async () => {
+  globalThis.ResizeObserver = class { observe() {} };
+  const { syncRemote } = await import('../frontend/mcp.js');
+  const { applyConfig, reconnectPoll } = await import('../frontend/connection.js');
+  const { get, connectionStatus } = mock;
+  const original = window.mygo.call;
+  const config = { ...defaultTimes, kind: 'tcp-client', address: '127.0.0.1:7100', reconnect: true };
+  const remote = { mcp: { mode: 'control' }, link: 1, policy: 50, reset: 0 };
+  try {
+    window.mygo.call = () => config;
+    await syncRemote(remote);
+    for (const state of ['CONNECTED', 'DISCONNECTED']) {
+      applyConfig(config);
+      const poll = revision => connectionStatus({
+        state, endpoint: config.address, error: '', at: new Date().toISOString(),
+      }, {}, false, 93, 7, true, revision);
+      poll();
+      const revision = reconnectPoll();
+      const pending = Promise.withResolvers();
+      window.mygo.call = method => method === 'Terminal.LinkConfig' ? pending.promise : undefined;
+      remote.policy++;
+      const old = syncRemote(remote, undefined, revision);
+      await setRetry(false);
+      pending.resolve(config);
+      await old;
+      poll(revision);
+      assert.equal(get('reconnect').checked, false);
+      assert.equal(get('saveProfile').disabled, false);
+    }
+  } finally {
+    window.mygo.call = original;
+  }
+});
+
+test('desktop reconnect waits for a fresh poll before saving after same-link recovery', async () => {
+  const { clearReconnectTarget, reconnectPoll } = await import('../frontend/connection.js');
+  const { get, connectionStatus } = mock;
+  const original = window.mygo.call;
+  const poll = revision => connectionStatus({
+    state: 'CONNECTED', endpoint: '127.0.0.1:7100', error: '', at: new Date().toISOString(),
+  }, {}, false, 96, 8, true, revision);
+  try {
+    const pending = Promise.withResolvers();
+    window.mygo.call = () => pending.promise;
+    poll();
+    const old = setRetry(false);
+    clearReconnectTarget();
+    const revision = reconnectPoll();
+    pending.reject(Error('late'));
+    await old;
+    poll(revision);
+    assert.equal(get('saveProfile').disabled, true);
+    assert.equal(get('reconnect').disabled, true);
+    poll();
+    assert.equal(get('reconnect').checked, true);
+    assert.equal(get('saveProfile').disabled, false);
   } finally {
     window.mygo.call = original;
   }

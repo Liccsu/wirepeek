@@ -180,10 +180,13 @@ func (t *Terminal) ResumeSerial(c transport.Config, at string) error {
 	return t.core.ResumeSerial(c, at)
 }
 func (t *Terminal) Disconnect(sessionID uint64) error { return t.core.DisconnectSession(sessionID) }
-func (t *Terminal) Reconnect(enabled bool) error      { return t.core.SetReconnect(enabled) }
+func (t *Terminal) Reconnect(id uint64, enabled bool) error {
+	return t.core.SetLinkReconnect(id, enabled)
+}
 func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame {
 	f := DesktopFrame{View: t.core.Update(version, cursor, epoch, paused), Revision: t.revision.Load()}
 	f.SessionID, f.ConnectionID = f.Status.SessionID, f.Status.ConnectionID
+	f.LiveReconnect = t.core.LiveReconnect(f.ConnectionID)
 	if t.desktop != nil {
 		f.Remote = t.desktop.poll()
 	}

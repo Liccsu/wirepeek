@@ -312,11 +312,14 @@ export function applyConfig(c) {
   applyPolicy(c);
 }
 // MCP set_reconnect and set_signals never replace the link or its timers.
-export function applyPolicy(c) {
+export function applyPolicy(c, revision = reconnectRevision) {
   if (c.kind !== kind()) return;
   if (c.kind === 'serial') {
     for (const id of ['dtr', 'rts']) $(id).checked = c[id];
   }
+  if (revision !== reconnectRevision) return;
+  policyRevision = ++reconnectRevision;
+  if (reconnectTarget) reconnectTarget = { id: reconnectTarget.id };
   $('reconnect').checked = c.reconnect;
   policyFields();
 }
@@ -412,12 +415,21 @@ export function clearSignalTarget() {
   signalTarget = undefined;
   $('applySignals').disabled = true;
 }
+let reconnectTarget, reconnectRevision = 0, policyRevision = 0;
+const pendingReconnect = new Set();
+let missedReconnect, lastReconnectId;
+export function reconnectPoll() { return reconnectRevision; }
+export function clearReconnectTarget() {
+  reconnectTarget = undefined;
+  $('reconnect').disabled = current.state === 'CONNECTED';
+  if (current.state === 'CONNECTED') $('saveProfile').disabled = true;
+}
 let disconnectTarget;
 export function clearDisconnectTarget() {
   disconnectTarget = undefined;
   $('disconnect').disabled = true;
 }
-export function connectionStatus(s, recording, changed, connectionId, sessionId) {
+export function connectionStatus(s, recording, changed, connectionId, sessionId, liveReconnect, revision = reconnectRevision) {
   const retry = !!s.retryAt,
     active = s.state !== 'DISCONNECTED' || retry;
   const importing = s.state === 'IMPORTING';
@@ -464,6 +476,26 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId)
     signalTarget = { id: connectionId };
     $('applySignals').disabled = pendingSignals.has(connectionId);
   }
+  const retryField = $('reconnect');
+  if (!live || !Number.isSafeInteger(connectionId) || connectionId <= 0 || typeof liveReconnect !== 'boolean') {
+    clearReconnectTarget();
+  } else {
+    const pending = pendingReconnect.has(connectionId);
+    lastReconnectId = connectionId;
+    const replaced = reconnectTarget?.id !== connectionId;
+    if (replaced) reconnectTarget = { id: connectionId };
+    // A click on the previous connection cannot invalidate this new peer.
+    // A fresher LinkConfig, however, takes precedence over the poll snapshot.
+    const fresh = revision === reconnectRevision || (replaced && revision >= policyRevision);
+    if (missedReconnect?.id === connectionId && revision < missedReconnect.revision) {
+      reconnectTarget.awaitFresh = true;
+    } else if (fresh) reconnectTarget.awaitFresh = false;
+    retryField.disabled = pending || !!reconnectTarget.awaitFresh;
+    if (!retryField.disabled && fresh && retryField.checked !== liveReconnect) {
+      retryField.checked = liveReconnect;
+      policyFields();
+    }
+  }
   $('dtr').disabled = $('rts').disabled = active && !live;
   $('connect').disabled = submitting || active;
   if (!active || !Number.isSafeInteger(sessionId) || sessionId <= 0) {
@@ -475,7 +507,7 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId)
   $('releaseSerial').hidden = !active || importing || kind() !== 'serial';
   $('releaseSerial').disabled = submitting || $('releaseSerial').hidden;
   if (active && !submitting && s.at !== releasedAt) $('releaseNotice').hidden = true;
-  $('saveProfile').disabled = (busy && !live) || importing;
+  $('saveProfile').disabled = (busy && !live) || importing || (live && retryField.disabled);
   $('openLog').disabled = $('emptyOpen').disabled = $('emptyExample').disabled = active || recording.active;
   text(
     'disconnectText',
@@ -721,15 +753,34 @@ export function initConnections(startup) {
   customBaud = bindDecimalInput('baud', '波特率', 1, 12000000);
   on('baudPreset', 'change', () => baudFields(true));
   on('reconnect', 'change', async () => {
-    const enabled = $('reconnect').checked;
+    const field = $('reconnect'), enabled = field.checked;
     policyFields();
-    if (current.state !== 'CONNECTED') return;
+    if (current.state !== 'CONNECTED') {
+      reconnectRevision++;
+      return;
+    }
+    const target = reconnectTarget;
+    if (!target || pendingReconnect.has(target.id)) return;
+    pendingReconnect.add(target.id);
+    reconnectRevision++;
+    field.disabled = $('saveProfile').disabled = true;
     try {
-      await call('Reconnect', enabled);
+      await call('Reconnect', target.id, enabled);
     } catch (err) {
-      $('reconnect').checked = !enabled;
+      if (target !== reconnectTarget || field.checked !== enabled) return;
+      field.checked = !enabled;
       policyFields();
       throw err;
+    } finally {
+      pendingReconnect.delete(target.id);
+      if (!reconnectTarget && target.id === lastReconnectId) {
+        missedReconnect = { id: target.id, revision: ++reconnectRevision };
+      }
+      if (reconnectTarget?.id === target.id) {
+        reconnectRevision++;
+        reconnectTarget.awaitFresh = target !== reconnectTarget;
+        field.disabled = $('saveProfile').disabled = reconnectTarget.awaitFresh;
+      }
     }
   });
   click('refreshPorts', refreshPorts);
@@ -823,6 +874,7 @@ export function initConnections(startup) {
   const profileName = bindProfileName();
   let draft, saving = false;
   click('saveProfile', () => {
+    if ($('saveProfile').disabled) return;
     if (saving) throw new Error('正在保存方案，请稍后重试。');
     if (!$('connectionForm').reportValidity() || !validEndpoint()) return;
     draft = { config: config(), mode: $('sendMode').value, ending: $('ending').value };

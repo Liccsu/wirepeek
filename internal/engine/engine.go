@@ -540,11 +540,39 @@ func (e *Engine) session(ctx context.Context, c transport.Config, sessionID uint
 	}
 }
 
+// LiveReconnect reads the policy only for the connection in this poll.
+func (e *Engine) LiveReconnect(id uint64) *bool {
+	if id == 0 {
+		return nil
+	}
+	e.linkMu.Lock()
+	defer e.linkMu.Unlock()
+	if e.link == nil || e.link.id != id || e.link.failure.Load() != nil {
+		return nil
+	}
+	enabled := e.link.config.Reconnect
+	return &enabled
+}
+
 func (e *Engine) SetReconnect(enabled bool) error {
+	return e.setReconnect(0, enabled)
+}
+
+func (e *Engine) SetLinkReconnect(id uint64, enabled bool) error {
+	if id == 0 {
+		return errors.New("请先确认当前连接")
+	}
+	return e.setReconnect(id, enabled)
+}
+
+func (e *Engine) setReconnect(id uint64, enabled bool) error {
 	e.linkMu.Lock()
 	defer e.linkMu.Unlock()
 	if e.link == nil {
 		return fmt.Errorf("DISCONNECTED: 连接已断开")
+	}
+	if id != 0 && (e.link.id != id || e.status.Load().ConnectionID != id || e.link.failure.Load() != nil) {
+		return errors.New("连接已变化，请重新核对断线重连设置")
 	}
 	if e.link.config.Kind == "tcp-server" {
 		return fmt.Errorf("TCP 服务端在客户端退出后自动重新监听")
