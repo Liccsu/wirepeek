@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"slices"
 	"testing"
@@ -61,7 +62,7 @@ func TestRawSearchRejectsPartialResults(t *testing.T) {
 	bad := bytes.Clone(valid)
 	bad[len(bad)-1] ^= 1
 	for _, idx := range [][]byte{bad, {}, valid[:20], rawTestIndex(data, 0), rawTestIndex(data, 7, 7)} {
-		if got, err := ScanRaw(t.Context(), bytes.NewReader(data), int64(len(data)), idx, []byte("aa"), nil); err == nil || got.Count != 0 || len(got.Offsets) > 0 {
+		if got, err := ScanRaw(t.Context(), bytes.NewReader(data), int64(len(data)), idx, []byte("aa"), nil); err == nil || got.Count != 0 || len(got.Offsets) > 0 || len(got.Contexts) > 0 {
 			t.Fatal(got, err)
 		}
 	}
@@ -73,7 +74,7 @@ func TestRawSearchRejectsPartialResults(t *testing.T) {
 			}
 		})
 		cancel()
-		if e != context.Canceled || got.Count != 0 {
+		if e != context.Canceled || got.Count != 0 || len(got.Contexts) > 0 {
 			t.Fatal(got, e)
 		}
 	}
@@ -108,6 +109,19 @@ func FuzzRawSearch(f *testing.F) {
 				if count < 128 && (int64(len(got.Offsets)) <= count || got.Offsets[count] != int64(i)) {
 					t.Fatal(i, got)
 				}
+				if count < 128 {
+					lo, hi := 0, len(data)
+					if i < split {
+						hi = split
+					} else {
+						lo = split
+					}
+					end := i + len(pattern)
+					want := RawContext{fmt.Sprintf("%X", data[max(lo, i-16):i]), fmt.Sprintf("%X", data[end:min(hi, end+16)])}
+					if got.Contexts[count] != want {
+						t.Fatal(i, got.Contexts[count], want)
+					}
+				}
 				count++
 			}
 		}
@@ -128,5 +142,35 @@ func TestRawSearchSnapshotsInputs(t *testing.T) {
 	})
 	if err != nil || got.Count != int64(len(data)-2) {
 		t.Fatal(err, got.Count)
+	}
+}
+
+func TestRawContext(t *testing.T) {
+	data := []byte{0x10, 0xaa, 0xbb, 1, 0x20, 0xaa, 0xbb, 2}
+	got, err := ScanRaw(t.Context(), bytes.NewReader(data), 8, rawTestIndex(data, 4), data[1:3], nil)
+	if err != nil || !slices.Equal(got.Offsets, []int64{1, 5}) || !slices.Equal(got.Contexts, []RawContext{{"10", "01"}, {"20", "02"}}) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestRawContextAcrossBlocks(t *testing.T) {
+	const cut = 64 << 10
+	data := bytes.Repeat([]byte{0x67}, cut+600)
+	needle := bytes.Repeat([]byte{0xab}, 512)
+	for _, at := range []int{cut - 512, cut - 511, cut - 1, cut, cut + 1} {
+		b := bytes.Clone(data)
+		copy(b[at:], needle)
+		got, err := ScanRaw(t.Context(), bytes.NewReader(b), int64(len(b)), rawTestIndex(b, at-12, at+512+9), needle, nil)
+		if err != nil || got.Count != 1 || !slices.Equal(got.Contexts, []RawContext{{fmt.Sprintf("%X", b[at-12:at]), fmt.Sprintf("%X", b[at+512:at+521])}}) {
+			t.Fatal(at, got, err)
+		}
+	}
+	// 130 consecutive A bytes give 128 overlapping matches at the block end.
+	copy(data[cut-130:], bytes.Repeat([]byte{'A'}, 130))
+	for _, boundary := range []int{cut, cut + 1, cut + 16} {
+		got, err := ScanRaw(t.Context(), bytes.NewReader(data), int64(len(data)), rawTestIndex(data, boundary), []byte("AAA"), nil)
+		if err != nil || got.Count != 128 || len(got.Contexts) != 128 || got.Contexts[127].After != fmt.Sprintf("%X", data[cut:boundary]) || got.Contexts[126].After != fmt.Sprintf("%X", data[cut-1:min(cut+15, boundary)]) {
+			t.Fatal(boundary, err)
+		}
 	}
 }

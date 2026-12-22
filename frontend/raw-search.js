@@ -103,7 +103,14 @@ export function initRawSearch() {
       const shown = hits.length < r.count ? '，仅列出前 ' + hits.length + ' 处' : '';
       const label = r.name.replace(/[\p{Cc}\p{Cf}]/gu, '�');
       text('rawStatus', label + ' · ' + bytes(r.size) + ' · ' + info + ' · 命中 ' + r.count + ' 处' + shown);
-      if (hits.length) text('rawHits', '字节偏移（从 0 开始）\n' + hits.join('  ·  '));
+      if (hits.length) {
+        const hex = value => value.match(/../g)?.join(' ') || '—';
+        const rows = hits.map((offset, i) => {
+          const c = r.contexts?.[i];
+          return c ? offset + '  ·  ' + hex(c.before) + '  [命中]  ' + hex(c.after) : String(offset);
+        });
+        text('rawHits', '字节偏移（从 0 开始） · 前后各至多 16 字节 HEX\n' + rows.join('\n'));
+      }
     } catch (err) {
       if (current(job)) text('rawStatus', err.message || String(err));
     } finally {

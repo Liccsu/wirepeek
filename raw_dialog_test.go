@@ -37,6 +37,9 @@ func TestRawDialog(t *testing.T) {
 	}{{"中", "utf8", 0}, {"中", "gbk", 3}, {"中", "gb18030", 3}, {"D0 00", "hex", 4}} {
 		got, err := app.searchRaw(ctx, "job", q.query, q.mode, pick, engine.SearchRawFile)
 		b, _ := json.Marshal(got)
+		if q.mode == "hex" && (got == nil || len(got.Contexts) != 1 || got.Contexts[0].Before != "E4B8ADD6" || got.Contexts[0].After != "") {
+			t.Fatal("missing HEX context", string(b))
+		}
 		if err != nil || got == nil || got.Name != "test.raw" || got.Size != 6 || got.Count != 1 || got.Offsets[0] != q.at || strings.Contains(string(b), "private") {
 			t.Fatal(string(b), err)
 		}

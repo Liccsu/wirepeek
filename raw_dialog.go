@@ -23,11 +23,12 @@ type rawProgress struct {
 }
 
 type rawResult struct {
-	Name    string  `json:"name"`
-	Size    int64   `json:"size"`
-	Indexed bool    `json:"indexed"`
-	Count   int64   `json:"count"`
-	Offsets []int64 `json:"offsets"`
+	Name     string              `json:"name"`
+	Size     int64               `json:"size"`
+	Indexed  bool                `json:"indexed"`
+	Count    int64               `json:"count"`
+	Offsets  []int64             `json:"offsets"`
+	Contexts []engine.RawContext `json:"contexts"`
 }
 
 // The token identifies a UI request, never a path or a reusable file grant.
@@ -101,7 +102,7 @@ func (t *Terminal) searchRaw(ctx context.Context, token, query, mode string, cho
 	if r.Size > 1<<53-1 {
 		return nil, errors.New("文件超出可精确显示的偏移范围")
 	}
-	return &rawResult{Name: filepath.Base(path), Size: r.Size, Indexed: r.Indexed, Count: r.Count, Offsets: r.Offsets}, nil
+	return &rawResult{Name: filepath.Base(path), Size: r.Size, Indexed: r.Indexed, Count: r.Count, Offsets: r.Offsets, Contexts: r.Contexts}, nil
 }
 
 func (t *Terminal) RawSearchProgress(token string) rawProgress {
