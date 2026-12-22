@@ -1,6 +1,6 @@
 import { $, call, report, syncSettings, text } from './ui.js';
 import { applyCommand, syncRemote } from './mcp.js';
-import { clearDisconnectTarget, clearReconnectTarget, clearSignalTarget, connectionStatus, reconnectPoll } from './connection.js';
+import { clearDisconnectTarget, clearReconnectTarget, clearSignalTarget, connectionStatus, formRevision, reconnectPoll } from './connection.js';
 import { clearRecorderTarget, syncClearTarget, pollRequest, updateEmpty, updateFrame, updateRecorder, viewGuard } from './terminal.js';
 import { updateCaptures } from './captures.js';
 import { sendStatus } from './send.js';
@@ -27,7 +27,7 @@ export function createPoll(throughput) {
   // same command in subsequent polls until the backend times it out.
   let handled;
   return async function poll() {
-    const request = pollRequest(), policyRevision = reconnectPoll();
+    const request = pollRequest(), policyRevision = reconnectPoll(), form = formRevision;
     let delay = 100, command, stale;
     try {
       const result = await call('Poll', ...request.args);
@@ -36,8 +36,8 @@ export function createPoll(throughput) {
       handled = remote.command?.id;
       const guard = command && Object.keys(command.request).length ? watchView() : null;
       await syncSettings(revision, guard);
-      const changed = await syncRemote(remote, guard, policyRevision, result);
-      if (changed === null) {
+      const changed = await syncRemote(remote, guard, policyRevision, result, form);
+      if (changed === null || !form || form !== formRevision) {
         stale = true;
         throw Error('连接已变化，正在重新同步。');
       }
@@ -67,8 +67,8 @@ export function createPoll(throughput) {
         await applyCommand(command, Error('桌面同步失败。')).catch(() => {});
       }
       sendStatus(false, 0);
+      $('saveProfile').disabled = true;
       if (stale) {
-        $('saveProfile').disabled = true;
         text('status', '正在同步');
       } else {
         text('status', 'IPC ERROR');

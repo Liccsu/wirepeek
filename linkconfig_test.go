@@ -24,7 +24,7 @@ func TestDesktopLinkConfig(t *testing.T) {
 	}
 	old := app.Poll(0, 0, 0, false)
 	cfg := read(old)
-	if cfg == nil || cfg.Reconnect {
+	if !old.LocalSession || cfg == nil || cfg.Reconnect {
 		t.Fatal(cfg)
 	}
 	cfg.Reconnect, cfg.ReconnectMS = true, 4000
@@ -40,7 +40,7 @@ func TestDesktopLinkConfig(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		current = app.Poll(0, 0, 0, true)
 	}
-	if read(old) != nil || app.LinkConfig(current.SessionID, old.ConnectionID, current.SourceID) != nil ||
+	if current.LocalSession || read(old) != nil || app.LinkConfig(current.SessionID, old.ConnectionID, current.SourceID) != nil ||
 		app.LinkConfig(old.SessionID, current.ConnectionID, current.SourceID) != nil {
 		t.Fatal("returned a replacement configuration to a stale poll")
 	}
@@ -52,7 +52,7 @@ func TestDesktopLinkConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	idle := app.Poll(0, 0, 0, true)
-	if read(current) != nil || read(idle) == nil || app.LinkConfig(0, 0, 0) != nil {
+	if idle.LocalSession || read(current) != nil || read(idle) == nil || app.LinkConfig(0, 0, 0) != nil {
 		t.Fatal("idle poll identity")
 	}
 }

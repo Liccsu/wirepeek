@@ -253,7 +253,7 @@ func TestSerialCapacityPreservesRelease(t *testing.T) {
 	})
 	defer e.Close()
 	e.control.Lock()
-	e.startLocked(flashConfig(), 1234)
+	e.startLocked(flashConfig(), 1234, true)
 	e.control.Unlock()
 	waitFor(t, "capacity failure", func() bool { return e.Poll(0).Status.State == "DISCONNECTED" })
 	s := e.Poll(0).Status

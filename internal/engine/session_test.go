@@ -55,11 +55,14 @@ func TestDisconnectSessionRetry(t *testing.T) {
 	c := config("127.0.0.1:1234")
 	c.Reconnect = true
 	c.ReconnectMS = 300
-	if err := e.Connect(c); err != nil {
+	if err := e.OpenDesktop(c); err != nil {
 		t.Fatal(err)
 	}
 	id := e.Poll(0).Status.SessionID
 	waitFor(t, "reconnected", func() bool { return e.Poll(0).Status.ConnectionID != 0 })
+	if !e.Poll(0).Status.LocalSession {
+		t.Fatal("desktop session lost during retry")
+	}
 	if err := e.DisconnectSession(id); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +72,7 @@ func TestDisconnectSessionRetry(t *testing.T) {
 	}
 	waitFor(t, "retry again", func() bool { return e.Poll(0).Status.RetryAt != 0 })
 	current := e.Poll(0).Status.SessionID
-	if e.DisconnectSession(id) == nil || e.DisconnectSession(current) != nil || e.Poll(0).Status.RetryAt != 0 {
+	if e.Poll(0).Status.LocalSession || e.DisconnectSession(id) == nil || e.DisconnectSession(current) != nil || e.Poll(0).Status.RetryAt != 0 {
 		t.Fatal(id, current, e.Poll(0).Status)
 	}
 }

@@ -68,7 +68,7 @@ func TestSerialResumeExplicitAndTimed(t *testing.T) {
 		t.Fatal("reused release")
 	}
 	live := e.Poll(0).Status
-	if original == 0 || live.SessionID == 0 || live.SessionID == original || e.DisconnectSession(original) == nil {
+	if !live.LocalSession || original == 0 || live.SessionID == 0 || live.SessionID == original || e.DisconnectSession(original) == nil {
 		t.Fatal("stale disconnect after resume", live)
 	}
 	if live.CanResume || live.Endpoint != cfg.Port || live.ReleasedAtMS != s.ReleasedAtMS || live.ResumedAtMS < s.ReleasedAtMS || live.FirstRXAtMS != 0 {

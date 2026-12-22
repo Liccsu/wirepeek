@@ -29,6 +29,9 @@ let addressKey = '',
   bundled = false,
   busy = false,
   submitting = false;
+// A poll may use the form only if no local open overlaps its replies.
+// A failed open also ends the previous revision.
+export let formRevision = { submitted: false };
 let current = { state: 'DISCONNECTED' };
 let connectedAt = 0, releasedAt = '';
 // Keep the expected key across refreshes and explicit port changes.
@@ -822,14 +825,18 @@ export function initConnections(startup) {
     submitting = true;
     $('connect').disabled = true;
     lockTarget(true);
+    const revision = { submitted: false };
+    formRevision = null;
     try {
       const request = config();
       const { reconnectMs, keepAliveSeconds, idleTimeoutSeconds } = request;
       linkTimers = { reconnectMs, keepAliveSeconds, idleTimeoutSeconds };
       if (canResume()) await call('ResumeSerial', request, current.at);
       else await call('Connect', request);
+      revision.submitted = true;
       document.dispatchEvent(new Event('connected-request'));
     } finally {
+      formRevision = revision;
       submitting = false;
     }
   });
