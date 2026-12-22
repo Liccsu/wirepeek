@@ -894,12 +894,31 @@ func (e *Engine) Highlights(patterns []string) error {
 	}
 	return e.command(func(w *worker) { w.highlights = rules; w.epoch++ })
 }
-func (e *Engine) Clear() error {
-	return e.command(func(w *worker) {
-		w.detector.ClearHistory(w.framer.PendingBytes() != 0 || w.nextGap != 0)
-		w.clearBuffer()
-	})
+func clearHistory(w *worker) {
+	w.detector.ClearHistory(w.framer.PendingBytes() != 0 || w.nextGap != 0)
+	w.clearBuffer()
 }
+
+func (e *Engine) Clear() error { return e.command(clearHistory) }
+
+// ClearForPoll checks the target inside the ordered command. A reconnect
+// can replace a peer even while the caller holds the manual control lock.
+func (e *Engine) ClearForPoll(sessionID, connectionID uint64, at string) error {
+	var stale bool
+	err := e.command(func(w *worker) {
+		s := e.status.Load()
+		if s.SessionID != sessionID || s.ConnectionID != connectionID || (connectionID == 0 && s.State != "IMPORTING" && s.At != at) {
+			stale = true
+			return
+		}
+		clearHistory(w)
+	})
+	if stale {
+		return errors.New("日志来源已变化，请核对当前日志后再清屏")
+	}
+	return err
+}
+
 func (e *Engine) History(before uint64) ([]stream.Line, error) {
 	page, err := e.Search(Query{Before: before})
 	return page.Lines, err
