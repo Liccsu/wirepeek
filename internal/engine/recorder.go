@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,9 +49,20 @@ func newRecorder(path string) (*recorder, error) {
 	return newRecorderAt(dir, filepath.Base(path))
 }
 
+// IsRecordingIndexPath identifies the reserved suffix of a RAW sidecar.
+// Win32 may treat trailing dots and spaces as insignificant.
+func IsRecordingIndexPath(path string) bool {
+	name := strings.TrimRight(filepath.Base(path), " .")
+	return strings.HasSuffix(strings.ToLower(name), indexSuffix)
+}
+
 // The writer owns dir for the lifetime of both files. A stale index cannot
 // silently attach to a new recording, even when only one segment is written.
 func newRecorderAt(dir *os.Root, name string) (*recorder, error) {
+	// A different writer may need this name only at its next boundary.
+	if IsRecordingIndexPath(name) {
+		return nil, errors.Join(errors.New("请勿使用分界索引扩展名 .wpidx 录制原始字节"), dir.Close())
+	}
 	if _, err := dir.Lstat(name + indexSuffix); !errors.Is(err, os.ErrNotExist) {
 		if err == nil {
 			err = os.ErrExist

@@ -3,8 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"path/filepath"
-	"strings"
 
 	"github.com/Liccsu/wirepeek/internal/transport"
 )
@@ -109,11 +107,6 @@ func (g *ExtraChannels) StartRecording(ctx context.Context, target ChannelTarget
 	}
 	if err := ctx.Err(); err != nil {
 		return ChannelRecording{}, err
-	}
-	// A RAW must not occupy the reserved index name of another file.
-	// Win32 can also treat trailing dots and spaces as insignificant.
-	if strings.HasSuffix(strings.ToLower(strings.TrimRight(filepath.Base(path), " .")), indexSuffix) {
-		return ChannelRecording{}, errors.New("请勿使用分界索引扩展名 .wpidx 录制原始字节")
 	}
 	r, err := newRecorder(path)
 	if err != nil {
