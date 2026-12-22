@@ -877,7 +877,8 @@ test('whole-file search uses a fresh picker, not a live filter or a path', async
   t.mock.method(window.mygo, 'call', async (method, ...args) => {
     assert.equal(method, 'Terminal.SearchRaw');
     jobs.push(args);
-    return { name: '<bad>.raw', size: 1048576, indexed: true, count: 130, offsets: [0, 65535] };
+    return { name: '<bad>.raw', size: 1048576, indexed: true, count: 130, offsets: [0, 65535],
+      contexts: [{ before: '', after: '10FF' }, { before: 'AABB', after: '' }] };
   });
   await $('openRaw').click();
   $('rawQuery').value = '41 41';
@@ -885,7 +886,7 @@ test('whole-file search uses a fresh picker, not a live filter or a path', async
   await $('rawForm').events.submit({ preventDefault() {} });
   assert.deepEqual(jobs[0].slice(1), ['41 41', 'hex']);
   assert.match($('rawStatus').textContent, /<bad>.raw.*已核验.*130/);
-  assert.match($('rawHits').textContent, /0.*65535/s);
+  assert.match($('rawHits').textContent, /0  ·  —  \[命中\]  10 FF\n65535  ·  AA BB  \[命中\]  —/);
   await $('rawQuery').events.input();
   assert.equal($('rawHits').textContent, '');
   $('rawDialog').close();

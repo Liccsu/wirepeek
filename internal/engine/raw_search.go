@@ -5,14 +5,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 )
+
+type RawContext struct {
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
 
 // RawMatches counts overlapping exact byte matches. Keep only the first 128
 // zero-based offsets even for very common patterns.
 type RawMatches struct {
-	Count   int64
-	Offsets []int64
+	Count    int64
+	Offsets  []int64
+	Contexts []RawContext
 }
 
 // ScanRaw runs on a file worker, without capturing or locking an Engine.
@@ -55,12 +62,19 @@ func ScanRaw(ctx context.Context, source io.ReaderAt, size int64, index, needle 
 	var out RawMatches
 	matched := 0
 	digest := sha256.New()
-	buf := make([]byte, 64<<10)
+	// Keep the tail of the same indexed segment before the read buffer.
+	// A match can start in that tail and finish in the new block.
+	const radius = 16
+	carry := len(needle) + radius
+	buf := make([]byte, carry+(64<<10))
+	start := carry
+	pending := 0
 	for pos := int64(0); pos < size; {
 		if err := ctx.Err(); err != nil {
 			return RawMatches{}, err
 		}
-		block := buf[:min(size-pos, int64(len(buf)))]
+		block := buf[carry:][:min(size-pos, 64<<10)]
+		base := carry
 		n, err := source.ReadAt(block, pos)
 		if err != nil && !(err == io.EOF && n == len(block)) {
 			return RawMatches{}, err
@@ -75,7 +89,17 @@ func ScanRaw(ctx context.Context, source io.ReaderAt, size int64, index, needle 
 			boundary, count := entries.split(pos, len(block))
 			if boundary != 0 {
 				matched = 0
+				start = base
+			} else {
+				// Finish suffixes from the preceding read, even after
+				// the 128th hit. This slice ends at the next boundary.
+				for j := pending; j < len(out.Contexts); j++ {
+					c := &out.Contexts[j]
+					need := radius - len(c.After)/2
+					c.After += fmt.Sprintf("%X", block[:min(count, need)])
+				}
 			}
+			pending = len(out.Contexts)
 			for i, b := range block[:count] {
 				for matched > 0 && needle[matched] != b {
 					matched = prefix[matched-1]
@@ -86,14 +110,24 @@ func ScanRaw(ctx context.Context, source io.ReaderAt, size int64, index, needle 
 				if matched == len(needle) {
 					if out.Count < 128 {
 						out.Offsets = append(out.Offsets, pos+int64(i+1-len(needle)))
+						end := base + i + 1
+						begin := end - len(needle)
+						out.Contexts = append(out.Contexts, RawContext{
+							Before: fmt.Sprintf("%X", buf[max(start, begin-radius):begin]),
+							After:  fmt.Sprintf("%X", buf[end:min(base+count, end+radius)]),
+						})
 					}
 					out.Count++
 					matched = prefix[matched-1]
 				}
 			}
+			base += count
 			block = block[count:]
 			pos += int64(count)
 		}
+		keep := min(carry, base-start)
+		start = carry - keep
+		copy(buf[start:carry], buf[base-keep:base])
 		if progress != nil {
 			progress(pos)
 		}
