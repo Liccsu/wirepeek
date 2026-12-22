@@ -8,6 +8,14 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 测试命令见[路线](roadmap.md)。硬件拔插、桌面实际渲染、签名和公证需单独验收。Windows 可用 `scripts/verify.ps1` 验证完整交付目录。
 
+### 桌面共享切换为只读期间的迟到回复
+
+用 `go test -race -count=1 -timeout=2m -run '^TestProxy(ReadOnly|Reattach)$' -v ./internal/harness` 复跑。需要允许在私有临时目录创建 Unix 域套接字或 Windows 命名管道。代理子进程通过标准输入输出连接 MCP 客户端，桌面引擎始终持有同一条本机 TCP 连接。
+
+`TestProxyReadOnly` 在对端确认收到 ONCE 和 LF 后关闭控制监听，确认旧调用失败。两个子用例各回一次 LATE 和 LF，均在新代理接入前发送。`replyAfterListen` 在只读监听开启后回复。`replyBeforeListen` 在未监听期间回复，并等引擎确认第 4 行完整字节后才开启只读监听。
+
+新代理用命令前的游标核对行号与 HEX。旧代理不能恢复访问，新代理的发送、发送并等待和停止录制请求均须被拒绝，且前后读取正常。桌面断开 TCP 后，对端须直接读到 EOF。录制保持到桌面主动停止，核对全部 25 字节和零丢失。`TestProxyReattach` 仍覆盖代理进程异常退出后重新接入控制模式。未操作真实桌面窗口或设备。
+
 ### 托管 RTT 进程退出与诊断
 
 ```sh

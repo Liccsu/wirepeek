@@ -27,20 +27,31 @@ func TestProxyReattach(t *testing.T) {
 		os.Exit(0)
 	}
 
-	testProxyHandover(t, false)
+	testProxyHandover(t, t.TempDir(), killProxy)
 }
 
 func TestProxyReadOnly(t *testing.T) {
-	testProxyHandover(t, true)
+	// Keep subtest names out of the Unix socket path (sun_path is short on macOS).
+	after, before := t.TempDir(), t.TempDir()
+	t.Run("replyAfterListen", func(t *testing.T) { testProxyHandover(t, after, replyAfterListen) })
+	t.Run("replyBeforeListen", func(t *testing.T) { testProxyHandover(t, before, replyBeforeListen) })
 }
 
-func testProxyHandover(t *testing.T, revoke bool) {
+type proxyInterruption int
+
+const (
+	killProxy proxyInterruption = iota
+	replyAfterListen
+	replyBeforeListen
+)
+
+func testProxyHandover(t *testing.T, dir string, scenario proxyInterruption) {
 	t.Helper()
+	revoke := scenario != killProxy
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -134,10 +145,12 @@ func testProxyHandover(t *testing.T, revoke bool) {
 		t.Fatal("lost trigger context", fault)
 	}
 	const want = before + between + after
-	record := second.call("stop_recording", nil)
-	raw, err := os.ReadFile(filepath.Join(o.Root, "rx.raw"))
-	if err != nil || string(raw) != want || record["bytes"] != float64(len(want)) || record["dropped"] != float64(0) {
-		t.Fatalf("recording %x: %v %v", raw, record, err)
+	if !revoke {
+		record := second.call("stop_recording", nil)
+		raw, err := os.ReadFile(filepath.Join(o.Root, "rx.raw"))
+		if err != nil || string(raw) != want || record["bytes"] != float64(len(want)) || record["dropped"] != float64(0) {
+			t.Fatalf("recording %x: %v %v", raw, record, err)
+		}
 	}
 
 	// Interrupt the wait only after observing the complete command on
@@ -169,6 +182,16 @@ func testProxyHandover(t *testing.T, revoke bool) {
 	if err := <-done; err == nil || ctx.Err() != nil {
 		t.Fatal("expected lost reply before test timeout", err, ctx.Err())
 	}
+	const late = "LATE\n"
+	if scenario == replyBeforeListen {
+		// A successful socket write alone would not prove that the engine
+		// consumed this complete line while sharing was off.
+		write(late)
+		seen, err := o.Engine.WaitForLog(ctx, engine.Query{Text: "LATE"}, nil, true)
+		if err != nil || seen.Partial || seen.Line.ID != 4 || seen.Line.Hex != "4c4154450a" {
+			t.Fatal("missing late reply before read-only listen", seen, err)
+		}
+	}
 	if revoke {
 		o.ReadOnly = true
 		h, err = Listen(dir, o)
@@ -178,7 +201,9 @@ func testProxyHandover(t *testing.T, revoke bool) {
 	} else {
 		waitDetached()
 	}
-	write("LATE\n")
+	if scenario != replyBeforeListen {
+		write(late)
+	}
 	third, _ := proxy()
 	reply := third.call("wait_for_log", fields{"cursor": mark, "text": "LATE", "completeOnly": true})
 	line, ok := reply["line"].(fields)
@@ -200,6 +225,9 @@ func testProxyHandover(t *testing.T, revoke bool) {
 		}); err == nil {
 			t.Fatal("read-only proxy accepted send_and_wait")
 		}
+		if _, err := third.invoke("stop_recording", nil); err == nil {
+			t.Fatal("read-only proxy stopped recording")
+		}
 		if st := h.Status(); !st.Attached || st.Mode != ReadOnly || st.Calls != 1 || st.LastTool != "wait_for_log" {
 			t.Fatal("unexpected read-only activity", st)
 		}
@@ -210,6 +238,14 @@ func testProxyHandover(t *testing.T, revoke bool) {
 		var extra [1]byte
 		if n, err := peer.Read(extra[:]); n != 0 || err != io.EOF {
 			t.Fatalf("expected EOF after ONCE, got %x %v", extra[:n], err)
+		}
+		if !o.Engine.Poll(0).Recording.Active {
+			t.Fatal("recording stopped before desktop flush")
+		}
+		record := o.Engine.StopRecording()
+		raw, err := os.ReadFile(filepath.Join(o.Root, "rx.raw"))
+		if err != nil || string(raw) != want+late || record.Active || record.Error != "" || record.Bytes != uint64(len(want+late)) || record.Dropped != 0 {
+			t.Fatalf("recording after read-only switch: %d bytes, dropped %d, error %q, read error %v", record.Bytes, record.Dropped, record.Error, err)
 		}
 		closeProxy(third)
 		return
