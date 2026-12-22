@@ -1,6 +1,6 @@
 import { $, call, report, syncSettings, text } from './ui.js';
 import { applyCommand, syncRemote } from './mcp.js';
-import { clearSignalTarget, connectionStatus } from './connection.js';
+import { clearDisconnectTarget, clearSignalTarget, connectionStatus } from './connection.js';
 import { clearRecorderTarget, pollRequest, updateEmpty, updateFrame, updateRecorder, viewGuard } from './terminal.js';
 import { updateCaptures } from './captures.js';
 import { sendStatus } from './send.js';
@@ -31,14 +31,14 @@ export function createPoll(throughput) {
     let delay = 100, command;
     try {
       const result = await call('Poll', ...request.args);
-      const { status, recording, frame, revision, remote, connectionId } = result;
+      const { status, recording, frame, revision, remote, connectionId, sessionId } = result;
       if (remote.command?.id !== handled) command = remote.command;
       handled = remote.command?.id;
       const guard = command && Object.keys(command.request).length ? watchView() : null;
       await syncSettings(revision, guard);
       const changed = await syncRemote(remote, guard);
       const conflict = guard?.check();
-      connectionStatus(status, recording, changed, connectionId);
+      connectionStatus(status, recording, changed, connectionId, sessionId);
       sendStatus(status.state === 'CONNECTED', connectionId);
       updateRecorder(result, request);
       throughput(frame?.stats, status.state === 'CONNECTED');
@@ -53,6 +53,7 @@ export function createPoll(throughput) {
       }
     } catch (err) {
       clearSignalTarget();
+      clearDisconnectTarget();
       clearRecorderTarget();
       if (command) {
         // Keep local IPC details out of the remote error.

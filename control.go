@@ -14,6 +14,7 @@ import (
 )
 
 type DesktopFrame struct {
+	SessionID    uint64 `json:"sessionId"`
 	ConnectionID uint64 `json:"connectionId"`
 	engine.View
 	Revision uint64      `json:"revision"`

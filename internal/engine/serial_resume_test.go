@@ -44,6 +44,7 @@ func TestSerialResumeExplicitAndTimed(t *testing.T) {
 	peer := connect("")
 	write(t, peer, []byte("Hard"))
 	s := e.Poll(0).Status
+	original := s.SessionID
 	if err := e.ReleaseSerial(s.Endpoint, s.At); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +68,9 @@ func TestSerialResumeExplicitAndTimed(t *testing.T) {
 		t.Fatal("reused release")
 	}
 	live := e.Poll(0).Status
+	if original == 0 || live.SessionID == 0 || live.SessionID == original || e.DisconnectSession(original) == nil {
+		t.Fatal("stale disconnect after resume", live)
+	}
 	if live.CanResume || live.Endpoint != cfg.Port || live.ReleasedAtMS != s.ReleasedAtMS || live.ResumedAtMS < s.ReleasedAtMS || live.FirstRXAtMS != 0 {
 		t.Fatal(live)
 	}

@@ -108,6 +108,7 @@ func TestTCPServerReacceptAndCancel(t *testing.T) {
 	}
 	listening := func() bool { return e.Poll(0).Status.State == "LISTENING" }
 	waitFor(t, "initial listener", listening)
+	sessionID := e.Poll(0).Status.SessionID
 	const sessions = 100
 	var late int
 	for i := range sessions {
@@ -125,7 +126,7 @@ func TestTCPServerReacceptAndCancel(t *testing.T) {
 			late++
 			waitFor(t, "relisten after EOF", listening)
 		}
-		if s := e.Poll(0).Status; s.Error != "" || s.RetryAt != 0 {
+		if s := e.Poll(0).Status; s.Error != "" || s.RetryAt != 0 || s.SessionID != sessionID {
 			t.Fatal(i, s)
 		}
 	}
@@ -142,7 +143,9 @@ func TestTCPServerReacceptAndCancel(t *testing.T) {
 			t.Fatal(i, line)
 		}
 	}
-	e.Disconnect()
+	if err := e.DisconnectSession(sessionID); err != nil {
+		t.Fatal(err)
+	}
 	if e.Poll(0).Status.State != "DISCONNECTED" {
 		t.Fatal("server still connected")
 	}

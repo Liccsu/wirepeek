@@ -167,6 +167,7 @@ type Engine struct {
 	status          atomic.Pointer[transport.Status]
 	configured      atomic.Pointer[transport.Config]
 	record          atomic.Pointer[recorder]
+	lastSessionID   uint64 // protected by control
 	lastRecordingID uint64 // protected by control
 	retiring        sync.WaitGroup
 	rx, tx, dropped atomic.Uint64
@@ -216,8 +217,17 @@ func newEngine(open transport.OpenFunc, timed bool) *Engine {
 	return e
 }
 func (e *Engine) setStatus(s transport.Status) {
+	e.updateStatus(s, 0)
+}
+
+// Transport callbacks can outlive their opener. Check on each CAS attempt
+// so a late listener close cannot clear the next session's stop target.
+func (e *Engine) updateStatus(s transport.Status, expected uint64) bool {
 	for {
 		prev := e.status.Load()
+		if expected != 0 && prev.SessionID != expected {
+			return false
+		}
 		next := s
 		if (next.State == "LISTENING" || next.State == "CONNECTING") && next.Error == "" {
 			next.Error = prev.Error
@@ -242,9 +252,16 @@ func (e *Engine) setStatus(s transport.Status) {
 				next.ResumedAtMS = now.UnixMilli()
 			}
 		}
+		// Automatic retries and new peers of one listener belong to the
+		// same manual open. File imports supply their own session ID.
+		if next.State == "DISCONNECTED" && next.RetryAt == 0 {
+			next.SessionID = 0
+		} else if expected != 0 || next.SessionID == 0 {
+			next.SessionID = prev.SessionID
+		}
 		next.At = now.Format(time.RFC3339Nano)
 		if e.status.CompareAndSwap(prev, &next) {
-			return
+			return true
 		}
 	}
 }
@@ -266,8 +283,7 @@ func (e *Engine) Open(c transport.Config, replace bool) error {
 	if s := e.status.Load(); !replace && (s.State != "DISCONNECTED" || s.RetryAt != 0) {
 		return fmt.Errorf("LINK_BUSY: %s %s", s.State, s.Endpoint)
 	}
-	e.startLocked(c, 0)
-	return nil
+	return e.startLocked(c, 0)
 }
 
 // ResumeSerial requires a specific successful release and the same USB
@@ -283,11 +299,22 @@ func (e *Engine) ResumeSerial(c transport.Config, at string) error {
 		c.Kind != "serial" || c.SerialBinding == "" || prior.SerialBinding != c.SerialBinding {
 		return transport.ErrSerialIdentity
 	}
-	e.startLocked(c, s.ReleasedAtMS)
-	return nil
+	return e.startLocked(c, s.ReleasedAtMS)
 }
 
-func (e *Engine) startLocked(c transport.Config, releasedAt int64) {
+func (e *Engine) nextSessionLocked() (uint64, error) {
+	if e.lastSessionID >= 1<<53-1 {
+		return 0, errors.New("会话编号已用尽")
+	}
+	e.lastSessionID++
+	return e.lastSessionID, nil
+}
+
+func (e *Engine) startLocked(c transport.Config, releasedAt int64) error {
+	id, err := e.nextSessionLocked()
+	if err != nil {
+		return err
+	}
 	e.stop()
 	e.configured.Store(&c)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -295,8 +322,9 @@ func (e *Engine) startLocked(c transport.Config, releasedAt int64) {
 	e.sessionDone = make(chan struct{})
 	// A manual connect starts a new session: drop the previous link's error
 	// instead of carrying it into the status bar.
-	e.status.Store(&transport.Status{State: "CONNECTING", ReleasedAtMS: releasedAt, Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
-	go e.session(ctx, c, e.sessionDone)
+	e.status.Store(&transport.Status{SessionID: id, State: "CONNECTING", ReleasedAtMS: releasedAt, Endpoint: c.Metadata()["endpoint"], At: time.Now().Format(time.RFC3339Nano)})
+	go e.session(ctx, c, id, e.sessionDone)
+	return nil
 }
 
 // Configuration returns the last requested link, even after a failed dial.
@@ -312,6 +340,22 @@ func (e *Engine) Configuration() (transport.Config, bool) {
 func (e *Engine) Disconnect() {
 	e.control.Lock()
 	defer e.control.Unlock()
+	e.disconnectLocked()
+}
+
+// DisconnectSession applies a desktop stop only to the displayed open or
+// import. Check and stop under the same lock as manual replacement.
+func (e *Engine) DisconnectSession(id uint64) error {
+	e.control.Lock()
+	defer e.control.Unlock()
+	if e.closed || id == 0 || e.status.Load().SessionID != id {
+		return errors.New("会话已变化，请重新核对当前操作")
+	}
+	e.disconnectLocked()
+	return nil
+}
+
+func (e *Engine) disconnectLocked() {
 	e.stop()
 	if !e.closed {
 		// Publish the final fragment and any truncated capture before returning.
@@ -375,25 +419,23 @@ func (e *Engine) Close() {
 	close(e.input)
 	<-e.done
 }
-func (e *Engine) session(ctx context.Context, c transport.Config, done chan struct{}) {
+func (e *Engine) session(ctx context.Context, c transport.Config, sessionID uint64, done chan struct{}) {
 	defer close(done)
 	timed := e.timed || c.TimedCapture
 	endpoint := c.Metadata()["endpoint"]
 	for {
 		var resets atomic.Uint64
-		report := e.setStatus
-		if c.Kind == "rtt" {
-			report = func(s transport.Status) {
-				e.setStatus(s)
-				if s.TargetReset {
-					// Preserve ordering with already queued bytes. If the queue
-					// is full, the next accepted read carries the same generation.
-					id := resets.Add(1)
-					select {
-					case e.input <- packet{reset: id}:
-					default:
-					}
-				}
+		rtt := c.Kind == "rtt"
+		report := func(s transport.Status) {
+			if !e.updateStatus(s, sessionID) || !rtt || !s.TargetReset {
+				return
+			}
+			// Preserve ordering with already queued bytes. If the queue
+			// is full, the next accepted read carries the same generation.
+			id := resets.Add(1)
+			select {
+			case e.input <- packet{reset: id}:
+			default:
 			}
 		}
 		raw, err := e.open(ctx, c, report)

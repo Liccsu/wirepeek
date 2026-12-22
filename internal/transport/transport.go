@@ -36,6 +36,7 @@ type Config struct {
 }
 type Status struct {
 	ReceiveEncoding string `json:"receiveEncoding,omitempty"`
+	SessionID       uint64 `json:"-"` // One manual open or import, including retries.
 	ConnectionID    uint64 `json:"-"` // Desktop write guard, local to this process.
 	CanResume       bool   `json:"canResume,omitempty"`
 	ReleasedAtMS    int64  `json:"releasedAtMs,omitempty"`
