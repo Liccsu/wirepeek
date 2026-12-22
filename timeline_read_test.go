@@ -360,3 +360,93 @@ func TestReadTimelineDropCounts(t *testing.T) {
 		rejectJointTimeline(t, &s, s.ID)
 	})
 }
+
+func TestReadTimelineTriggerSequence(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first uint64
+		ids   []uint64
+		valid bool
+	}{
+		{"id", 1, []uint64{2}, false},
+		{"same ID on different lanes", 1, []uint64{1}, true},
+		{"leading zero", 1, []uint64{0, 2}, false},
+		{"duplicate", 4, []uint64{2, 0, 2}, false},
+		{"reverse", 4, []uint64{2, 0, 1}, false},
+		{"jump", 4, []uint64{2, 0, 4}, false},
+		{"cleared", 4, []uint64{2, 0, 3}, true},
+		{"limit", safeInt - 2, []uint64{safeInt - 2, safeInt - 1, safeInt}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := exportedTimeline()
+			s.Trigger = nil
+			c := &s.Sample.Channels[0]
+			c.Lines = nil
+			c.Received = nil
+			for i, id := range tc.ids {
+				l := stream.MakeLineAt(tc.first+uint64(i), []byte("HardFault\n"), false, "")
+				l.Trigger = id
+				c.Lines = append(c.Lines, l)
+				c.Received = append(c.Received, time.Time{})
+			}
+			if tc.valid {
+				assertTimelineRoundTrip(t, s)
+			} else {
+				rejectJointTimeline(t, &s, s.ID)
+			}
+		})
+	}
+}
+
+func TestReadExpiredTriggerNumber(t *testing.T) {
+	s := exportedTimeline()
+	c := &s.Sample.Channels[1]
+	s.Trigger.InTail = false
+	c.Lines[0].ID = 5
+	c.Lines[0].Trigger = 4
+	assertTimelineRoundTrip(t, s)
+	c.Lines[0].Trigger = 5
+	rejectJointTimeline(t, &s, s.ID)
+	s.Trigger.Line.Trigger = 2
+	c.Lines[0].Trigger = 1
+	rejectJointTimeline(t, &s, s.ID)
+	s.Trigger.Line.Trigger = 3 // Not possible by row 2, even with an empty tail.
+	c.Lines, c.Received, c.Omitted, s.Sample.Order = nil, nil, 0, nil
+	rejectJointTimeline(t, &s, s.ID)
+}
+
+func TestReadTriggerPredecessorNumber(t *testing.T) {
+	s := exportedTimeline()
+	c := &s.Sample.Channels[1]
+	p := stream.MakeLineAt(4, []byte(strings.Repeat("x", 4092)+"Hard"), true, s.Trigger.Line.Time)
+	p.Trigger = 2
+	s.Trigger.Previous = &p
+	s.Trigger.Line = stream.MakeLineAt(5, []byte("Fault\n"), false, s.Trigger.Line.Time)
+	s.Trigger.Line.Trigger = 3
+	c.Lines[0] = s.Trigger.Line
+	assertTimelineRoundTrip(t, s)
+	p.Trigger = 1
+	rejectJointTimeline(t, &s, s.ID)
+	p.Trigger = 0
+	s.Trigger.Line.Trigger = 4
+	c.Lines[0] = s.Trigger.Line
+	assertTimelineRoundTrip(t, s)
+	s.Trigger.Line.Trigger = 5
+	c.Lines[0] = s.Trigger.Line
+	rejectJointTimeline(t, &s, s.ID)
+}
+
+func TestReadSparseTriggerNumber(t *testing.T) {
+	s := exportedTimeline()
+	c := &s.Sample.Channels[1]
+	s.Trigger.InTail = false
+	c.Lines[0].ID = 5
+	c.Lines[0].Trigger = 0
+	c.Lines = append(c.Lines, stream.MakeLineAt(6, []byte("HardFault\n"), false, s.Trigger.Line.Time))
+	c.Received = append(c.Received, c.Received[0])
+	s.Sample.OrderByReceiveTime()
+	c.Lines[1].Trigger = 4
+	assertTimelineRoundTrip(t, s)
+	c.Lines[1].Trigger = 5
+	rejectJointTimeline(t, &s, s.ID)
+}
