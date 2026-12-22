@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import stat
 import struct
 import zipfile
@@ -65,7 +66,43 @@ def invalid_constant(token):
     raise ValueError("invalid JSON constant")
 
 
-def check_snapshot(raw, run):
+# stream.Framer retains up to three bytes of an unfinished UTF-8 sequence
+# at a full frame. Invalid sequences (including ED A0) are already complete
+# to Go's utf8.FullRune, even if some Python decoders would wait for more.
+MAX_LINE_BYTES = 4096
+UTF8_PENDING = re.compile(
+    rb"(?:[\xc2-\xf4]|\xe0[\xa0-\xbf]|[\xe1-\xec\xee-\xef][\x80-\xbf]|\xed[\x80-\x9f]"
+    rb"|(?:\xf0[\x90-\xbf]|[\xf1-\xf3][\x80-\xbf]|\xf4[\x80-\x8f])[\x80-\xbf]?)\Z"
+)
+
+
+def check_window(recording, lines):
+    # The fixed harness starts recording before its sole connection. Line
+    # IDs count from one, including frames before the capture window.
+    first, last = lines[0]["id"], lines[-1]["id"]
+    require(last <= len(recording))
+    start = 0
+    for number in range(1, last + 1):
+        require(start < len(recording))
+        end = start + MAX_LINE_BYTES
+        lf = recording.find(b"\n", start, end)
+        continued = lf < 0 and end <= len(recording)
+        if continued:
+            pending = UTF8_PENDING.search(recording, end - 3, end)
+            if pending:
+                end = pending.start()
+        else:
+            end = lf + 1 if lf >= 0 else len(recording)
+        if number >= first:
+            line = lines[number - first]
+            require(line.get("continued") is continued)
+            value = line.get("hex")
+            require(type(value) is str and len(value) == 2 * (end - start))
+            require(value.isascii() and value.lower() == recording[start:end].hex())
+        start = end
+
+
+def check_snapshot(raw, run, recording):
     # The byte cap alone allows millions of tiny JSON objects. Count containers
     # and separators outside strings before allocating the decoded object tree.
     budget = 65536
@@ -115,6 +152,7 @@ def check_snapshot(raw, run):
         require(type(session) is str and (i == 0 or session == ""))
     require(type(fault.get("id")) is int and type(lines[before].get("trigger")) is int)
     require(0 < lines[before]["trigger"] == fault["id"] < 2**53)
+    check_window(recording, lines)
 
 
 def verified_contents(data):
@@ -147,7 +185,7 @@ def verified_contents(data):
     if "rx" in run:
         require(run["rx"] == listed["rx.raw"]["size"])
     if run["result"] == "PASS":
-        check_snapshot(files["fault.json"], run)
+        check_snapshot(files["fault.json"], run, files["rx.raw"])
     return run, files.get("rx.raw")
 
 

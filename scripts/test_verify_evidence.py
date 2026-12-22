@@ -54,16 +54,25 @@ def package(files, run, *, mutate=None, compression=zipfile.ZIP_STORED):
     return buf.getvalue()
 
 
+def frame(i):
+    return b"private\x00\xff%d\r\n" % i
+
+
+def recording(trigger=125):
+    return b"".join(frame(i) for i in range(1, trigger + 31))
+
+
 def snapshot(trigger=125):
-    lines = [{"id": i} for i in range(trigger - 100, trigger + 31)]
+    lines = [{"id": i, "hex": frame(i).hex(), "continued": False}
+             for i in range(trigger - 100, trigger + 31)]
     lines[100]["trigger"] = 7
     return dict(id=7, triggerId=trigger, before=100, after=30, complete=True,
                 rule="HardFault", reason="", lines=lines, metadata={"transport": "tcp-client"})
 
 
-def passing(fault, trigger=125, **changes):
-    files = {"rx.raw": b"private\x00\xff", "fault.json": fault}
-    run = dict(result="PASS", trigger=trigger, lines=131, tools=29, rx=9,
+def passing(fault, trigger=125, raw=None, **changes):
+    files = {"rx.raw": recording(trigger) if raw is None else raw, "fault.json": fault}
+    run = dict(result="PASS", trigger=trigger, lines=131, tools=29, rx=len(files["rx.raw"]),
                executableSha256="1"*64, fixtureSha256="2"*64,
                sha256=hashlib.sha256(files["rx.raw"]).hexdigest(),
                snapshotSha256=hashlib.sha256(fault).hexdigest())
@@ -116,6 +125,69 @@ class VerifyEvidence(unittest.TestCase):
             bad["lines"][index][field] = value
             with self.subTest(index=index, field=field), self.assertRaises(ValueError):
                 self.verify(passing(json.dumps(bad).encode()))
+
+    def test_pass_hex_must_match_raw_frame_by_id(self):
+        fault = snapshot()
+        raw = recording()
+        start = raw.index(frame(25))
+        window = raw[start:]
+        for i in (0, 100, 130):
+            bad = snapshot()
+            line = bad["lines"][i]
+            line["hex"] = "00" + line["hex"][2:]
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                self.verify(passing(json.dumps(bad).encode()))
+        for value in (None, True, "", "00", "zz", "1", " " + frame(25).hex()):
+            bad = snapshot()
+            bad["lines"][0]["hex"] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.verify(passing(json.dumps(bad).encode()))
+        del fault["lines"][0]["hex"]
+        with self.assertRaises(ValueError):
+            self.verify(passing(json.dumps(fault).encode()))
+
+        good = json.dumps(snapshot()).encode()
+        self.verify(passing(good, raw=raw + b"more\n"))
+        for changed in (raw[:-1], b"extra\n" + raw, raw[:start] + b"x" + window,
+                        raw[:start] + b"wrong\n" + window, raw[:start] + window[1:] + window):
+            with self.subTest(size=len(changed)), self.assertRaises(ValueError):
+                self.verify(passing(good, raw=changed))
+
+    def test_pass_hex_after_split_prefix(self):
+        fault = snapshot(102)
+        first = fault["lines"][0]
+        # A 4096-byte frame before the window defers a UTF-8 lead byte.
+        prefix = b"x"*4095
+        tail = b"\xe4\xb8\xad\r\n"
+        raw = prefix + tail + recording(102)[len(frame(1)+frame(2)):]
+        first["hex"] = tail.hex().upper()
+        self.verify(passing(json.dumps(fault).encode(), 102, raw))
+        for invalid in (0, True, None):
+            first["continued"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.verify(passing(json.dumps(fault).encode(), 102, raw))
+        del first["continued"]
+        with self.assertRaises(ValueError):
+            self.verify(passing(json.dumps(fault).encode(), 102, raw))
+
+    def test_pass_hex_frame_boundaries(self):
+        fault = snapshot(101)
+        first, second = fault["lines"][:2]
+        first["hex"], second["hex"] = first["hex"][:-2], "0a" + second["hex"]
+        with self.assertRaises(ValueError):
+            self.verify(passing(json.dumps(fault).encode(), 101))
+        for lead in (b"", b"\xe4", b"\xe4\xb8", b"\xf0\x90\x80", b"\xed\xa0", b"\xff"):
+            pending = lead if lead not in (b"\xed\xa0", b"\xff") else b""
+            chunk = b"x"*(4096-len(lead)) + lead
+            first.update(hex=chunk[:4096-len(pending)].hex(), continued=True)
+            second["hex"] = (pending + b"\x80\n").hex()
+            raw = chunk + b"\x80\n" + recording(101)[len(frame(1)+frame(2)):-2]
+            fault["lines"][-1]["hex"] = frame(131)[:-2].hex()
+            with self.subTest(lead=lead):
+                self.verify(passing(json.dumps(fault).encode(), 101, raw))
+                first["continued"] = False
+                with self.assertRaises(ValueError):
+                    self.verify(passing(json.dumps(fault).encode(), 101, raw))
 
     def test_snapshot_json_limits(self):
         raw = json.dumps(snapshot()).encode()
@@ -210,14 +282,14 @@ class CompareEvidence(unittest.TestCase):
         same = self.check_pair(old, passing(fault, executableSha256="0"*64), 0)
         self.assertEqual(same["outcome"], "same_observations")
         self.assertFalse(same["sameExecutable"])
-        self.assertEqual(same["raw"], {"sizes": [9, 9], "firstDifference": None})
+        self.assertEqual(same["raw"], {"sizes": [len(recording())]*2, "firstDifference": None})
         partial = dict(result="FAIL", stage="capture", error="TimeoutError",
                        fixtureSha256="2"*64, executableSha256="3"*64)
         for raw, expected in [(b"private", 7), (b"private\x00\x7f", 8), (b"", 0)]:
             new = package({"rx.raw": raw}, partial)
             result = self.check_pair(old, new, 1)
             self.assertEqual(result["outcome"], "pass_to_fail")
-            self.assertEqual(result["raw"], {"sizes": [9, len(raw)], "firstDifference": expected})
+            self.assertEqual(result["raw"], {"sizes": [len(recording()), len(raw)], "firstDifference": expected})
             self.assertEqual(self.check_pair(new, old, 1)["outcome"], "fail_to_pass")
         self.assertNotIn("raw", self.check_pair(old, package({}, partial), 1))
         changed = passing(fault, fixtureSha256="3"*64)
@@ -228,7 +300,10 @@ class CompareEvidence(unittest.TestCase):
     def test_inconsistent_pass_stops_comparison(self):
         fault = json.dumps(snapshot()).encode()
         good = passing(fault)
-        for bad in (passing(fault, trigger=126), passing(fault, lines=132)):
+        changed = snapshot()
+        changed["lines"][0]["hex"] = "00" + changed["lines"][0]["hex"][2:]
+        for bad in (passing(fault, trigger=126), passing(fault, lines=132),
+                    passing(json.dumps(changed).encode())):
             for pair in ((bad, good), (good, bad)):
                 self.assertEqual(self.check_pair(*pair, 2), {"outcome": "invalid_evidence"})
 
