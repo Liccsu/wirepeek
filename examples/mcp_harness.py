@@ -221,6 +221,33 @@ def archive_run(root, result):
         f.write(buf.getbuffer())
 
 
+def replay_capture(call, live_id):
+    # Clearing the ring retains captures, including any later faults from
+    # the same recording. Read the ordered high-water mark before import.
+    call("clear_logs")
+    index = call("list_captures")
+    last = index["lastId"]
+    captures = index["captures"]
+    check(type(live_id) is int and type(last) is int and 0 < live_id <= last < 2**53,
+          "invalid replay baseline")
+    check(type(captures) is list and captures, "missing retained captures")
+    ids = [c["id"] for c in captures]
+    check(all(type(i) is int and 0 < i <= last for i in ids) and max(ids) == last,
+          "inconsistent capture index")
+    last_line = index["cursor"]["line"]
+    check(type(last_line) is int and 0 < last_line < 2**53, "invalid replay cursor")
+    call("open_log", name="rx.raw")
+    replay = call("wait_for_capture", afterId=last, requireComplete=True)
+    check(type(replay["id"]) is int and last < replay["id"] < 2**53, "invalid replay ID")
+    # RAW has no receive clock. Line IDs continue across clear/import.
+    check(replay["at"] == "" and type(replay["triggerId"]) is int
+          and last_line < replay["triggerId"] < 2**53, "invalid replay source")
+    check(replay["rule"] == "HardFault" and replay["complete"] is True
+          and replay.get("timed", False) is False and replay.get("reason", "") == ""
+          and type(replay["before"]) is int and replay["before"] == 100
+          and type(replay["after"]) is int and replay["after"] == 30, "invalid replay window")
+
+
 def exercise(client, listener, root, progress):
     call = client.call
     progress["stage"] = "discovery"
@@ -287,10 +314,7 @@ def exercise(client, listener, root, progress):
     check(exported == capture, "exported snapshot mismatch")
     progress["snapshotSha256"] = hashlib.sha256(snapshot).hexdigest()
     progress["stage"] = "replay"
-    call("clear_logs")
-    call("open_log", name="rx.raw")
-    replay = call("wait_for_capture", afterId=fault["id"], requireComplete=True)
-    check(replay["rule"] == "HardFault", replay)
+    replay_capture(call, fault["id"])
     check(call("get_log_stats")["stats"]["droppedBytes"] == 0, "ingest loss")
     return {"result": "PASS", "tools": len(names), "trigger": fault["triggerId"],
             "lines": detail["total"], "artifacts": str(root)}

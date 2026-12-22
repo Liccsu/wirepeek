@@ -10,7 +10,7 @@ import unittest
 import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
 import mcp_harness as harness
@@ -167,6 +167,89 @@ class HarnessReport(unittest.TestCase):
                 for name, key in [("rx.raw", "sha256"), ("fault.json", "snapshotSha256")]:
                     self.assertEqual(archive.read(name), (root / name).read_bytes())
                     self.assertEqual(info["files"][name]["sha256"], report[key])
+
+    @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "requires WirePeek build")
+    def test_replay_excludes_later_live_faults(self):
+        import verify_evidence
+
+        original = harness.Client.call
+        # Two faults in one recording. Without the last line, only the
+        # second fault is truncated. The first replay window is complete.
+        trace = b"boot\n"*100 + b"HardFault PC=0x08001234\nHardFault\n" + b"x\n"*29
+        for extra, quiet in ((True, False), (False, False), (True, True)):
+            with self.subTest(extra=extra, quiet=quiet), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "uart-fault.txt").write_bytes(trace + (b"x\n" if extra else b""))
+                observed = {}
+
+                def call(client, name, /, **args):
+                    if name == "open_log":
+                        observed["before"] = original(client, "list_captures")["lastId"]
+                        if quiet:
+                            # Substitute a quiet import, leaving the original RX intact.
+                            folder, = (p for p in root.iterdir() if p.is_dir())
+                            (folder / "quiet.raw").write_bytes(b"quiet\n")
+                            args["name"] = "quiet.raw"
+                    if name == "wait_for_capture" and "before" in observed:
+                        observed["after"] = args["afterId"]
+                        if quiet:
+                            args["timeoutMs"] = 500
+                        reply = original(client, name, **args)
+                        observed["id"] = reply["id"]
+                        return reply
+                    return original(client, name, **args)
+
+                with patch.object(harness, "__file__", str(root / "mcp_harness.py")), \
+                        patch.object(harness.Client, "call", call):
+                    status, report = self.invoke(root, os.environ["WIREPEEK_EXE"], archive=True)
+                self.assertEqual(status, 1 if quiet else 0, report)
+                self.assertEqual(observed["before"], 2)
+                self.assertEqual(observed["after"], 2)
+                if quiet:
+                    self.assertEqual(report["stage"], "replay")
+                    self.assertNotIn("id", observed)
+                else:
+                    self.assertEqual(observed["id"], 3)
+                folder = Path(report["artifacts"])
+                archive = folder / report["archive"]
+                verified = verify_evidence.verify(archive.read_bytes())
+                self.assertEqual(verified["result"], "FAIL" if quiet else "PASS")
+                with zipfile.ZipFile(archive) as z:
+                    for member in ("rx.raw", "fault.json"):
+                        self.assertEqual(z.read(member), (folder / member).read_bytes())
+
+    def test_replay_cursor_checks_order_and_ids(self):
+        index = {"lastId": 4, "cursor": {"line": 155}, "captures": [{"id": 4}, {"id": 2}]}
+        replay = {"rule": "HardFault", "id": 5, "triggerId": 280, "at": "",
+                  "complete": True, "before": 100, "after": 30}
+        call = Mock(side_effect=[{}, index, {}, replay])
+        harness.replay_capture(call, 1)
+        self.assertEqual(call.call_args_list, [
+            unittest.mock.call("clear_logs"),
+            unittest.mock.call("list_captures"),
+            unittest.mock.call("open_log", name="rx.raw"),
+            unittest.mock.call("wait_for_capture", afterId=4, requireComplete=True),
+        ])
+        for bad in (True, None, "4", 4.0, -1, 0, 1, 3, 5, 2**53):
+            with self.subTest(last=bad), self.assertRaises(RuntimeError):
+                harness.replay_capture(Mock(side_effect=[{}, dict(index, lastId=bad)]), 2)
+        for ids in ([], [1], [1, 5], [4, True], [4.0], [4, -1], [4, None]):
+            with self.subTest(ids=ids), self.assertRaises(RuntimeError):
+                bad = dict(index, captures=[{"id": i} for i in ids])
+                harness.replay_capture(Mock(side_effect=[{}, bad]), 1)
+        for live in (True, 1.0, 0, 5):
+            with self.subTest(live=live), self.assertRaises(RuntimeError):
+                harness.replay_capture(Mock(side_effect=[{}, index]), live)
+        for bad in (True, None, "5", 5.0, 1, 4, 2**53):
+            with self.subTest(replay=bad), self.assertRaises(RuntimeError):
+                harness.replay_capture(Mock(side_effect=[{}, index, {}, dict(replay, id=bad)]), 1)
+
+        for change in (dict(rule="Watchdog"), dict(complete=False), dict(complete=1),
+                       dict(before=99), dict(before=100.0), dict(after=29), dict(after=30.0),
+                       dict(reason="interrupted"), dict(timed=True), dict(at="12:34:56"),
+                       dict(triggerId=155), dict(triggerId=280.0), dict(triggerId=2**53)):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                harness.replay_capture(Mock(side_effect=[{}, index, {}, dict(replay, **change)]), 1)
 
     def test_failure_archive_uses_only_expected_files(self):
         def fail(client, listener, root, progress):
