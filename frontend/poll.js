@@ -1,6 +1,6 @@
 import { $, call, report, syncSettings, text } from './ui.js';
 import { applyCommand, syncRemote } from './mcp.js';
-import { clearDisconnectTarget, clearSignalTarget, connectionStatus } from './connection.js';
+import { clearDisconnectTarget, clearReconnectTarget, clearSignalTarget, connectionStatus, reconnectPoll } from './connection.js';
 import { clearRecorderTarget, pollRequest, updateEmpty, updateFrame, updateRecorder, viewGuard } from './terminal.js';
 import { updateCaptures } from './captures.js';
 import { sendStatus } from './send.js';
@@ -27,7 +27,7 @@ export function createPoll(throughput) {
   // same command in subsequent polls until the backend times it out.
   let handled;
   return async function poll() {
-    const request = pollRequest();
+    const request = pollRequest(), policyRevision = reconnectPoll();
     let delay = 100, command;
     try {
       const result = await call('Poll', ...request.args);
@@ -36,9 +36,9 @@ export function createPoll(throughput) {
       handled = remote.command?.id;
       const guard = command && Object.keys(command.request).length ? watchView() : null;
       await syncSettings(revision, guard);
-      const changed = await syncRemote(remote, guard);
+      const changed = await syncRemote(remote, guard, policyRevision);
       const conflict = guard?.check();
-      connectionStatus(status, recording, changed, connectionId, sessionId);
+      connectionStatus(status, recording, changed, connectionId, sessionId, result.liveReconnect, policyRevision);
       sendStatus(status.state === 'CONNECTED', connectionId);
       updateRecorder(result, request);
       throughput(frame?.stats, status.state === 'CONNECTED');
@@ -54,6 +54,7 @@ export function createPoll(throughput) {
     } catch (err) {
       clearSignalTarget();
       clearDisconnectTarget();
+      clearReconnectTarget();
       clearRecorderTarget();
       if (command) {
         // Keep local IPC details out of the remote error.
