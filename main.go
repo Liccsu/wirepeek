@@ -193,7 +193,9 @@ func (t *Terminal) PortDetails() ([]transport.PortInfo, error) { return transpor
 func (t *Terminal) Send(connectionID uint64, text, mode, ending string) error {
 	return t.core.SendOnConnection(connectionID, text, mode, ending, nil)
 }
-func (t *Terminal) Signals(dtr, rts bool) error                { return t.core.SetSignals(dtr, rts) }
+func (t *Terminal) Signals(connectionID uint64, dtr, rts bool) error {
+	return t.core.SetSignalsOnConnection(connectionID, dtr, rts)
+}
 func (t *Terminal) Clear() error                               { return t.core.Clear() }
 func (t *Terminal) Search(q engine.Query) (engine.Page, error) { return t.core.Search(q) }
 

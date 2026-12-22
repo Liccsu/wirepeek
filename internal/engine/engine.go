@@ -660,6 +660,18 @@ func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc 
 	return nil
 }
 func (e *Engine) SetSignals(dtr, rts bool) error {
+	return e.setSignals(0, dtr, rts)
+}
+
+// SetSignalsOnConnection requires the serial connection shown by the desktop.
+func (e *Engine) SetSignalsOnConnection(id uint64, dtr, rts bool) error {
+	if id == 0 {
+		return fmt.Errorf("请选择已连接的串口")
+	}
+	return e.setSignals(id, dtr, rts)
+}
+
+func (e *Engine) setSignals(id uint64, dtr, rts bool) error {
 	if !e.writeMu.TryLock() {
 		return fmt.Errorf("TX_BUSY")
 	}
@@ -669,6 +681,9 @@ func (e *Engine) SetSignals(dtr, rts bool) error {
 	e.linkMu.Unlock()
 	if link == nil {
 		return fmt.Errorf("connect a serial port first")
+	}
+	if id != 0 && link.id != id {
+		return fmt.Errorf("串口连接已变化，请重新核对 DTR / RTS")
 	}
 	p, ok := link.Link.(interface {
 		SetDTR(bool) error
