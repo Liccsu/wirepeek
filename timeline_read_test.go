@@ -247,3 +247,39 @@ func TestTriggerWindowRead(t *testing.T) {
 	s.Sample.OrderByReceiveTime()
 	assertTimelineRoundTrip(t, s)
 }
+
+func TestReadTimelinePrefixCounts(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		first, evicted uint64
+		omitted        int
+	}{
+		{"evicted", 1, 1, 0},
+		{"omitted", 1, 0, 1},
+		{"combined", 2, 1, 1},
+		{"zero ID", 0, 0, 0},
+		{"negative", 1, 0, -1},
+		{"overflow", 1, ^uint64(0), 1},
+		{"limit", safeInt, safeInt - 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := exportedTimeline()
+			c := &s.Sample.Channels[0]
+			c.Lines[0].ID, c.Evicted, c.Omitted = tc.first, tc.evicted, tc.omitted
+			rejectJointTimeline(t, &s, s.ID)
+		})
+	}
+	s := exportedTimeline()
+	s.Trigger = nil // Manual v1 exports have the same prefix counts.
+	c := &s.Sample.Channels[0]
+	c.Lines[0].ID, c.Evicted, c.Omitted = 4, 1, 2
+	assertTimelineRoundTrip(t, s)
+	c.Lines[0].ID = 10 // Clearing the ring does not reset the line sequence.
+	assertTimelineRoundTrip(t, s)
+	c.Lines[0].ID, c.Evicted, c.Omitted = safeInt, safeInt-10000, 9999
+	assertTimelineRoundTrip(t, s)
+	c.Lines, c.Received, c.Evicted = nil, nil, 0
+	rejectJointTimeline(t, &s, s.ID)
+	c.Omitted = 0
+	assertTimelineRoundTrip(t, s)
+}
