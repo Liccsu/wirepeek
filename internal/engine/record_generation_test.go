@@ -18,7 +18,19 @@ func TestRecordingGenerationDrain(t *testing.T) {
 	w := &stalledWriter{release: make(chan struct{}), entered: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(w.release) })
 	defer release()
-	if _, err := e.startRecording(func() (*recorder, error) { return newWriterRecorder("old", w, nil), nil }); err != nil {
+	old := filepath.Join(t.TempDir(), "old")
+	if err := os.WriteFile(old, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.startRecording(func() (*recorder, error) {
+		r := newWriterRecorder(old, w, nil)
+		recordingFiles.Store(r, info)
+		return r, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	e.record.Load().offer([]byte("pending"), 0)
@@ -41,12 +53,23 @@ func TestRecordingGenerationDrain(t *testing.T) {
 	if err := e.StopRecordingByID(id); err == nil {
 		t.Fatal("retired writer")
 	}
+	for _, name := range []string{old, path} {
+		if _, err := PrepareExport(t.Context(), name); err == nil {
+			t.Fatal("unprotected writer", name)
+		}
+	}
 	release()
 	if err := <-stopped; err != nil {
 		t.Fatal(err)
 	}
 	if err := <-started; err != nil {
 		t.Fatal(err)
+	}
+	if _, err := PrepareExport(t.Context(), old); err != nil {
+		t.Fatal("retired writer", err)
+	}
+	if _, err := PrepareExport(t.Context(), path); err == nil {
+		t.Fatal("replacement lost protection")
 	}
 	if v := e.Poll(0); !v.Recording.Active || v.Recording.Path != path || v.Recording.Bytes != 0 {
 		t.Fatal(v.Recording)

@@ -108,19 +108,15 @@ func TestChannelRecordingDialog(t *testing.T) {
 	}
 }
 
-// Hold the finish step explicitly: the engine tests cover blocked writes,
-// while this test checks desktop membership and frozen evidence in the gap.
-func TestChannelRecordingRemove(t *testing.T) {
-	app := Terminal{core: engine.New()}
-	defer app.core.Close()
-	defer app.channels.Close()
+func desktopRecordingPeers(t *testing.T, app *Terminal) (string, func(string) (engine.ChannelTarget, net.Conn)) {
+	t.Helper()
 	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	t.Cleanup(func() { l.Close() })
 	address := l.Addr().String()
-	open := func(kind string) (engine.ChannelTarget, net.Conn) {
+	return address, func(kind string) (engine.ChannelTarget, net.Conn) {
 		t.Helper()
 		id, err := app.AddChannel(kind, address, "utf-8")
 		if err != nil {
@@ -151,6 +147,15 @@ func TestChannelRecordingRemove(t *testing.T) {
 		t.Fatal("connection timeout")
 		return engine.ChannelTarget{}, nil
 	}
+}
+
+// Hold the finish step explicitly: the engine tests cover blocked writes,
+// while this test checks desktop membership and frozen evidence in the gap.
+func TestChannelRecordingRemove(t *testing.T) {
+	app := Terminal{core: engine.New()}
+	defer app.core.Close()
+	defer app.channels.Close()
+	address, open := desktopRecordingPeers(t, &app)
 	a, first := open("tcp")
 	b, peer := open("rtt")
 	fault := func(target engine.ChannelTarget, c net.Conn, raw string) {

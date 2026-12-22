@@ -83,11 +83,7 @@ func (t *Terminal) saveTimeline(ctx context.Context, id uint64, choose func() (s
 	if err = ctx.Err(); err != nil {
 		return "", err
 	}
-	data, err := a.lookup(id)
-	if err != nil {
-		return "", err
-	}
-	if _, err = writeDesktopExport(path, data); err != nil {
+	if _, err = writeDesktopExport(ctx, path, func() ([]byte, error) { return a.lookup(id) }); err != nil {
 		return "", err
 	}
 	return path, nil

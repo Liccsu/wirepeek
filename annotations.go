@@ -100,9 +100,5 @@ func (t *Terminal) saveAnnotations(ctx context.Context, id uint64, digest string
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	b, err := json.MarshalIndent(a, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	return writeDesktopExport(path, b)
+	return writeDesktopExport(ctx, path, func() ([]byte, error) { return json.MarshalIndent(a, "", "  ") })
 }

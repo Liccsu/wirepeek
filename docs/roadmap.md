@@ -1291,3 +1291,17 @@ Go 1.27.3 的依赖校验、vet、定向竞态 10 轮、Node 411 项通过。全
 Go 1.27.3 依赖校验、vet、主包常规和竞态、定向竞态 10 轮、Node 418 项通过。Linux amd64 打包回读核对程序和七个随包文件。MCP 回环、证据包核验及八组边界通过，旧故障 100 轮零误判。与上轮本机包接收的 6,485 字节逐字节一致。
 
 最终程序 Python 66 项通过。全量 Go 常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，仅排除这四项后两套各九包通过。未复跑一分钟持续收流，未验原生保存框、Windows 文件系统别名或真实设备。下一步核对本轮三端 CI 和原生保存框中的实际文件名。
+
+### 2026-12-22　桌面导出 JSON 时保护正在录制和收尾的 RAW
+
+[索引导出修复 CI](https://github.com/Liccsu/wirepeek/actions/runs/50971641566) 三端通过。在 d6cb2061 的临时副本中，选择仍在录制的主通道和附加通道文件，故障快照、联合记录与去敏定位摘要均能替换原文件。模拟停止接收后暂缓刷盘，六种组合仍会报告导出成功。另用内存管道与本机 TCP 回环复现，两路停录分别报告写入 16、17 字节且零丢失，但原路径读出的是 JSON。
+
+现在从独占创建 RAW 文件到刷盘、关闭文件及分界索引收尾结束，按录制器登记实际文件身份。即使旧录制器已被替换，或附加通道已从列表摘除，仍保护原文件。桌面在选定路径后、编码前核对目标，在临时文件写完后再核对一次并替换。两次检查分别与开录互斥，目标从不存在变为存在、消失或变为另一文件时，拒绝替换。普通文件及选择前已结束的录制仍可明确覆盖。未改录制格式、MCP 权限或接收队列。
+
+用 `go test -race -count=10 -run '^Test(DesktopExport.*|RecordingExport.*|RecordingGenerationDrain|ChannelRecordingRemove|PrivateAnnotationExport|TimelineExport|SummaryPickerCancellationAndExclusion)$' . ./internal/engine` 复跑。覆盖主通道的目录授权开录、附加 TCP、已摘除和旧代收尾、文件别名、取消、编码期间开录并结束、开录与最终替换并发，以及完成后再次覆盖。
+
+本机 Go 1.27.3 依赖核验、vet、定向竞态 10 轮、Node 418 项和 Python 66 项通过。全量常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，排除这四项后两套各九包通过。Linux amd64 打包回读核对程序与七个随包文件。MCP 回环及证据核验通过，与 d6cb2061 本机构建收到的 6,485 字节逐字节一致。八组边界通过，旧故障 100 轮零误判。两种一分钟持续收流各收到 5,529,600 字节，零丢弃，RAW 逐字节与摘要一致。时长模式完成 59 轮联合取样。
+
+只协调本进程内的开录和桌面 JSON 保存。按系统文件身份核对，无法保证识别外部原地改写、文件编号复用或最终核对后的外部调换。慢文件系统的身份核对与替换可能延迟其他开录及等待开录的控制操作。编码、临时文件写入、同步、接收和录制排空不等这把锁。未验原生保存框、Windows 文件别名、真实慢盘或实物设备。
+
+下一步核对本轮三端 CI，再验证桌面断开请求在同地址重新连接、重试和文件导入时是否仍指向原会话。

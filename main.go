@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -312,18 +313,25 @@ func (t *Terminal) saveCapture(ctx context.Context, id uint64, choose func() (st
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	b, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	return writeDesktopExport(path, b)
+	return writeDesktopExport(ctx, path, func() ([]byte, error) { return json.MarshalIndent(c, "", "  ") })
 }
 
-func writeDesktopExport(path string, data []byte) (string, error) {
+func writeDesktopExport(ctx context.Context, path string, encode func() ([]byte, error)) (string, error) {
 	if engine.IsRecordingIndexPath(path) {
 		return "", fmt.Errorf("请勿使用分界索引扩展名 .wpidx 导出 JSON")
 	}
-	return path, workspace.WriteFile(path, data)
+	commit, err := engine.PrepareExport(ctx, path)
+	if err == nil {
+		data, encodeErr := encode()
+		if encodeErr != nil {
+			return "", encodeErr
+		}
+		err = workspace.WriteFileWithRename(path, data, commit)
+	}
+	if errors.Is(err, engine.ErrExportRecording) || errors.Is(err, engine.ErrExportChanged) || ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return "", err
+	}
+	return path, err
 }
 
 func main() {

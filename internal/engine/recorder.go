@@ -69,11 +69,19 @@ func newRecorderAt(dir *os.Root, name string) (*recorder, error) {
 		}
 		return nil, errors.Join(fmt.Errorf("RAW_INDEX: %s%s: %w", name, indexSuffix, err), dir.Close())
 	}
+	recordingSetup.RLock()
+	defer recordingSetup.RUnlock()
 	f, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("raw log: %w", err), dir.Close())
 	}
-	return newWriterRecorder(filepath.Join(dir.Name(), name), f, dir), nil
+	info, err := f.Stat()
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("raw log: %w", err), f.Close(), dir.Close())
+	}
+	r := newWriterRecorder(filepath.Join(dir.Name(), name), f, dir)
+	recordingFiles.Store(r, info)
+	return r, nil
 }
 func newWriterRecorder(path string, w io.WriteCloser, dir *os.Root) *recorder {
 	r := &recorder{path: path, queue: make(chan rawChunk, 128), stop: make(chan struct{}), done: make(chan struct{})}
@@ -152,6 +160,7 @@ func (w countingWriter) Write(b []byte) (int, error) {
 
 func (r *recorder) run(w io.WriteCloser, dir *os.Root) {
 	defer close(r.done)
+	defer recordingFiles.Delete(r)
 	var idx indexWriter
 	digest := sha256.New()
 	// Count only bytes accepted by the file, not bytes in the buffer.
