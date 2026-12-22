@@ -1241,3 +1241,13 @@ Python 66 项与分帧模糊测试通过。Go 全量常规和竞态均仅上节�
 Go 1.27.3 的依赖校验、vet、定向竞态 10 轮、Node 411 项通过。全量常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，仅排除这四项后两套各九包通过。Linux amd64 打包回读核对程序和七个随包文件。MCP 固定回环及证据核验通过，与上轮 RAW 本机包的接收原文 6,485 字节一致。
 
 新包 Python 66 项和八组边界通过，旧故障 100 轮零误判。界面只用模拟 IPC，未验原生窗口、真实串口、探针或目标板。下一步核对本项三端 CI，再以模拟串口验证 DTR 和 RTS 控制线操作能否在同址重接后拒绝旧界面请求。
+
+### 2026-12-22　桌面应用 DTR 和 RTS 前核对串口连接
+
+在 03deddbb 的内存模拟中，同址重新接入后，旧界面发起的控制线操作会调用新连接的 DTR 和 RTS。模拟窗口也会用旧成功回执覆盖新的提示。
+
+桌面现在随操作传入当前连接编号，后端在写锁内核对同一连接对象。编号为零、连接已替换时不调用驱动。DTR 失败不再调用 RTS，RTS 失败保留已更新的 DTR。轮询出错立即撤销界面目标。同号恢复时，在途操作返回前不允许再次应用。更换目标或轮询中断后的旧回执不再显示，已经进入驱动的操作无法撤回，需另行核对实际状态。等待期间更改勾选项不会把旧成功误报成当前选择已生效。未改变 MCP、设备权限或连接时的默认配置。
+
+复跑用 `go test -race -count=10 -run '^Test(DesktopSignalsReplacedLink|SerialSignals)$' . ./internal/engine` 和 `node --test --test-name-pattern='desktop signal controls' scripts/ports.test.mjs`。本机 Go 1.27.3 依赖校验、vet、主包及引擎常规测试、定向竞态 10 轮、Node 413 项、Linux amd64 构建通过。使用内存管道和界面替身，未测真实电平、复位或原生窗口。
+
+截至北京时间 11:28，[主发送栏 CI](https://github.com/Liccsu/wirepeek/actions/runs/50963051960) 的 macOS 已通过，Windows 和 Linux 仍在执行。下一步核对三端结果，补本项全量 Go 与竞态、打包回读、MCP 回环、Python、八组边界和持续收流。

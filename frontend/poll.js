@@ -1,6 +1,6 @@
 import { $, call, report, syncSettings, text } from './ui.js';
 import { applyCommand, syncRemote } from './mcp.js';
-import { connectionStatus } from './connection.js';
+import { clearSignalTarget, connectionStatus } from './connection.js';
 import { pollRequest, updateEmpty, updateFrame, updateRecorder, viewGuard } from './terminal.js';
 import { updateCaptures } from './captures.js';
 import { sendStatus } from './send.js';
@@ -37,7 +37,7 @@ export function createPoll(throughput) {
       await syncSettings(revision, guard);
       const changed = await syncRemote(remote, guard);
       const conflict = guard?.check();
-      connectionStatus(status, recording, changed);
+      connectionStatus(status, recording, changed, connectionId);
       sendStatus(status.state === 'CONNECTED', connectionId);
       updateRecorder(recording);
       throughput(frame?.stats, status.state === 'CONNECTED');
@@ -51,6 +51,7 @@ export function createPoll(throughput) {
         await applyCommand(pending, conflict);
       }
     } catch (err) {
+      clearSignalTarget();
       if (command) {
         // Keep local IPC details out of the remote error.
         await applyCommand(command, Error('桌面同步失败。')).catch(() => {});

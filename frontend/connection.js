@@ -405,7 +405,14 @@ function lockTarget(locked) {
   $('linkSettings').disabled = locked;
   for (const el of document.querySelectorAll('.profile')) el.disabled = locked;
 }
-export function connectionStatus(s, recording, changed) {
+// A missed poll revokes the UI target, but a request for that ID may still be pending.
+const pendingSignals = new Set();
+let signalTarget;
+export function clearSignalTarget() {
+  signalTarget = undefined;
+  $('applySignals').disabled = true;
+}
+export function connectionStatus(s, recording, changed, connectionId) {
   const retry = !!s.retryAt,
     active = s.state !== 'DISCONNECTED' || retry;
   const importing = s.state === 'IMPORTING';
@@ -446,6 +453,12 @@ export function connectionStatus(s, recording, changed) {
     $('disconnect').hidden = !active;
   }
   $('applySignals').hidden = !live || kind() !== 'serial';
+  if ($('applySignals').hidden || !Number.isSafeInteger(connectionId) || connectionId <= 0) {
+    clearSignalTarget();
+  } else if (signalTarget?.id !== connectionId) {
+    signalTarget = { id: connectionId };
+    $('applySignals').disabled = pendingSignals.has(connectionId);
+  }
   $('dtr').disabled = $('rts').disabled = active && !live;
   $('connect').disabled = submitting || active;
   $('disconnect').disabled = submitting || !active;
@@ -712,8 +725,22 @@ export function initConnections(startup) {
   });
   click('refreshPorts', refreshPorts);
   click('applySignals', async () => {
-    await call('Signals', $('dtr').checked, $('rts').checked);
-    notify('已更新 DTR / RTS');
+    const target = signalTarget;
+    if (!target || pendingSignals.has(target.id) || kind() !== 'serial') return;
+    const dtr = $('dtr').checked, rts = $('rts').checked;
+    pendingSignals.add(target.id);
+    $('applySignals').disabled = true;
+    try {
+      await call('Signals', target.id, dtr, rts);
+      if (target === signalTarget && dtr === $('dtr').checked && rts === $('rts').checked) {
+        notify('已更新 DTR / RTS');
+      }
+    } catch (err) {
+      if (target === signalTarget) throw err;
+    } finally {
+      pendingSignals.delete(target.id);
+      if (target.id === signalTarget?.id) $('applySignals').disabled = false;
+    }
   });
   $('connectionForm').addEventListener(
     'invalid',

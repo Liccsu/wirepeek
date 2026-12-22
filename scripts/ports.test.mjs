@@ -1444,3 +1444,74 @@ test('MCP policy changes preserve valid and rejected offline drafts until the ne
   timerStatus('DISCONNECTED');
   assert.deepEqual(await timerCalls(), timerPair(2700, 15, 0));
 });
+
+test('desktop signal controls ignore stale acknowledgments and require a selected connection', async () => {
+  const { get, connectionStatus } = mock;
+  const calls = [], pending = Promise.withResolvers();
+  const original = window.mygo.call;
+  get('kind').value = 'serial';
+  const live = { state: 'CONNECTED', endpoint: 'COM7', error: '', at: new Date().toISOString() };
+  const apply = () => get('applySignals').events.click();
+  window.mygo.call = (...args) => { calls.push(args); return calls.length === 1 ? pending.promise : undefined; };
+  try {
+    connectionStatus(live, {}, true, 41);
+    get('dtr').checked = true;
+    get('rts').checked = false;
+    get('toast').textContent = 'next';
+    const old = apply();
+    connectionStatus(live, {}, false, 42);
+    pending.resolve();
+    await old;
+    assert.equal(get('toast').textContent, 'next');
+    connectionStatus(live, {}, false, 0);
+    await apply();
+    assert.equal(calls.length, 1);
+    connectionStatus(live, {}, false, 42);
+    await apply();
+    assert.deepEqual(calls, [['Terminal.Signals',41,true,false], ['Terminal.Signals',42,true,false]]);
+    assert.equal(get('toast').textContent, '已更新 DTR / RTS');
+  } finally {
+    window.mygo.call = original;
+  }
+});
+
+test('desktop signal controls isolate pending requests across poll errors and checkbox changes', async () => {
+  const { clearSignalTarget } = await import('../frontend/connection.js');
+  const { get, connectionStatus } = mock;
+  const original = window.mygo.call;
+  get('kind').value = 'serial';
+  const live = { state: 'CONNECTED', endpoint: 'COM7', error: '', at: new Date().toISOString() };
+  const poll = id => connectionStatus(live, {}, false, id);
+  const apply = () => get('applySignals').events.click();
+  const calls = [];
+  try {
+    for (const action of ['edit', 'miss', 'replace']) {
+      const pending = Promise.withResolvers();
+      const count = calls.length;
+      window.mygo.call = (...args) => { calls.push(args); return pending.promise; };
+      get('toast').textContent = get('noticeText').textContent = 'new';
+      poll(51);
+      get('dtr').checked = true;
+      get('rts').checked = false;
+      const old = apply();
+      poll(51);
+      if (action === 'miss') {
+        clearSignalTarget();
+        await apply();
+        poll(51);
+      }
+      const duplicate = apply();
+      if (action === 'replace') poll(52);
+      if (action === 'edit') get('rts').checked = true;
+      if (action === 'replace') pending.reject(Error('stale error'));
+      else pending.resolve();
+      await Promise.all([old, duplicate]);
+      assert.equal(calls.length, count + 1, action);
+      assert.equal(get('applySignals').disabled, false);
+      assert.equal(get('toast').textContent, 'new', action);
+      assert.equal(get('noticeText').textContent, 'new', action);
+    }
+  } finally {
+    window.mygo.call = original;
+  }
+});
