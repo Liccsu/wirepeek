@@ -178,6 +178,12 @@ func Save(path string, s Settings) error {
 }
 
 func WriteFile(path string, data []byte) error {
+	return WriteFileWithRename(path, data, func(temp string) error { return os.Rename(temp, path) })
+}
+
+// WriteFileWithRename stages and syncs a private file before handing
+// only the final replacement to the caller.
+func WriteFileWithRename(path string, data []byte, rename func(string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -192,7 +198,7 @@ func WriteFile(path string, data []byte) error {
 	}
 	err = errors.Join(err, f.Close())
 	if err == nil {
-		err = os.Rename(f.Name(), path)
+		err = rename(f.Name())
 	}
 	if err != nil {
 		return errors.Join(err, os.Remove(f.Name()))
