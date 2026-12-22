@@ -7,6 +7,7 @@ import io
 import json
 import os
 import queue
+import re
 import shutil
 import stat
 import socket
@@ -221,6 +222,56 @@ def archive_run(root, result):
         f.write(buf.getbuffer())
 
 
+def snapshot_bytes(value):
+    # Compare JSON types as well as values (in Python True == 1 == 1.0).
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                      separators=(",", ":")).encode()
+
+
+def capture_window(call, fault):
+    # get_capture has a byte budget even with the default 131-line limit.
+    # Require forward progress and bound the whole snapshot across replies.
+    capture_id, trigger = fault["id"], fault["triggerId"]
+    check(type(capture_id) is int and 0 < capture_id < 2**53
+          and type(trigger) is int and 100 < trigger < 2**53 - 30, "invalid capture IDs")
+    lines = []
+    budget = LIMITS["fault.json"]
+    while len(lines) < 131:
+        offset = len(lines)
+        page = call("get_capture", id=capture_id, includeHex=True, offset=offset)
+        check(type(page["capture"]) is dict, "invalid capture header")
+        header = page["capture"].copy()
+        chunk = header.pop("lines")
+        check(type(page["total"]) is int and page["total"] == 131
+              and type(chunk) is list and 0 < len(chunk) <= 131 - offset, "invalid capture page")
+        end = offset + len(chunk)
+        check(type(page["nextOffset"]) is int and page["nextOffset"] == end
+              and page["more"] is (end < 131), "invalid capture offset")
+        stamp = snapshot_bytes(header)
+        if offset == 0:
+            check(type(header["id"]) is int and header["id"] == capture_id
+                  and type(header["triggerId"]) is int and header["triggerId"] == trigger,
+                  "wrong capture")
+            capture, first_stamp = header, stamp
+            budget -= len(stamp)
+        else:
+            check(stamp == first_stamp, "capture changed between pages")
+        for i, line in enumerate(chunk, offset):
+            check(type(line) is dict and type(line["id"]) is int and line["id"] == trigger - 100 + i,
+                  "unexpected capture line")
+            check(all(type(v) in (str, int, bool) for v in line.values())
+                  and type(line["continued"]) is bool
+                  and type(line["text"]) is str and len(line["text"]) <= 4096, "invalid capture row")
+            value = line["hex"]
+            check(type(value) is str and 0 < len(value) <= 8192
+                  and len(value) % 2 == 0 and re.fullmatch("[0-9A-Fa-f]+", value), "invalid capture hex")
+        budget -= len(snapshot_bytes(chunk))
+        check(budget >= 0, "oversized capture")
+        lines.extend(chunk)
+    capture["lines"] = lines
+    return capture
+
+
 def replay_capture(call, live_id):
     # Clearing the ring retains captures, including any later faults from
     # the same recording. Read the ordered high-water mark before import.
@@ -301,9 +352,7 @@ def exercise(client, listener, root, progress):
     check(read_evidence(root, "rx.raw") == expected, "RX file differs from wire data")
     progress.update(rx=len(expected), sha256=hashlib.sha256(expected).hexdigest())
     progress["stage"] = "verify_capture"
-    detail = call("get_capture", id=fault["id"], includeHex=True)
-    capture = detail["capture"]
-    check(detail["total"] == 131 and capture["lines"][100]["id"] == fault["triggerId"], fault)
+    capture = capture_window(call, fault)
     check(capture["metadata"]["transport"] == "tcp-client", capture["metadata"])
     evidence = call("get_evidence", id=fault["id"])["evidence"]
     check("0x08001234" in evidence, "missing PC")
@@ -311,13 +360,13 @@ def exercise(client, listener, root, progress):
     call("export_capture", id=fault["id"], name="fault.json")
     snapshot = read_evidence(root, "fault.json")
     exported = json.loads(snapshot)
-    check(exported == capture, "exported snapshot mismatch")
+    check(snapshot_bytes(exported) == snapshot_bytes(capture), "exported snapshot mismatch")
     progress["snapshotSha256"] = hashlib.sha256(snapshot).hexdigest()
     progress["stage"] = "replay"
     replay_capture(call, fault["id"])
     check(call("get_log_stats")["stats"]["droppedBytes"] == 0, "ingest loss")
     return {"result": "PASS", "tools": len(names), "trigger": fault["triggerId"],
-            "lines": detail["total"], "artifacts": str(root)}
+            "lines": len(capture["lines"]), "artifacts": str(root)}
 
 
 def main():
