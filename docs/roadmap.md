@@ -1371,3 +1371,13 @@ Go 1.27.3 依赖核验、vet、定向竞态 10 轮和 Node 425 项通过。全�
 上版同轮 Linux 和 macOS 通过。本轮在 Linux amd64 重建并解包，校验 SHA-256、程序、七个随包文件与内嵌的 mcp.js、terminal.js。解包程序的 Python 66 项、MCP 回环、归档核验和八组边界均通过，旧故障 100 轮零误判。两版回环包比较为 `same_observations`，接收的 6,485 字节逐字节一致。
 
 Go 1.27.3 依赖校验及 vet 通过。全量常规和竞态测试仍仅上节四项 Unix 域套接字用例因权限失败。只排除这四项后，两套各九包通过。本地未验 Windows 发布目录、原生窗口或实物硬件。下一步核对三端 CI，重点复查 Windows 打包阶段的第二次 Go 测试。上节高负载积压和旧书签残留仍待单独处理。
+
+### 2026-12-22　核对固定回环证据包中的触发行与快照窗口
+
+在原核验脚本上，仅改真实通过包清单中的 `run.trigger`（125 改为 126）或 `run.lines`（131 改为 132），保留 RAW、快照及全部成员摘要，单包核验仍返回 0 和 `consistent`，与原包比较却返回 1 和 `changed_observations`。修复后，单包及两个比较方向都返回 2 和 `invalid_evidence`。
+
+仅对 `wirepeek.loopback.v1` 的 PASS 包，`scripts/verify_evidence.py` 现在从摘要已核对的 `fault.json` 检查 TCP 客户端的完整 HardFault 行数窗口。核对前 100 行、触发行和后 30 行，要求行号连续、触发行标记与快照编号一致、无缺口或中途切换会话。清单触发行号与总行数都须与快照相符。另一个真实样例多一行，触发在第 126 行，正常通过。缺失样例、导出中断和回放失败的包仍可按已有证据核验，保留 FAIL 结果。
+
+沿用原有 ZIP 和成员大小上限。加载快照 JSON 前限制嵌套至六层，字符串外的数组及对象起始符、逗号和冒号合计至多 65,536 个。合成包把 RAW、索引和快照分别填到 2、1 和 8 MiB，正常核验。换为含 250 万个空对象的快照并重算摘要，核验拒绝。两次 Linux 子进程的最高常驻内存观测为 43 MiB，具体占用依输入和运行环境而变。此检查不重新从 RAW 解码文本，也不能验证证据来源。
+
+[上版同刻清屏修复 CI](https://github.com/Liccsu/wirepeek/actions/runs/50994676707) 三端通过。从 f37bd6ba 接续，本轮仅调整离线核验脚本、测试与文档。使用上节 Linux amd64 程序重跑 MCP 回环，归档核验通过，比较为 `same_observations`，6,485 字节逐字节一致。八组边界均通过，旧故障 100 轮零误判。设置 `WIREPEEK_EXE` 后完整 Python 71 项通过，无跳过。可用 `python -B -m unittest discover -s scripts -p 'test_verify_evidence.py' -v` 单跑 14 项。未重跑未改动的 Go 和 Node 全套，未连接设备或操作原生窗口。下一步核对三端 CI，并评估如何逐行对照快照中的 HEX 与 RAW。

@@ -55,6 +55,68 @@ def _members(data, limits):
         return {item.filename: z.read(item) for item in z.infolist()}
 
 
+def snapshot_integer(token):
+    # Go exports at most uint64. Bound conversion on older Python versions too.
+    require(len(token) <= 20)
+    return int(token)
+
+
+def invalid_constant(token):
+    raise ValueError("invalid JSON constant")
+
+
+def check_snapshot(raw, run):
+    # The byte cap alone allows millions of tiny JSON objects. Count containers
+    # and separators outside strings before allocating the decoded object tree.
+    budget = 65536
+    depth = 0
+    quoted = escaped = False
+    for byte in raw:
+        if escaped:
+            escaped = False
+        elif quoted and byte == 92:  # backslash
+            escaped = True
+        elif byte == 34:  # double quote
+            quoted = not quoted
+        elif not quoted:
+            if byte in b"[{":
+                depth += 1
+                require(depth <= 6)  # Match stream.checkShape.
+            elif byte in b"]}":
+                depth -= 1
+                require(depth >= 0)
+            if byte in b"[{,:":
+                budget -= 1
+                require(budget >= 0)
+    fault = json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                       parse_constant=invalid_constant, parse_int=snapshot_integer)
+    require(type(fault) is dict)
+    for key in ("triggerId", "before", "after"):
+        require(type(fault.get(key)) is int)
+    # wirepeek.loopback.v1 uses the fixed complete window in mcp_harness.py.
+    before, after = fault["before"], fault["after"]
+    require((before, after) == (100, 30) and fault.get("complete") is True)
+    require(fault.get("rule") == "HardFault" and fault.get("reason", "") == "")
+    require(fault.get("timed", False) is False and fault.get("beforeReason", "") == "")
+    for key in ("beforeMs", "afterMs"):
+        if key in fault:
+            require(type(fault[key]) is int and 0 <= fault[key] < 2**63)
+    metadata = fault.get("metadata")
+    require(type(metadata) is dict and metadata.get("transport") == "tcp-client")
+    require(metadata.get("trigger_prefix_missing", "false") == "false")
+    lines = fault.get("lines")
+    require(type(lines) is list and len(lines) == run["lines"] == before + 1 + after)
+    require(fault["triggerId"] == run["trigger"])
+    for i, line in enumerate(lines):
+        require(type(line) is dict and type(line.get("id")) is int)
+        require(0 < line["id"] == run["trigger"] - before + i < 2**53)
+        gap, session = line.get("gap", 0), line.get("session", "")
+        require(type(gap) is int and gap == 0)
+        require(type(session) is str and (i == 0 or session == ""))
+    require(type(fault.get("id")) is int and type(lines[before].get("trigger")) is int)
+    require(0 < lines[before]["trigger"] == fault["id"] < 2**53)
+
+
 def verified_contents(data):
     files = members(data)
     manifest = json.loads(files.pop("manifest.json").decode("utf-8"), object_pairs_hook=unique)
@@ -84,6 +146,8 @@ def verified_contents(data):
             require(name in listed and run[key] == listed[name]["sha256"])
     if "rx" in run:
         require(run["rx"] == listed["rx.raw"]["size"])
+    if run["result"] == "PASS":
+        check_snapshot(files["fault.json"], run)
     return run, files.get("rx.raw")
 
 

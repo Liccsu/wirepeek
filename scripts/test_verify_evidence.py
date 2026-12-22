@@ -54,11 +54,81 @@ def package(files, run, *, mutate=None, compression=zipfile.ZIP_STORED):
     return buf.getvalue()
 
 
+def snapshot(trigger=125):
+    lines = [{"id": i} for i in range(trigger - 100, trigger + 31)]
+    lines[100]["trigger"] = 7
+    return dict(id=7, triggerId=trigger, before=100, after=30, complete=True,
+                rule="HardFault", reason="", lines=lines, metadata={"transport": "tcp-client"})
+
+
+def passing(fault, trigger=125, **changes):
+    files = {"rx.raw": b"private\x00\xff", "fault.json": fault}
+    run = dict(result="PASS", trigger=trigger, lines=131, tools=29, rx=9,
+               executableSha256="1"*64, fixtureSha256="2"*64,
+               sha256=hashlib.sha256(files["rx.raw"]).hexdigest(),
+               snapshotSha256=hashlib.sha256(fault).hexdigest())
+    run.update(changes)
+    return package(files, run)
+
+
 class VerifyEvidence(unittest.TestCase):
     def setUp(self):
         import verify_evidence
         self.verify = verify_evidence.verify
         self.run_info = dict(result="FAIL", stage="startup", error="RuntimeError")
+
+    def test_pass_counts_must_match_snapshot(self):
+        for trigger in (101, 126):
+            fault = json.dumps(snapshot(trigger)).encode()
+            self.assertEqual(self.verify(passing(fault, trigger))["trigger"], trigger)
+            for bad in (passing(fault, trigger+1), passing(fault, trigger, lines=132)):
+                with self.subTest(trigger=trigger), self.assertRaises(ValueError):
+                    self.verify(bad)
+
+    def test_rehashed_invalid_snapshot(self):
+        for update in (dict(triggerId=126), dict(triggerId=125.0), dict(before=-1),
+                       dict(before=131), dict(before=100.0), dict(before=True),
+                       dict(after=29), dict(after=30.0), dict(complete=1), dict(complete=False),
+                       dict(id=7.0), dict(id=True), dict(id=8), dict(timed=True), dict(timed=0),
+                       dict(rule="Watchdog"), dict(reason="truncated"), dict(metadata=None),
+                       dict(metadata={"transport": "serial"}), dict(lines={}), dict(lines=[]),
+                       dict(lines=snapshot()["lines"][:-1])):
+            with self.subTest(update=update.keys()), self.assertRaises(ValueError):
+                self.verify(passing(json.dumps(dict(snapshot(), **update)).encode()))
+        for i, row in ((100, None), (100, {}), (100, {"id": 125.0}), (100, {"id": 126}),
+                       (100, {"id": 125}), (100, {"id": 125, "trigger": 7.0}),
+                       (100, {"id": 125, "trigger": 8}), (0, {"id": True}), (1, {"id": 25}), (130, {"id": 154})):
+            fault = snapshot()
+            fault["lines"][i] = row
+            with self.subTest(i=i, row=row), self.assertRaises(ValueError):
+                self.verify(passing(json.dumps(fault).encode()))
+
+    def test_pass_window_cannot_cross_session_or_gap(self):
+        fault = snapshot()
+        fault["lines"][0]["session"] = "new connection"
+        self.assertEqual(self.verify(passing(json.dumps(fault).encode()))["trigger"], 125)
+        for update in (dict(beforeReason="interrupted"), dict(afterMs=-1), dict(beforeMs=False),
+                       dict(metadata=dict(transport="tcp-client", trigger_prefix_missing="true"))):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                self.verify(passing(json.dumps(dict(fault, **update)).encode()))
+        for index, field, value in ((0, "gap", 1), (51, "gap", False), (51, "session", "new connection")):
+            bad = snapshot()
+            bad["lines"][index][field] = value
+            with self.subTest(index=index, field=field), self.assertRaises(ValueError):
+                self.verify(passing(json.dumps(bad).encode()))
+
+    def test_snapshot_json_limits(self):
+        raw = json.dumps(snapshot()).encode()
+        limit = 8 << 20
+        self.assertEqual(self.verify(passing(raw.ljust(limit)))["result"], "PASS")
+        escaped = dict(snapshot(), text='\\"[{,:'*18000)
+        self.assertEqual(self.verify(passing(json.dumps(escaped).encode()))["trigger"], 125)
+        for bad in (b"{}", b"[]", b"\xff", raw[:-1], raw.ljust(limit+1),
+                    b'{"triggerId":125,' + raw[1:], raw.replace(b'"id": 25', b'"id":25,"id":25'),
+                    b'{"x":[[[[[[0]]]]]],' + raw[1:], b'{"x":' + b'9'*1000 + b',' + raw[1:],
+                    b'{"x":NaN,' + raw[1:], b'{"x":[' + b'0,'*150000 + b'1],' + raw[1:]):
+            with self.subTest(size=len(bad)), self.assertRaises(ValueError):
+                self.verify(passing(bad))
 
     def test_partial_failure_is_distinct_from_a_passing_run(self):
         for files in ({}, {"rx.raw": b"\xff\0"}):
@@ -135,13 +205,9 @@ class CompareEvidence(unittest.TestCase):
             return json.loads(proc.stdout)
 
     def test_ordered_comparison_uses_only_verified_members(self):
-        files = {"rx.raw": b"private\x00\xff", "fault.json": b"{}"}
-        run = dict(result="PASS", trigger=125, lines=131, tools=29, rx=9,
-                   executableSha256="1"*64, fixtureSha256="2"*64,
-                   sha256=hashlib.sha256(files["rx.raw"]).hexdigest(),
-                   snapshotSha256=hashlib.sha256(files["fault.json"]).hexdigest())
-        old = package(files, run)
-        same = self.check_pair(old, package(files, dict(run, executableSha256="0"*64)), 0)
+        fault = json.dumps(snapshot()).encode()
+        old = passing(fault)
+        same = self.check_pair(old, passing(fault, executableSha256="0"*64), 0)
         self.assertEqual(same["outcome"], "same_observations")
         self.assertFalse(same["sameExecutable"])
         self.assertEqual(same["raw"], {"sizes": [9, 9], "firstDifference": None})
@@ -154,10 +220,17 @@ class CompareEvidence(unittest.TestCase):
             self.assertEqual(result["raw"], {"sizes": [9, len(raw)], "firstDifference": expected})
             self.assertEqual(self.check_pair(new, old, 1)["outcome"], "fail_to_pass")
         self.assertNotIn("raw", self.check_pair(old, package({}, partial), 1))
-        changed = package(files, dict(run, fixtureSha256="3"*64))
+        changed = passing(fault, fixtureSha256="3"*64)
         result = self.check_pair(old, changed, 1)
         self.assertEqual(result["outcome"], "incomparable")
         self.assertNotIn("raw", result)
+
+    def test_inconsistent_pass_stops_comparison(self):
+        fault = json.dumps(snapshot()).encode()
+        good = passing(fault)
+        for bad in (passing(fault, trigger=126), passing(fault, lines=132)):
+            for pair in ((bad, good), (good, bad)):
+                self.assertEqual(self.check_pair(*pair, 2), {"outcome": "invalid_evidence"})
 
     def test_invalid_archive_on_either_side_stops_comparison(self):
         run = dict(result="FAIL", stage="startup", error="RuntimeError")
