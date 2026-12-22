@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
 // A minute at the payload rate of 921600 baud 8N1. TCP supplies the byte
@@ -32,14 +34,21 @@ func TestSustainedCapture(t *testing.T) {
 func TestSustainedTimedCapture(t *testing.T) { sustainedCapture(t, true) }
 
 func sustainedCapture(t *testing.T, timed bool) {
-	e := New()
-	const batches = 600
-	const batchSize = 9216
-	const stride = 32
+	const batches = soakBatches
+	const batchSize = soakBytes
+	const stride = soakStride
 	const rows = batchSize / stride
-	const triggerBatch = batches / 2
-	l := listen(t)
+	const triggerBatch = soakTrigger
+	open := transport.Open
+	var timing *soakTiming
+	if timed {
+		timing = new(soakTiming)
+		open = timing.open
+		defer timing.report(t)
+	}
+	e := NewWithOpen(open)
 	defer e.Close()
+	l := listen(t)
 	path := filepath.Join(t.TempDir(), "trace.raw")
 	if err := e.StartRecording(path); err != nil {
 		t.Fatal(err)
@@ -85,6 +94,12 @@ func sustainedCapture(t *testing.T, timed bool) {
 	}
 	expected := sha256.New()
 	start := time.Now()
+	plan := func(i int) time.Time { return start.Add(time.Duration(i+1) * 100 * time.Millisecond) }
+	if timed {
+		for i := range timing.plan {
+			timing.plan[i] = plan(i)
+		}
+	}
 	var cursor, version, epoch uint64
 	var batch bytes.Buffer
 	batch.Grow(batchSize)
@@ -104,11 +119,20 @@ func sustainedCapture(t *testing.T, timed bool) {
 	}
 	for i := 0; i < batches; i++ {
 		data := makeBatch(i)
-		time.Sleep(time.Until(start.Add(time.Duration(i+1) * 100 * time.Millisecond)))
-		if monitor != nil && i > triggerBatch && i%5 == 0 {
-			monitor.sample(t, triggerBatch*rows+1, func() { write(t, conn, data) })
-		} else {
+		time.Sleep(time.Until(plan(i)))
+		send := func() {
+			if timed {
+				timing.begin[i] = time.Now()
+			}
 			write(t, conn, data)
+			if timed {
+				timing.done[i] = time.Now()
+			}
+		}
+		if monitor != nil && i > triggerBatch && i%5 == 0 {
+			monitor.sample(t, triggerBatch*rows+1, send)
+		} else {
+			send()
 		}
 		write(t, expected, data)
 		// No UI frame consumer for twenty seconds, including the trigger.
@@ -313,5 +337,63 @@ func (m *soakMonitor) sample(t *testing.T, trigger uint64, send func()) {
 			t.Fatal("expired trigger displaced the oldest retained row")
 		}
 		m.expired++
+	}
+}
+
+// Observe the real TCP Read just before the engine timestamps its result.
+type soakLink struct {
+	net.Conn
+	timing *soakTiming
+}
+
+func (s *soakTiming) open(ctx context.Context, c transport.Config, status func(transport.Status)) (transport.Link, error) {
+	link, err := transport.Open(ctx, c, status)
+	if err != nil {
+		return nil, err
+	}
+	conn, ok := link.(net.Conn)
+	if !ok {
+		link.Close()
+		return nil, fmt.Errorf("expected TCP connection, got %T", link)
+	}
+	return &soakLink{conn, s}, nil
+}
+
+func (l *soakLink) Read(p []byte) (int, error) {
+	n, err := l.Conn.Read(p)
+	if n > 0 {
+		l.timing.observe(n, time.Now())
+	}
+	return n, err
+}
+
+func (s *soakTiming) report(t *testing.T) {
+	if !t.Failed() {
+		if s.bytes != soakBatches*soakBytes || s.trigger.IsZero() || s.overflow.IsZero() {
+			t.Errorf("incomplete read timing: bytes=%d", s.bytes)
+		}
+		for i := range s.plan {
+			if s.plan[i].IsZero() || s.begin[i].IsZero() || s.done[i].IsZero() || s.read[i].IsZero() {
+				t.Errorf("incomplete timing for batch %d", i)
+				break
+			}
+		}
+	}
+	delta := func(a, b time.Time) string {
+		if a.IsZero() || b.IsZero() {
+			return "missing"
+		}
+		return a.Sub(b).String()
+	}
+	t.Logf("trigger LF: write-start minus plan=%s read minus write-end=%s read span to post-row 4097=%s",
+		delta(s.begin[soakTrigger], s.plan[soakTrigger]), delta(s.trigger, s.done[soakTrigger]), delta(s.overflow, s.trigger))
+	if !t.Failed() {
+		return
+	}
+	// The read can be observed before the sender resumes after Write.
+	origin := s.plan[soakTrigger]
+	for i := soakTrigger - 20; i <= soakTrigger+15; i++ {
+		t.Logf("batch=%d relative to trigger plan: plan=%s write-start=%s write-end=%s batch-end-read=%s",
+			i, delta(s.plan[i], origin), delta(s.begin[i], origin), delta(s.done[i], origin), delta(s.read[i], origin))
 	}
 }
