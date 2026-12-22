@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/Liccsu/wirepeek/internal/workspace"
 	"github.com/egoist/mygo"
 )
 
@@ -88,7 +87,7 @@ func (t *Terminal) saveTimeline(ctx context.Context, id uint64, choose func() (s
 	if err != nil {
 		return "", err
 	}
-	if err = workspace.WriteFile(path, data); err != nil {
+	if _, err = writeDesktopExport(path, data); err != nil {
 		return "", err
 	}
 	return path, nil

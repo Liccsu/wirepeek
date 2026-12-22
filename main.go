@@ -292,19 +292,38 @@ func (t *Terminal) OpenLog(ctx context.Context, encoding string) (bool, error) {
 	return true, nil
 }
 func (t *Terminal) Export(ctx context.Context, id uint64) (string, error) {
+	return t.saveCapture(ctx, id, func() (string, error) {
+		return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), DefaultPath: fmt.Sprintf("wirepeek-capture-%d.json", id)})
+	})
+}
+
+func (t *Terminal) saveCapture(ctx context.Context, id uint64, choose func() (string, error)) (string, error) {
 	c, err := t.core.Capture(id)
 	if err != nil {
 		return "", err
 	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: mygo.CallerWindow(ctx), DefaultPath: fmt.Sprintf("wirepeek-capture-%d.json", id)})
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	path, err := choose()
 	if err != nil || path == "" {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	return path, workspace.WriteFile(path, b)
+	return writeDesktopExport(path, b)
+}
+
+func writeDesktopExport(path string, data []byte) (string, error) {
+	if engine.IsRecordingIndexPath(path) {
+		return "", fmt.Errorf("请勿使用分界索引扩展名 .wpidx 导出 JSON")
+	}
+	return path, workspace.WriteFile(path, data)
 }
 
 func main() {
