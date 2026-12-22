@@ -201,7 +201,7 @@ func (t *Terminal) Send(connectionID uint64, text, mode, ending string) error {
 func (t *Terminal) Signals(connectionID uint64, dtr, rts bool) error {
 	return t.core.SetSignalsOnConnection(connectionID, dtr, rts)
 }
-func (t *Terminal) Clear(sessionID, connectionID, sourceID uint64) error {
+func (t *Terminal) Clear(sessionID, connectionID, sourceID uint64) (engine.ClearBoundary, error) {
 	return t.core.ClearForPoll(sessionID, connectionID, sourceID)
 }
 func (t *Terminal) Search(q engine.Query) (engine.Page, error) { return t.core.Search(q) }

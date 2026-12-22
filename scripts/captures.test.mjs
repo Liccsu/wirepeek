@@ -9,9 +9,10 @@ class Element {
   dataset = {};
   style = { setProperty() {}, getPropertyValue() {}, removeProperty() {} };
   classList = {
-    toggle() {},
-    add(name) { if (name === 'anchor') this.anchor = true; },
-    remove(name) { if (name === 'anchor') this.anchor = false; },
+    toggle(name, on) { if (name === 'bookmarked') this.bookmarked = on; },
+    contains(name) { return this[name] === true; },
+    add(name) { if (name === 'anchor' || name === 'bookmarked') this[name] = true; },
+    remove(name) { if (name === 'anchor' || name === 'bookmarked') this[name] = false; },
   };
   events = {};
   get childElementCount() { return this.children.length; }
@@ -4586,4 +4587,103 @@ test('desktop clear distinguishes idle imports with identical timestamps', async
   await $('clear').click();
   assert.deepEqual(seen, [['Terminal.Clear', 0, 0, 5], ['Terminal.Clear', 0, 0, 7]]);
   syncClearTarget();
+});
+
+test('desktop clear retires only pre-clear bookmarks once, in either delivery order', async t => {
+  const { resetView, syncClearTarget, inspectCapture, commitView, terminalState } = await import('../frontend/terminal.js');
+  const target = { sessionId: 1, connectionId: 1, sourceId: 25 };
+  const row = id => ({ id, time: '', text: 'next', hex: '41' });
+  const ids = () => $('bookmarkList').children.map(item => Number(item.firstChild.textContent.split(' ')[1]));
+  async function mark(id) {
+    await $('bookmarks').click();
+    $('bookmarkLine').value = String(id);
+    await $('bookmarkForm').events.submit({ preventDefault() {} });
+    $('bookmarkDialog').close();
+  }
+  let version = 100;
+  function frame(lines, cleared) {
+    updateFrame({
+      version: ++version, lastId: lines.at(-1) ?? cleared.through, epoch: version, cleared,
+      stats: { rx: 0, tx: 0, memory: 1, lines: lines.length, evicted: 0, droppedBytes: 0 },
+      lines: lines.map(row), partial: '', partialHex: '',
+    }, pollRequest());
+  }
+  for (const scenario of ['capacity', 'jump', 'pause', 'search', 'snapshot', 'queued', 'dialog', 'format', 'failure']) {
+    await t.test(scenario, async sub => {
+      resetView();
+      syncClearTarget(target);
+      sub.after(() => { resetView(); syncClearTarget(); });
+      const ack = Promise.withResolvers(), jump = Promise.withResolvers();
+      sub.mock.method(window.mygo, 'call', name => name === 'Terminal.Clear' ? ack.promise : jump.promise);
+      const old = scenario === 'capacity' ? Array.from({ length: 64 }, (_, i) => i + 1) : [1];
+      frame(old);
+      for (const id of old) await mark(id);
+      const pending = $('clear').click();
+      sub.after(async () => { ack.resolve(); jump.resolve({ lines: [] }); await pending; });
+      const cleared = { version: version + 1, through: old.at(-1) };
+      let late;
+      if (scenario === 'jump') {
+        await $('bookmarks').click();
+        late = $('bookmarkList').firstChild.firstChild.onclick();
+      }
+      if (scenario === 'pause') await $('pause').click();
+      if (['queued', 'dialog', 'format', 'failure'].includes(scenario)) {
+        frame([1, 2]); // Highlight epoch changed, but no clear yet.
+        if (scenario === 'format') await $('hex').click();
+        if (scenario === 'dialog') await $('bookmarks').click();
+        else await mark(2);
+        assert.deepEqual(ids(), scenario === 'dialog' ? [1] : [1, 2]);
+        if (scenario === 'failure') {
+          ack.reject(Error('replaced'));
+          await pending;
+          assert.deepEqual(ids(), [1, 2]);
+          return;
+        }
+        cleared.through = 2;
+        cleared.version = ++version;
+      } else if (scenario === 'search') {
+        commitView({ search: { text: 'next' } }, { lines: [row(2)], count: 1, scanned: 1, offset: 0 });
+        await mark(2);
+      } else {
+        frame(scenario === 'snapshot' ? [] : [65], cleared);
+        assert.deepEqual(ids(), []);
+        if (scenario === 'capacity') await mark(65);
+        if (scenario === 'snapshot') {
+          inspectCapture(capture(51, 0, 0));
+          await mark(1);
+        }
+      }
+      ack.resolve(cleared);
+      await pending;
+      if (['queued', 'dialog', 'format'].includes(scenario)) {
+        if (scenario === 'format') {
+          assert.equal(terminalState().format, 'hex');
+          await $('ascii').click();
+        }
+        if (scenario === 'dialog') {
+          assert.equal($('bookmarkDialog').open, true);
+          $('bookmarkDialog').close();
+        }
+        assert.equal($('rows').childElementCount, 0);
+        await mark(2);
+        frame([3], cleared);
+      }
+      if (late) {
+        jump.resolve({ lines: [row(1)], count: 1, offset: 0, scanned: 1 });
+        await late;
+        assert.equal(Number($('rows').firstChild.dataset.line), 65);
+      }
+      if (scenario === 'pause') {
+        assert.equal(pollRequest().args[3], true);
+        assert.equal($('rows').firstChild.classList.contains('bookmarked'), false);
+      }
+      if (scenario === 'search') {
+        assert.equal($('filter').value, 'next');
+        assert.deepEqual(ids(), [2]);
+        frame([2], cleared);
+      }
+      if (scenario === 'snapshot') frame([], cleared);
+      assert.deepEqual(ids(), ({ capacity: [65], search: [2], snapshot: [1] })[scenario] ?? []);
+    });
+  }
 });
