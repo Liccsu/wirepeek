@@ -3,6 +3,8 @@ package engine
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +26,20 @@ func (r *gatedImport) ReadAt(p []byte, off int64) (int, error) {
 	n, err := r.Reader.ReadAt(p, off)
 	r.readThrough = off + int64(n)
 	return n, err
+}
+
+func holdImportWorker(e *Engine) func() {
+	gate := make(chan struct{})
+	e.input <- packet{query: true, command: func(*worker) { <-gate }}
+	return sync.OnceFunc(func() { close(gate) })
+}
+
+// Both the worker and reader are parked. Fill the remaining
+// slots with read-only commands without changing the log.
+func fillImportQueue(e *Engine) {
+	for range cap(e.input) - len(e.input) {
+		e.input <- packet{query: true, command: func(*worker) {}}
+	}
 }
 
 func TestImportQueuedClear(t *testing.T) {
@@ -51,12 +67,7 @@ func testImportQueuedClear(t *testing.T, full bool) {
 		source := logSource{ReaderAt: r, Close: func() error { closed = true; return nil }}
 
 		// Keep the worker parked while the reader fills the queue.
-		holdWorker := func() func() {
-			gate := make(chan struct{})
-			e.input <- packet{query: true, command: func(*worker) { <-gate }}
-			return sync.OnceFunc(func() { close(gate) })
-		}
-		start := holdWorker()
+		start := holdImportWorker(e)
 		defer start()
 		readRest := sync.OnceFunc(func() { close(r.resume) })
 		defer readRest()
@@ -72,14 +83,10 @@ func testImportQueuedClear(t *testing.T, full bool) {
 		var err error
 		go func() { receipt, err = e.ClearForPoll(s.SessionID, s.ConnectionID, s.SourceID) }()
 		synctest.Wait() // The clear is queued behind the prefix and waiting for its receipt.
-		processRest := holdWorker()
+		processRest := holdImportWorker(e)
 		defer processRest()
 		if full {
-			// Both the worker and reader are parked. Fill the remaining
-			// slots with read-only commands without changing the log.
-			for range cap(e.input) - len(e.input) {
-				e.input <- packet{query: true, command: func(*worker) {}}
-			}
+			fillImportQueue(e)
 		}
 		readRest()
 		synctest.Wait()
@@ -141,6 +148,116 @@ func testImportQueuedClear(t *testing.T, full bool) {
 			c.TriggerID != f.LastID-1 || c.TriggeredAt != "" || c.Before != 100 || c.After != 1 || len(c.Lines) != c.Before+2 ||
 			c.Lines[c.Before].Hex != f.Lines[len(want)-2].Hex || c.Lines[c.Before+1].Hex != f.Lines[len(want)-1].Hex {
 			t.Fatalf("incomplete EOF evidence: %+v err=%v", f.Captures[0], err)
+		}
+	})
+}
+
+func TestImportQueuedCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := New()
+		defer e.Close()
+		if cap(e.input) < 5 {
+			t.Fatal("fixture needs five queue slots")
+		}
+
+		// Two accepted reads end with an open capture and a partial
+		// trigger. The third read would complete it if wrongly accepted.
+		var buf bytes.Buffer
+		for i := 1; i <= 255; i++ {
+			fmt.Fprintf(&buf, "%0255d\n", i)
+		}
+		const tail = "\xffHard"
+		buf.WriteString(strings.Repeat("x", 240) + "\nHardFault\n" + tail)
+		prefix := buf.String()
+		buf.WriteString("Fault\n" + strings.Repeat("z", 32768-6) + "unread\n")
+		r := &gatedImport{Reader: bytes.NewReader(buf.Bytes()), cut: int64(len(prefix)), resume: make(chan struct{})}
+		closes := 0
+		source := logSource{ReaderAt: r, Close: func() error { closes++; return nil }}
+
+		start := holdImportWorker(e)
+		defer start()
+		readRest := sync.OnceFunc(func() { close(r.resume) })
+		defer readRest()
+		if err := e.importLog("cancel.raw", source, r.Size(), false); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if !r.reached || len(e.input) != 3 {
+			t.Fatalf("expected initialization and two reads, reached=%t queued=%d", r.reached, len(e.input))
+		}
+		// Force publication after the accepted prefix, before the stop
+		// boundary can flush the partial line or finish the capture.
+		e.input <- packet{command: func(*worker) {}}
+		finish := holdImportWorker(e)
+		defer finish()
+		fillImportQueue(e)
+		readRest()
+		synctest.Wait()
+		s := e.Poll(0).Status
+		if s.State != "IMPORTING" || s.SessionID == 0 || closes != 0 || r.readThrough != r.cut+32768 || len(e.input) != cap(e.input) {
+			t.Fatalf("before cancel: %+v closes=%d read=%d queued=%d", s, closes, r.readThrough, len(e.input))
+		}
+
+		result := make(chan error, 1)
+		go func() { result <- e.DisconnectSession(s.SessionID) }()
+		checkStopping := func() {
+			t.Helper()
+			synctest.Wait()
+			select {
+			case err := <-result:
+				t.Fatalf("stop returned before the boundary: %v", err)
+			case <-e.sessionDone:
+				t.Fatal("session ended before the boundary")
+			default:
+			}
+			if now := e.Poll(0).Status; now.State != "IMPORTING" || now.SessionID != s.SessionID || closes != 1 || r.readThrough != r.cut+32768 {
+				t.Fatalf("stopping: %+v closes=%d read=%d", now, closes, r.readThrough)
+			}
+		}
+		checkStopping()
+		if len(e.input) != cap(e.input) || e.Snapshot().LastID != 0 {
+			t.Fatal("worker advanced during cancellation")
+		}
+		start()
+		checkStopping()
+		mid := e.Snapshot()
+		if mid.LastID != 257 || mid.PartialHex != hex.EncodeToString([]byte(tail)) || len(mid.Captures) != 1 ||
+			mid.Captures[0].TriggerID != 257 || mid.Captures[0].Reason != "" || mid.Captures[0].Complete {
+			t.Fatalf("before stop boundary: last=%d tail=%q captures=%+v", mid.LastID, mid.PartialHex, mid.Captures)
+		}
+
+		finish()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("stop did not return after draining the queue")
+		}
+		end := e.Poll(0)
+		f := end.Frame
+		want := strings.SplitAfter(prefix, "\n")
+		if end.Status.State != "DISCONNECTED" || end.Status.SessionID != 0 || end.Status.Error != "" ||
+			end.Status.Source != "file" || end.Status.FileRead != r.cut || end.Status.FileSize != r.Size() ||
+			closes != 1 || r.readThrough != r.cut+32768 || f.Stats.DroppedBytes != 0 || f.PartialHex != "" ||
+			f.LastID != uint64(len(want)) || len(f.Lines) != len(want) {
+			t.Fatalf("after stop: %+v closes=%d read=%d last=%d stats=%+v", end.Status, closes, r.readThrough, f.LastID, f.Stats)
+		}
+		for i, line := range f.Lines {
+			if line.ID != uint64(i+1) || line.Hex != hex.EncodeToString([]byte(want[i])) || line.Gap != 0 || line.Continued {
+				t.Fatalf("accepted prefix changed at offset %d (ID %d)", i, line.ID)
+			}
+		}
+		if len(f.Captures) != 1 || f.Captures[0].ID != mid.Captures[0].ID {
+			t.Fatalf("unexpected captures: %+v", f.Captures)
+		}
+		c, err := e.Capture(f.Captures[0].ID)
+		if err != nil || c.Rule != "HardFault" || c.TriggerID != 257 || c.TriggeredAt != "" ||
+			c.Complete || c.Reason != "已停止读取" || c.Before != 100 || c.After != 1 ||
+			!slices.Equal(c.Lines, f.Lines[len(f.Lines)-c.Before-1-c.After:]) {
+			t.Fatalf("stop evidence: %+v err=%v", f.Captures[0], err)
 		}
 	})
 }
