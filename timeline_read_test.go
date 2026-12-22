@@ -160,6 +160,10 @@ func TestTimelineTriggerPreviousBoundary(t *testing.T) {
 	previous.Session = "connected"
 	assertTimelineRoundTrip(t, s)
 	previous.Session, previous.Gap = "", 7
+	src := &s.Sample.Channels[1]
+	src.DroppedBytes = 6
+	rejectJointTimeline(t, &s, s.ID) // Previous is outside the sample.
+	src.DroppedBytes = 7
 	assertTimelineRoundTrip(t, s)
 	previous.Gap = 0
 	s.Trigger.Line.Gap = 7
@@ -224,6 +228,9 @@ func TestTriggerWindowRead(t *testing.T) {
 	peer.Lines[399] = stream.MakeLineAt(400, []byte("part"), true, src.Lines[0].Time)
 	s.Sample.OrderByReceiveTime()
 	assertTimelineRoundTrip(t, s)
+	peer.DroppedBytes = 14
+	rejectJointTimeline(t, &s, s.ID) // GapAfter and PendingGap are separate.
+	peer.DroppedBytes = 15
 	peer.Window.GapAfter = 0
 	rejectJointTimeline(t, &s, s.ID)
 	peer.Window.GapAfter = 8
@@ -282,4 +289,74 @@ func TestReadTimelinePrefixCounts(t *testing.T) {
 	rejectJointTimeline(t, &s, s.ID)
 	c.Omitted = 0
 	assertTimelineRoundTrip(t, s)
+}
+
+func TestReadTimelineDropCounts(t *testing.T) {
+	t.Run("manual", func(t *testing.T) {
+		s := exportedTimeline()
+		s.Trigger = nil
+		c := &s.Sample.Channels[0]
+		c.Lines[0].Gap = 2
+		c.Lines = append(c.Lines, stream.MakeLineAt(2, []byte("later\n"), false, ""))
+		c.Lines[1].Gap = 3
+		c.Received = append(c.Received, time.Time{})
+		c.PendingGap = 5
+		c.DroppedBytes = 10
+		assertTimelineRoundTrip(t, s)
+		c.DroppedBytes = safeInt // Some losses can be outside this sample.
+		assertTimelineRoundTrip(t, s)
+		c.DroppedBytes = 9
+		s.Sample.Channels[1].DroppedBytes = 1 // Cannot cover another lane.
+		rejectJointTimeline(t, &s, s.ID)
+	})
+	t.Run("empty", func(t *testing.T) {
+		s := exportedTimeline()
+		c := &s.Sample.Channels[0]
+		c.Lines, c.Received = nil, nil
+		c.PendingGap = 1
+		rejectJointTimeline(t, &s, s.ID)
+		c.DroppedBytes = 1
+		assertTimelineRoundTrip(t, s)
+	})
+	t.Run("trigger", func(t *testing.T) {
+		s := exportedTimeline()
+		c := &s.Sample.Channels[1]
+		s.Trigger.Line.Gap = 4
+		c.Lines[0] = s.Trigger.Line
+		c.DroppedBytes = 4
+		assertTimelineRoundTrip(t, s) // The same row appears twice.
+		s.Trigger.InTail = false
+		c.Lines[0] = stream.MakeLineAt(3, []byte("later\n"), false, s.Trigger.Line.Time)
+		c.Lines[0].Gap = 3
+		c.DroppedBytes = 7
+		assertTimelineRoundTrip(t, s)
+		c.DroppedBytes--
+		rejectJointTimeline(t, &s, s.ID)
+	})
+	t.Run("visible previous", func(t *testing.T) {
+		s := exportedTimeline()
+		c := &s.Sample.Channels[1]
+		previous := stream.MakeLineAt(1, []byte(strings.Repeat("x", 4092)+"Hard"), true, s.Trigger.Line.Time)
+		previous.Gap = 7
+		s.Trigger.Previous = &previous
+		s.Trigger.Line = stream.MakeLineAt(2, []byte("Fault\n"), false, s.Trigger.Line.Time)
+		s.Trigger.Line.Trigger = 1
+		c.Lines = []stream.Line{previous, s.Trigger.Line}
+		c.Received = append(c.Received, c.Received[0])
+		c.Omitted, c.DroppedBytes = 0, 7
+		s.Sample.OrderByReceiveTime()
+		assertTimelineRoundTrip(t, s)
+	})
+	t.Run("cleared", func(t *testing.T) {
+		s := exportedTimeline()
+		c := &s.Sample.Channels[1]
+		s.Trigger.InTail = false
+		s.Trigger.Line.Gap = safeInt
+		c.Lines, c.Received, c.Omitted = nil, nil, 0
+		s.Sample.Order = nil
+		c.DroppedBytes = safeInt
+		assertTimelineRoundTrip(t, s)
+		c.PendingGap = 1
+		rejectJointTimeline(t, &s, s.ID)
+	})
 }

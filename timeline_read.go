@@ -191,6 +191,9 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 		prev = tab.ID
 	}
 	var regression [4]bool
+	// At most 400 rows, two cuts and two trigger fragments per lane.
+	// Each gap is checked against safeInt before addition, so uint64 fits.
+	var gaps [4]uint64
 	for i, c := range lanes {
 		regression[i] = c.ClockRegression
 		if len(c.Lines) != len(c.Received) || len(c.Lines) > 400 || c.Omitted < 0 || c.Omitted > 10000-len(c.Lines) || c.Evicted > safeInt || c.DroppedBytes > safeInt || c.PendingGap > safeInt {
@@ -206,6 +209,7 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 			len(c.Lines) > 0 && c.Lines[0].ID <= c.Evicted+uint64(c.Omitted) {
 			return errTimelineFile
 		}
+		gaps[i] = c.PendingGap
 		endGap := c.PendingGap
 		if win := c.Window; win != nil {
 			if win.After < 0 || win.After > 10000-len(c.Lines)-c.Omitted ||
@@ -220,6 +224,7 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 			if win.After > 0 {
 				// PendingGap belongs at the live tail, not at this cut.
 				endGap = win.GapAfter
+				gaps[i] += win.GapAfter
 			}
 		}
 		budget := 256 << 10
@@ -232,6 +237,7 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 			if budget < 0 || j > 0 && l.ID != c.Lines[j-1].ID+1 || !validTimelineLine(l, encodings[i], gapAfter) {
 				return errTimelineFile
 			}
+			gaps[i] += l.Gap
 			at := c.Received[j]
 			if at.IsZero() && c.Window != nil && !c.Window.Uncertain {
 				return errTimelineFile
@@ -239,6 +245,11 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 			if at.IsZero() != (l.Time == "") || !at.IsZero() && l.Time != at.Format("15:04:05.000") {
 				return errTimelineFile
 			}
+		}
+		// The producer also counts losses outside the sampled window
+		// and losses that have not yet reached the worker.
+		if gaps[i] > c.DroppedBytes {
+			return errTimelineFile
 		}
 		// Each source byte yields at most three UTF-8 bytes plus two HEX
 		// digits. A short window with room for any successor cannot be cut.
@@ -319,6 +330,17 @@ func (f *desktopTimeline) validateTimeline(ctx context.Context) error {
 	// visible it must predate every retained row of that channel.
 	tail := lanes[lane].Lines
 	if found != tr.InTail || !found && len(tail) > 0 && tr.Line.ID >= tail[0].ID {
+		return errTimelineFile
+	}
+	// The trigger and its predecessor are also saved independently.
+	// Only rows preceding the sample contribute an additional gap.
+	if !found {
+		gaps[lane] += tr.Line.Gap
+	}
+	if p := tr.Previous; p != nil && (len(tail) == 0 || p.ID < tail[0].ID) {
+		gaps[lane] += p.Gap
+	}
+	if gaps[lane] > lanes[lane].DroppedBytes {
 		return errTimelineFile
 	}
 	if f.Schema == timelineV2 && !found && len(tail) > 0 && !lanes[lane].Window.Uncertain {
