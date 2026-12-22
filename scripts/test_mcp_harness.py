@@ -291,6 +291,86 @@ class HarnessReport(unittest.TestCase):
         with patch.dict(harness.LIMITS, {"fault.json": 5000}), self.assertRaises(RuntimeError):
             harness.capture_window(Mock(side_effect=[page(0, 65), page(65, 131)]), fault)
 
+    @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "requires WirePeek build")
+    def test_replay_content_preserves_original_evidence(self):
+        import verify_evidence
+
+        original = harness.Client.call
+        trace = b"\xff"*1024 + b"\r\n"
+        trace = trace*100 + b"HardFault PC=0x08001234\n" + b"after\n"*30
+        for change in ("pc", "byte", "text", "continued", "gap"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "uart-fault.txt").write_bytes(trace)
+                pages = []
+
+                def call(client, name, /, **args):
+                    if name == "open_log" and change == "pc":
+                        folder, = (p for p in root.iterdir() if p.is_dir())
+                        raw = (folder / "rx.raw").read_bytes()
+                        (folder / "other.raw").write_bytes(raw.replace(b"08001234", b"0800ffff"))
+                        args["name"] = "other.raw"
+                    reply = original(client, name, **args)
+                    if name == "get_capture" and args["id"] == 2:
+                        pages.append(args["offset"])
+                        if change == "pc":
+                            # Keep the expected file label so only the bytes expose the change.
+                            reply["capture"]["metadata"]["endpoint"] = "rx.raw"
+                        if not reply["more"]:
+                            last = reply["capture"]["lines"][-1]
+                            if change == "byte":
+                                last["hex"] = "00" + last["hex"][2:]
+                            elif change == "text":
+                                last["text"] = "PRIVATE"
+                            elif change == "continued":
+                                last["continued"] = True
+                            elif change == "gap":
+                                last["gap"] = 1
+                    return reply
+
+                with patch.object(harness, "__file__", str(root / "mcp_harness.py")), \
+                        patch.object(harness.Client, "call", call):
+                    status, report = self.invoke(root, os.environ["WIREPEEK_EXE"], archive=True)
+                self.assertEqual(status, 1, report)
+                self.assertEqual(report["stage"], "replay")
+                self.assertGreater(len(pages), 1)
+                self.assertNotIn("PRIVATE", json.dumps(report))
+                folder = Path(report["artifacts"])
+                archive = folder / report["archive"]
+                self.assertEqual(verify_evidence.verify(archive.read_bytes())["result"], "FAIL")
+                with zipfile.ZipFile(archive) as z:
+                    self.assertTrue(z.read("rx.raw").endswith(trace))
+                    self.assertEqual(z.read("fault.json"), (folder / "fault.json").read_bytes())
+                    self.assertNotIn("other.raw", z.namelist())
+
+    def test_replay_content_relative_positions(self):
+        def window(start, capture_id, clock):
+            rows = [dict(id=start+i, hex="aa0a", text="�", continued=False, time=clock)
+                    for i in range(1, 132)]
+            rows[100]["trigger"] = capture_id
+            rows[101]["trigger"] = capture_id + 1
+            return dict(id=capture_id, rule="HardFault", triggerId=start+101, before=100, after=30,
+                        complete=True, triggeredAt=clock, lines=rows,
+                        metadata=dict(transport="file", endpoint="rx.raw"))
+
+        live = window(10, 3, "12:00:00.000")
+        live["metadata"] = {"transport": "tcp-client"}
+        replay = window(141, 8, "")
+        replay["lines"][0]["hex"] = "AA0A"
+        harness.check_replay_content(live, replay, 10, 141)
+        with self.assertRaises(RuntimeError):
+            harness.check_replay_content(live, window(142, 8, ""), 10, 141)
+        for change in (dict(trigger=0), dict(trigger=10), dict(trigger=True), dict(gap=False),
+                       dict(session="reset"), dict(time="12:00:00.000")):
+            bad = window(141, 8, "")
+            bad["lines"][101].update(change)
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                harness.check_replay_content(live, bad, 10, 141)
+        # Old engines omitted later trigger markers in both windows.
+        for capture in (live, replay):
+            del capture["lines"][101]["trigger"]
+        harness.check_replay_content(live, replay, 10, 141)
+
     def test_replay_cursor_checks_order_and_ids(self):
         index = {"lastId": 4, "cursor": {"line": 155}, "captures": [{"id": 4}, {"id": 2}]}
         replay = {"rule": "HardFault", "id": 5, "triggerId": 280, "at": "",
