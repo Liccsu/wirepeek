@@ -329,6 +329,10 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 	if d.timed != nil {
 		d.prepareTime(received)
 	}
+	// Only one capture can start per line, so at most one reaches its
+	// 30th following line here. Release its slot before testing this
+	// line's trigger, but finish the line before sharing it via save.
+	var closing *Capture
 	active := d.active[:0]
 	for _, c := range d.active {
 		if d.timed != nil {
@@ -348,7 +352,7 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 		c.After++
 		if d.timed == nil && c.After == 30 {
 			c.Complete = true
-			d.save(*c)
+			closing = c
 		} else {
 			active = append(active, c)
 		}
@@ -366,6 +370,11 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 		} else {
 			d.next++
 			l.Trigger = d.next
+			// Every surviving window just appended this line. Expired
+			// and over-budget windows have already been removed.
+			for _, c := range d.active {
+				c.Lines[len(c.Lines)-1].Trigger = l.Trigger
+			}
 			before, reason := d.history(received)
 			// A raw file has no receive clock. Import time belongs in metadata only.
 			var triggeredAt string
@@ -387,6 +396,10 @@ func (d *Detector) AddAt(l Line, meta map[string]string, received time.Time) uin
 				d.active = append(d.active, c)
 			}
 		}
+	}
+	if closing != nil {
+		closing.Lines[len(closing.Lines)-1].Trigger = l.Trigger
+		d.save(*closing)
 	}
 	d.continued = l.Continued
 	d.tail = ""
