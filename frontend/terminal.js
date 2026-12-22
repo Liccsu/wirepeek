@@ -151,19 +151,17 @@ export function updateEmpty() {
 let clearTarget;
 const pendingClears = new Set();
 export function syncClearTarget(frame, request) {
-  const { sessionId, connectionId, status } = frame || {};
+  const { sessionId, connectionId, sourceId } = frame || {};
   if (!Number.isSafeInteger(sessionId) || sessionId < 0 ||
-      !Number.isSafeInteger(connectionId) || connectionId < 0 || typeof status?.at !== 'string') {
+      !Number.isSafeInteger(connectionId) || connectionId < 0 ||
+      !Number.isSafeInteger(sourceId) || sourceId <= 0) {
     clearTarget = undefined;
   } else {
-    // Listeners may accept a peer and return to listening between polls.
-    // File progress changes At without changing the import session.
-    const key = sessionId + '/' + connectionId + '/' +
-      (connectionId || status.state === 'IMPORTING' ? '' : status.at);
+    const key = sessionId + '/' + connectionId + '/' + sourceId;
     if (key !== clearTarget?.key) {
       // A paused or invalidated request can leave rows from the old target on screen.
       const skipped = request && (request.generation !== generation || request.args[3]);
-      clearTarget = paused || skipped ? undefined : { sessionId, connectionId, at: status.at, key };
+      clearTarget = paused || skipped ? undefined : { sessionId, connectionId, sourceId, key };
     }
   }
   $('clear').disabled = !clearTarget || pendingClears.has(clearTarget.key);
@@ -760,7 +758,7 @@ export function initTerminal() {
     pendingClears.add(target.key);
     $('clear').disabled = true;
     try {
-      await call('Clear', target.sessionId, target.connectionId, target.at);
+      await call('Clear', target.sessionId, target.connectionId, target.sourceId);
       if (target !== clearTarget || revision !== viewRevision || marks !== bookmarkRequest) return;
       // A poll may have already rendered rows received after the clear.
       if (displayedEpoch === epoch) resetView();

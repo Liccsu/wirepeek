@@ -1777,7 +1777,7 @@ test('desktop profile retries both replacements and policy updates when LinkConf
   const frame = (config, id) => ({
     status: { state: 'CONNECTED', endpoint: config.address, error: '', at: new Date().toISOString() },
     recording: { active: false, path: '' }, revision: 0, remote: { ...remote },
-    connectionId: id, sessionId: id + 10, liveReconnect: config.reconnect,
+    connectionId: id, sessionId: id + 10, sourceId: id + 20, liveReconnect: config.reconnect,
   });
   const original = window.mygo.call, timeout = globalThis.setTimeout;
   let current = frame(a, 101), config = a, requests = [];
@@ -1808,7 +1808,7 @@ test('desktop profile retries both replacements and policy updates when LinkConf
       assert.equal(get('saveProfile').disabled, true);
       await get('saveProfile').events.click();
       assert.equal(get('profileDialog').open, false);
-      assert.deepEqual(requests, [[111, 101, current.status.at]]);
+      assert.deepEqual(requests, [[111, 101, 121]]);
       config = a;
       await poll();
       assert.equal(requests.length, 2);

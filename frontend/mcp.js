@@ -104,7 +104,7 @@ export async function syncRemote(remote, guard, revision = reconnectPoll(), fram
   const next = frame?.status.source ? 0 : frame?.sessionId || 0;
   const changed = remote.link !== link || (session !== 0 && next !== 0 && session !== next);
   if (changed || remote.policy !== policy) {
-    const config = await call('LinkConfig', frame?.sessionId, frame?.connectionId, frame?.status.at);
+    const config = await call('LinkConfig', frame?.sessionId, frame?.connectionId, frame?.sourceId);
     // A replacement can happen after Poll. Leave both counters untouched so
     // the next poll retries even if the remote revisions have not advanced.
     if (config === null) return null;
