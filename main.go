@@ -190,7 +190,9 @@ func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame
 }
 func (t *Terminal) Ports() ([]string, error)                   { return transport.Ports() }
 func (t *Terminal) PortDetails() ([]transport.PortInfo, error) { return transport.PortDetails() }
-func (t *Terminal) Send(text, mode, ending string) error       { return t.core.Send(text, mode, ending) }
+func (t *Terminal) Send(connectionID uint64, text, mode, ending string) error {
+	return t.core.SendOnConnection(connectionID, text, mode, ending, nil)
+}
 func (t *Terminal) Signals(dtr, rts bool) error                { return t.core.SetSignals(dtr, rts) }
 func (t *Terminal) Clear() error                               { return t.core.Clear() }
 func (t *Terminal) Search(q engine.Query) (engine.Page, error) { return t.core.Search(q) }
@@ -228,8 +230,8 @@ func (t *Terminal) PreviewSendCRC(text, mode, ending string, crc stream.CRC16Mod
 	return previewBytes(text, mode, ending, &crc)
 }
 
-func (t *Terminal) SendCRC(text, mode, ending string, crc stream.CRC16Modbus) error {
-	return t.core.SendCRC(text, mode, ending, crc)
+func (t *Terminal) SendCRC(connectionID uint64, text, mode, ending string, crc stream.CRC16Modbus) error {
+	return t.core.SendOnConnection(connectionID, text, mode, ending, &crc)
 }
 
 func previewBytes(text, mode, ending string, crc *stream.CRC16Modbus) (SendPreview, error) {

@@ -102,7 +102,7 @@ test('CRC range and order follow preview, send, history and edited drafts', asyn
   get('previewDialog').close();
   sendStatus(true, 42);
   await submit('sendForm');
-  assert.deepEqual(calls.at(-1), ['Terminal.SendCRC', '01 03 00 00 00 0A', 'hex', 'raw', option]);
+  assert.deepEqual(calls.at(-1), ['Terminal.SendCRC', 42, '01 03 00 00 00 0A', 'hex', 'raw', option]);
   await get('crcButton').events.click();
   get('crcEnabled').checked = false;
   await submit('crcForm');
@@ -152,7 +152,7 @@ test('changing profile discards pending CRC edits and sends without the old chec
   get('previewDialog').close();
   sendStatus(true, 42);
   await submit('sendForm');
-  assert.deepEqual(calls.at(-1), ['Terminal.Send', 'B', 'ascii', 'raw']);
+  assert.deepEqual(calls.at(-1), ['Terminal.Send', 42, 'B', 'ascii', 'raw']);
 });
 
 test('switching targets drops drafts and history, including late successful writes', async () => {
@@ -557,7 +557,7 @@ test('multiline text insertion cannot send a concatenated command or an unintend
   const mark = calls.length;
   await submit();
   assert.equal(calls.length, mark + 1);
-  assert.deepEqual(calls.at(-1), ['Terminal.Send', 'valid', 'ascii', 'crlf']);
+  assert.deepEqual(calls.at(-1), ['Terminal.Send', 102, 'valid', 'ascii', 'crlf']);
 });
 
 test('multiline HEX paste treats CR and LF as whitespace, preserving byte order and the length cap', async () => {
@@ -1469,7 +1469,7 @@ test('a canceled composition cannot turn rejected content into a bare LF', async
   await input.events.input({ isComposing: true, inputType: 'insertCompositionText', data: '中文' });
   await input.events.compositionend?.({ data: '中文' });
   await submitCommand();
-  assert.deepEqual(calls.slice(mark), [['Terminal.Send', '中文', 'ascii', 'lf']]);
+  assert.deepEqual(calls.slice(mark), [['Terminal.Send', 144, '中文', 'ascii', 'lf']]);
 });
 
 test('a conflicting HEX transfer cannot substitute different bytes for a multiline paste', async () => {
@@ -1504,7 +1504,7 @@ test('mislabeled drop continuations and late composition inputs never unlock sen
   input.value = 'C';
   await input.events.input({ inputType: 'insertText', data: 'C' });
   await submitCommand();
-  assert.deepEqual(calls.slice(mark), [['Terminal.Send', 'C', 'ascii', 'lf']]);
+  assert.deepEqual(calls.slice(mark), [['Terminal.Send', 144, 'C', 'ascii', 'lf']]);
 });
 
 test('a sanitized clipboard source cannot hide multiline drop data', async () => {
@@ -1631,6 +1631,170 @@ test('a noncancelable beforeinput after multiline compositionend cannot revive e
     if (command) await submitCommand();
     else await get('exchangeButton').events.click();
     assert.equal(calls.length, mark + 1);
-    assert.equal(command ? calls.at(-1)[1] : calls.at(-1)[1].expect.text, 'C');
+    assert.equal(command ? calls.at(-1)[2] : calls.at(-1)[1].expect.text, 'C');
   }
+});
+
+test('direct send requires a current connection number even after editing', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  const mark = calls.length;
+  for (const id of [undefined, 0, -1, 1.2, Number.MAX_SAFE_INTEGER + 1]) {
+    sendStatus(true, 144);
+    sendStatus(true, id);
+    await input.events.input();
+    await submitCommand();
+    assert.equal(get('sendButton').disabled, true);
+    assert.deepEqual(calls.slice(mark), []);
+  }
+});
+
+test('late direct send success cannot clear the same draft or add history on a replacement connection', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const mark = calls.length;
+  const sending = submitCommand();
+  sendStatus(true, 145);
+  assert.equal(input.value, '');
+  input.value = 'original';
+  await input.events.input();
+  await submitCommand();
+  pending.resolve();
+  await sending;
+  assert.equal(input.value, 'original');
+  assert.equal(get('history').disabled, true);
+  assert.deepEqual(calls.slice(mark), [['Terminal.Send', 144, 'original', 'ascii', 'lf']]);
+  await submitCommand();
+  assert.deepEqual(calls.at(-1), ['Terminal.Send', 145, 'original', 'ascii', 'lf']);
+  assert.equal(input.value, '');
+  assert.equal(get('history').disabled, false);
+});
+
+test('direct send retains a draft on the same connection but drops it across an interrupted poll and replacement', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  sendStatus(false, 0);
+  sendStatus(true, 144);
+  assert.equal(input.value, 'original');
+  sendStatus(false, 0);
+  sendStatus(true, 145);
+  assert.equal(input.value, '');
+});
+
+test('late direct send errors do not expose the previous draft or trigger a retry', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const mark = calls.length;
+  const sending = submitCommand();
+  sendStatus(true, 145);
+  input.value = 'new';
+  await input.events.input();
+  pending.reject(Error('old draft'));
+  await sending;
+  assert.equal(get('noticeText').textContent, '上次发送结果未确认，未重发。');
+  assert.equal(input.value, 'new');
+  assert.equal(get('history').disabled, true);
+  assert.equal(calls.length, mark + 1);
+  result = undefined;
+});
+
+test('direct send preserves an explicitly edited offline draft when the next poll connects', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  sendStatus(false, 0);
+  input.value = 'new';
+  await input.events.input({ inputType: 'insertText', data: 'new' });
+  sendStatus(true, 145);
+  assert.equal(input.value, 'new');
+});
+
+test('direct send during a missed poll acknowledges success without clearing a retyped draft', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const sending = submitCommand();
+  sendStatus(false, 0);
+  input.value = 'original';
+  await input.events.input({ inputType: 'insertText', data: 'original' });
+  pending.resolve();
+  await sending;
+  sendStatus(true, 144);
+  assert.equal(get('noticeText').textContent, '上次发送已完成。');
+  assert.equal(input.value, 'original');
+  assert.equal(get('history').disabled, true);
+  result = undefined;
+});
+
+test('offline edits survive replacement without previous direct send history or CRC', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  await get('crcButton').events.click();
+  get('crcEnabled').checked = true;
+  get('crcStart').value = '0';
+  get('crcEnd').value = '';
+  get('crcOrder').value = 'little';
+  await get('crcForm').events.submit({ preventDefault() {} });
+  await submitCommand();
+  assert.equal(get('history').disabled, false);
+  sendStatus(false, 0);
+  input.value = 'new';
+  await input.events.input({ inputType: 'insertText', data: 'new' });
+  sendStatus(true, 145);
+  assert.equal(get('history').disabled, true);
+  assert.equal(get('crcButton')['aria-pressed'], 'false');
+  await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+  assert.equal(input.value, 'new');
+});
+
+test('direct send reply after a recovered poll cannot erase a retyped draft', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  const pending = Promise.withResolvers();
+  result = pending.promise;
+  const sending = submitCommand();
+  sendStatus(false, 0);
+  input.value = 'original';
+  await input.events.input({ inputType: 'insertText', data: 'original' });
+  sendStatus(true, 144);
+  pending.resolve();
+  await sending;
+  assert.equal(input.value, 'original');
+  assert.equal(get('history').disabled, true);
+  result = undefined;
+});
+
+test('offline history recall is not a newly typed draft for the next connection', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  for (const restore of [false, true]) {
+    await startTransferDraft();
+    await submitCommand();
+    sendStatus(false, 0);
+    input.value = 'new';
+    await input.events.input({ inputType: 'insertText', data: 'new' });
+    await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+    assert.equal(input.value, 'original');
+    if (restore) await input.events.keydown({ key: 'ArrowDown', preventDefault() {} });
+    sendStatus(true, 145);
+    assert.equal(input.value, restore ? 'new' : '');
+  }
+});
+
+test('a hidden offline draft belongs to the connection that recovered', async () => {
+  const { sendStatus } = await import('../frontend/send.js');
+  await startTransferDraft();
+  await submitCommand();
+  sendStatus(false, 0);
+  input.value = 'new';
+  await input.events.input({ inputType: 'insertText', data: 'new' });
+  await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+  sendStatus(true, 144);
+  await input.events.keydown({ key: 'ArrowDown', preventDefault() {} });
+  assert.equal(input.value, 'new');
+  sendStatus(true, 145);
+  assert.equal(input.value, '');
 });

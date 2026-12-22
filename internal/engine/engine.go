@@ -583,12 +583,24 @@ func (e *Engine) SendCRC(text, mode, ending string, crc stream.CRC16Modbus) erro
 	return e.send(context.Background(), text, mode, ending, &crc, nil)
 }
 
+// SendOnConnection binds a desktop command to the connection shown at submit time.
+func (e *Engine) SendOnConnection(id uint64, text, mode, ending string, crc *stream.CRC16Modbus) error {
+	if id == 0 {
+		return fmt.Errorf("请选择已连接的设备")
+	}
+	return e.sendGuarded(context.Background(), text, mode, ending, crc, nil, &exchangeGuard{id: id})
+}
+
 func (e *Engine) send(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt) error {
+	return e.sendGuarded(ctx, text, mode, ending, crc, receipt, nil)
+}
+
+func (e *Engine) sendGuarded(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt, guard *exchangeGuard) error {
 	if !e.writeMu.TryLock() {
 		return fmt.Errorf("TX_BUSY: write or exchange in progress")
 	}
 	defer e.writeMu.Unlock()
-	return e.sendLocked(ctx, text, mode, ending, crc, receipt, nil)
+	return e.sendLocked(ctx, text, mode, ending, crc, receipt, guard)
 }
 
 func (e *Engine) sendLocked(ctx context.Context, text, mode, ending string, crc *stream.CRC16Modbus, receipt *Receipt, guard *exchangeGuard) error {
