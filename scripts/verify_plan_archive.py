@@ -15,7 +15,8 @@ LIMITS = {"plan.json": 64 << 10, "result.json": MAX_REPORT, "manifest.json": MAX
 MAX_ARCHIVE = sum(LIMITS.values()) + 1024
 
 
-def verified_report(data):
+def verified_plan(data):
+    """Keep the verified plan bytes and, only for complete evidence, the baseline report."""
     files = members(data, LIMITS)
     require({"plan.json", "result.json"} <= files.keys())
     manifest = json.loads(files.pop("manifest.json").decode("utf-8"), object_pairs_hook=unique)
@@ -44,7 +45,11 @@ def verified_report(data):
             require(summary(raw) == report.get("partial", {}).get(key))
     outcome = "consistent" if complete else "insufficient"
     require(manifest["outcome"] == outcome)
-    return report if complete else None
+    return files["plan.json"], report if complete else None
+
+
+def verified_report(data):
+    return verified_plan(data)[1]
 
 
 def verify(data):

@@ -113,6 +113,10 @@ def check_report(report, steps, digest):
 
 def verify(plan, result, tx, rx):
     steps, digest = load_plan(plan)
+    return verify_run(steps, digest, result, tx, rx)
+
+
+def verify_run(steps, digest, result, tx, rx):
     report = load_report(result)
     expected = check_report(report, steps, digest)
     if expected is None:

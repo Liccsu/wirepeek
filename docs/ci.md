@@ -6,7 +6,20 @@
 
 Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-openocd.ps1`。已有匹配的二进制文件时不联网。也可传入 `-Archive` 和 [xPack 0.12.0-6](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6) 的 Windows x64 ZIP 路径。脚本核对压缩包和单个文件的哈希，只补齐缺失的程序。哈希清单见 [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt)。
 
-测试命令见[路线](roadmap.md)。硬件拔插、桌面实际渲染、签名和公证需单独验收。Windows 可用 `scripts/verify.ps1` 验证完整交付目录。
+测试命令见[路线](roadmap.md)。Linux 原生桌面回归见下节。硬件拔插、其他平台原生渲染、签名和公证需单独验收。Windows 可用 `scripts/verify.ps1` 验证完整交付目录。
+
+### Linux 原生桌面回归
+
+[桌面工作流](../.github/workflows/desktop.yml) 在 `dev`、`main`、`feature/**`、`bugfix/**` 推送相关桌面源码或测试变更时单独运行，也可手动启动。Ubuntu 24.04 上安装 WebKitGTK、中文字体和 Xvfb，通过隔离的 D-Bus 会话显示真实 MyGo 窗口。该任务不上传截图或分发包，不触发发布。
+
+```sh
+GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' \
+  go test -tags desktoptest -run '^TestDesktop$' -count=1 -timeout=4m -v ./internal/e2e
+```
+
+测试使用临时用户目录和本机 TCP，单独构建带 `e2e` 标签的可执行文件。需要允许 Unix 域套接字。检查串口选择不默认连接、波特率错误、设置、发送多行 JSON、快照、窗口尺寸和文字缩放、持续收流与 MCP 权限切换。等待布局稳定时只略过等待连接图案的两种循环动画。
+
+用 `go test -run '^TestDesktopViewCommandJSON$' ./internal/app` 单测桌面传输格式。MyGo 使用 JSON v2，读取视图时必须发送空对象。零值行号和快照号应省略，显式的 `follow: false` 仍是修改请求。桌面测试还通过实际 MCP 客户端在完全控制和只读模式各读取一次视图。
 
 ### 桌面共享切换为只读期间的迟到回复
 
@@ -35,6 +48,8 @@ go test -race -count=10 -timeout=2m -run '^(TestManagedRTTProcess|TestManagedRTT
 在源码目录运行 `go test -count=10 -timeout=2m -run '^(TestJointLoopbackReconnect|TestTimelineTriggerPreviousBoundary|TestTimelineGapFragment)$' ./internal/app ./internal/timeline`。测试仅监听本机随机端口，主通道、附加 TCP 和模拟 RTT 服务分别接收不同的 HardFault，每路的行号和快照号相同。关闭并重建附加通道后，核对旧冻结记录、变更后的通道顺序和迟到请求。主通道在 4,096 字节分片后断开，重新连接同一地址。导出和只读打开使用临时文件代替系统选择框。另测缺口前的短残段、同一连接的合法续段，以及跨会话、缺口伪造的前一分片。未连接探针，不覆盖原生窗口交互。
 
 用 `go test -count=10 -run '^(TestTriggerWindow.*|TestJointLoopbackReconnect|TestJointTrigger)$' ./internal/app ./internal/timeline ./internal/engine` 检查延迟取样。三路回环在主通道触发后向附加 TCP 路追加 721 行，对照手动冻结 v1、联合触发 v2 及导出后回读。引擎测试使用注入的纳秒时间核对同刻、等距、缺口、时钟回拨、行数和字节边界。桌面提示可用 `node --test --test-name-pattern='trigger window separates' scripts/captures.test.mjs` 检查。
+
+Linux 可用 `go test -race -run "^TestMixedChannelArchive$" -count=10 ./internal/app` 重复验证混合捕获。使用两路伪终端、一路 TCP 和一路模拟 RTT 服务。四路均产生编号 1 的故障，轮流作为触发源，核对每次联合文件回读的触发归属、原始字节、主机接收时间和帧格式。再分别向四路发送不同命令，核对各端接收内容。串口标签是测试数据，未模拟硬件身份认证。
 
 ### 一分钟持续收流与并发取样
 
@@ -85,6 +100,8 @@ node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 用 `node --test --test-name-pattern='secondary RAW pending removal' scripts/captures.test.mjs` 复跑分栏移除。模拟同址通道和迟到回执，覆盖切换后独立停止、收起重开、旧列表迟到、重复拒绝后手动重试、三路容量与另一条在途移除。核对同址新增超时、第一次重开列表为空以及连续重开时不会自动改选。冻结遇到多余、缺失或乱序的通道时释放该次结果，保留原有编号和顺序。仅测试模拟 DOM 与 IPC，不覆盖原生窗口或真实磁盘。
 
 ### 复跑 Python 回归
+
+将 `WIREPEEK_EXE` 指向打包程序后，运行 `python -B -m unittest discover -s scripts -p 'test_retest_plan.py' -v`。用合成失败记录和实际本机回环验证失败转通过、连续两次失败、无原目录复测、离线再比较、输出目录隔离和原包保留。另测无效归档、缺少收发证据、目标程序无法启动及落盘内容与本次观测冲突。
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。
 

@@ -8,6 +8,9 @@ on:
       - internal/app/**
       - internal/e2e/**
       - internal/engine/**
+      - internal/harness/**
+      - internal/stream/**
+      - internal/transport/**
       - internal/workspace/**
       - examples/uart-fault.txt
       - go.mod

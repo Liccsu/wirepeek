@@ -33,7 +33,8 @@
 - [x] 让出给烧录器时释放端口并停止本次重连，保留接收尾段和录制分段。
 - [x] 方案可选绑定串口身份，手动打开和自动重连前核对指定端口。
 - [x] 已绑定设备让出后显式恢复监听，标明让出至恢复的未观测区间与首批可见数据。
-- [ ] 补齐 macOS 被动描述与硬件验收。双同型号、无序列号、换 PID、复用 COM 号均须测试。
+- [x] macOS 被动读取已枚举串口的 USB 描述，处理别名、复合接口和归属冲突。仅供显示，不用于绑定。
+- [ ] 在实机核对 macOS 的 USB 描述，并验证两块同型号板、无序列号、换 PID、复用 COM 号等情形。
 - [x] 点击字节数展开最终字节，文本和 HEX 预览复用实际发送编码器。
 - [x] CRC16-Modbus 可设置覆盖范围和字节序，预览与发送一致。
 - [x] 命令按方案收藏。
@@ -78,9 +79,12 @@
 
 ## 5　回归测试与故障档案
 
-- [ ] 测试编排、设备和固件指纹、故障归档、版本对比、失败证据导出。复用外部 MCP，设备写入需保留明确的授权边界。
+- [x] 通过独立 MCP 执行[多步回环计划](mcp.md#多步回环计划)，逐步核对新回复，超时后停止。计划仅使用本机模拟对端，不授权写入设备。
+- [x] [离线核对设备和固件](../README.md#离线核对设备和固件)，比对预期设备标识、触发行自报值、固件 Build ID 和原始窗口，保留文件指纹。
+- [x] [导出失败包](mcp.md#归档多步回环失败证据)，支持离线核验、版本对比和[用失败包复测新版本](mcp.md#用失败包复测新版本)。
 - [x] 跨固件优先按异常类型、函数及相对位置分组，允许人工纠正，保留原始字节。
-- [ ] 收尾验证包括系统测试、回环、持续收流、竞态检测、桌面回归及真实设备矩阵。明确未验证项。
+- [x] [系统与回环测试](ci.md)、四通道混合收发、持续收流、竞态检测及 [Linux 原生桌面回归](ci.md#linux-原生桌面回归)。
+- [ ] 完成真实设备矩阵。用实际适配器、目标板、探针和板上固件复核收发、重连、复位、故障归档和版本对比。
 
 ## 验证入口
 
@@ -88,13 +92,15 @@
 go test -count=1 ./...
 go vet -tags 'desktoptest,soak' ./...
 go build -o bin/wirepeek.exe .
-node --test scripts/captures.test.mjs
+node --test scripts/*.test.mjs
+$env:WIREPEEK_EXE = (Resolve-Path ./bin/wirepeek.exe).Path
+python -B -m unittest discover -s scripts -p 'test_*.py' -v
 python examples/mcp_harness.py --wirepeek ./bin/wirepeek.exe --output ./artifacts
 python scripts/wirepeek_edge_cases.py --wirepeek ./bin/wirepeek.exe --rounds 20
 go test -tags soak -run TestSustainedCapture -count=1 -timeout 105s -v ./internal/engine
 ```
 
-其余桌面、跨平台、竞态测试见[验证记录](verification.md)。处理一项后记录改动、验证结果与剩余边界。暂缓完整 SSH、插件市场、内置模型客户端和仪表盘编辑器。
+持续集成与桌面复跑命令见[测试说明](ci.md)，早期手动测试见[验证记录](verification.md)。处理一项后记录改动、验证结果与剩余边界。暂缓完整 SSH、插件市场、内置模型客户端和仪表盘编辑器。
 
 ## 迭代记录
 
@@ -1537,3 +1543,17 @@ Go 1.27.3 依赖核验、两种 vet、定向竞态和 10 秒分帧模糊测试�
 [双伪终端和身份测试](ci.md#附加-usb-串口)首次发现录制只接受套接字，修复后核对两路收发字节、附加路 HardFault 归属、主机时间、RAW 内容及同名重开后的旧请求。专项竞态 10 轮、两种 vet、Node 448 项、Python 83 项、MCP 回环、八组边界、Linux 构建和 Windows x64、macOS arm64 交叉编译通过。Chromium 模拟 IPC 检查 1360、900、750 三种宽度。当前环境禁止创建 Unix 域套接字，排除 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 后 Go 常规与竞态通过。
 
 未接真实串口或目标板。伪终端不覆盖 USB 枚举、控制线电平和热拔插。macOS 继续仅显示被动设备描述，附加通道可用 TCP 和已有 RTT 服务。下一步按实机矩阵验收，并复测多路设备与已归档故障回归流程。
+
+### 2026-12-24　用失败包复测新版本与四通道联合回归
+
+[上轮多串口 CI](https://github.com/Liccsu/wirepeek/actions/runs/51530882662) 三端通过。[归档复测](mcp.md#用失败包复测新版本)默认只核验旧包。显式执行时在新目录保留原计划、新报告和双向 RAW。核对落盘结果后，给出通过与否、首个变化步骤、失败阶段和程序摘要是否相同。也能只读比较已保存的通过记录。证据不全不启动，计划不符不比较。
+
+用两份不同的 Linux 构建验证。第一步正常，第二步故意迟到，第三步不得发送。移走原目录和计划文件后，凭 ZIP 复测仍在第二步超时，未重发。离线核对结论一致，原包不变。另用合成旧超时记录与当前程序的实际回复验证失败转通过。
+
+[混合通道测试](ci.md#多通道联合触发与回读)将两路伪终端、TCP 和模拟 RTT 的联合收发、触发与导出回读纳入 Linux 测试，专项竞态连续十轮通过。按行数和按时长两种持续收流各运行一分钟，分别接收 5,529,600 字节，丢弃均为 0。
+
+[Linux 原生桌面回归](https://github.com/Liccsu/wirepeek/actions/runs/51535747797)在 Xvfb 中运行 WebKitGTK。等待布局稳定时排除连接页的循环波形。修复 900 × 600 窗口在大字模式下发送框过窄、日志和状态文字被裁切的问题。验证多行 JSON 内部保留 LF、末尾追加一次 CRLF。默认、125%、150%、200% 四档检查通过，持续刷新到第 12,471 行，丢弃 0 字节。
+
+该回归还复现了桌面 MCP 的 `get_view` 读取被拒。JSON v2 原来会把零值的行号和快照号一并交给前端，导致空查询被视为修改。现在省略零值编号，仍保留显式的布尔开关。控制与只读模式均可读取，修改仍需单次授权。
+
+本地 Go 常规与竞态测试受 Unix 域套接字限制，排除 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly，三端 CI 不排除。两种 vet、分帧模糊测试、Node 448 项、Python 89 项、MCP 标准回环和八组边界通过。本轮未运行 Windows 或 macOS 原生窗口，未连接实物串口、探针或目标板。真实设备矩阵保留未勾选。

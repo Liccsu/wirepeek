@@ -51,17 +51,15 @@ func roundTripJointFile(t *testing.T, app *Terminal, frozen timeline.DesktopTime
 	return got
 }
 
-func TestJointLoopbackReconnect(t *testing.T) {
-	app := Terminal{core: engine.New()}
-	defer app.core.Close()
-	defer app.channels.Close()
+func jointOpener(t *testing.T, app *Terminal) func(string) (uint64, net.Conn) {
+	t.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	addr := listener.Addr().String()
-	open := func(kind string) (uint64, net.Conn) {
+	return func(kind string) (uint64, net.Conn) {
 		t.Helper()
 		var id uint64
 		var err error
@@ -84,6 +82,24 @@ func TestJointLoopbackReconnect(t *testing.T) {
 		t.Cleanup(func() { peer.Close() })
 		return id, peer
 	}
+}
+
+func waitForJoint(t *testing.T, label string, ready func() bool) {
+	t.Helper()
+	until := time.Now().Add(5 * time.Second)
+	for !ready() {
+		if time.Now().After(until) {
+			t.Fatal("timeout", label)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestJointLoopbackReconnect(t *testing.T) {
+	app := Terminal{core: engine.New()}
+	defer app.core.Close()
+	defer app.channels.Close()
+	open := jointOpener(t, &app)
 	write := func(peer net.Conn, text string) {
 		t.Helper()
 		if err := peer.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
@@ -91,16 +107,6 @@ func TestJointLoopbackReconnect(t *testing.T) {
 		}
 		if n, err := io.WriteString(peer, text); err != nil || n != len(text) {
 			t.Fatal(n, err)
-		}
-	}
-	wait := func(label string, ready func() bool) {
-		t.Helper()
-		until := time.Now().Add(5 * time.Second)
-		for !ready() {
-			if time.Now().After(until) {
-				t.Fatal("timeout", label)
-			}
-			time.Sleep(5 * time.Millisecond)
 		}
 	}
 	mark := func(source uint64) uint64 {
@@ -131,7 +137,7 @@ func TestJointLoopbackReconnect(t *testing.T) {
 	for i, peer := range []net.Conn{primary, tcp, rtt} {
 		write(peer, raw[i])
 	}
-	wait("three first captures", func() bool { return mark(0) == 1 && mark(a) == 1 && mark(b) == 1 })
+	waitForJoint(t, "three first captures", func() bool { return mark(0) == 1 && mark(a) == 1 && mark(b) == 1 })
 	frozen := freeze(b, 1)
 	if len(frozen.Sample.Channels) != 3 || len(frozen.Sample.Order) != 3 || frozen.Tabs[0].ID != a || frozen.Tabs[1].ID != b {
 		t.Fatal("missing channel or timestamp", frozen.Tabs, frozen.Sample.Order)
@@ -165,7 +171,7 @@ func TestJointLoopbackReconnect(t *testing.T) {
 		t.Fatal("reused tab")
 	}
 	write(replacement, "HardFault replacement\n")
-	wait("replacement", func() bool { return mark(next) == 1 })
+	waitForJoint(t, "replacement", func() bool { return mark(next) == 1 })
 	if _, err := app.TriggerTimeline(a, 1); err == nil {
 		t.Fatal("late request resolved to replacement")
 	}
@@ -197,17 +203,17 @@ func TestJointLoopbackReconnect(t *testing.T) {
 	// End the old primary on an exact continuation boundary. The next
 	// session must own its trigger without borrowing that old fragment.
 	write(primary, strings.Repeat("x", 4092)+"Hard")
-	wait("continued row", func() bool {
+	waitForJoint(t, "continued row", func() bool {
 		cursor, err := app.core.Mark()
 		return err == nil && cursor.Line == 2 && cursor.PartialBytes == 0
 	})
 	if err := primary.Close(); err != nil {
 		t.Fatal(err)
 	}
-	wait("primary EOF", func() bool { return app.core.Poll(0).Status.State == "DISCONNECTED" })
+	waitForJoint(t, "primary EOF", func() bool { return app.core.Poll(0).Status.State == "DISCONNECTED" })
 	_, resumed := open("primary")
 	write(resumed, "HardFault resumed\n")
-	wait("second primary capture", func() bool { return mark(0) == 2 })
+	waitForJoint(t, "second primary capture", func() bool { return mark(0) == 2 })
 	second := freeze(0, 2)
 	read := roundTripJointFile(t, &app, second)
 	lines := read.Sample.Channels[0].Lines
@@ -221,7 +227,7 @@ func TestJointLoopbackReconnect(t *testing.T) {
 	// Delay dispatch until over 400 new rows have arrived on another lane.
 	// Its first row is still in the ring but no longer in the manual tail.
 	write(replacement, "after\n"+strings.Repeat("z\n", 719)+"done\n")
-	wait("peer burst", func() bool {
+	waitForJoint(t, "peer burst", func() bool {
 		p, err := app.PollChannels(next, 0, 0)
 		return err == nil && p.Secondary.Frame != nil && p.Secondary.Frame.LastID == 722
 	})
