@@ -147,6 +147,30 @@ python -B scripts/verify_plan_archive.py failure.zip
 
 脚本只接受 `wirepeek.plan-archive.v1` 的未压缩 ZIP，按上节各成员上限读取，另给清单 64 KiB、ZIP 结构 1 KiB。它在内存中核对成员、长度和摘要，要求报告的 `artifacts` 已清空。完整报告按计划重建收发字节，逐一对照包中实际存在的方向。部分报告只核对相应方向的 `partial` 摘要，空文件仍须核对。脚本重新计算完整性并与清单对照，不解压到磁盘、不执行计划、不访问包内路径，不输出原始内容。核验不能证明证据来源或设备身份。固定回环的 `evidence.zip` 仍用 [verify_evidence.py](../scripts/verify_evidence.py)。
 
+### 用失败包复测新版本
+
+[retest_plan.py](../scripts/retest_plan.py) 接受上节的多步失败包。先预检，再选择执行一次或只读比较已有结果。
+
+```sh
+python -B scripts/retest_plan.py failure.zip
+python -B scripts/retest_plan.py failure.zip --execute --wirepeek ./bin/wirepeek --output runs
+python -B scripts/retest_plan.py failure.zip --compare runs/example/result.json runs/example/tx.raw runs/example/rx.raw
+```
+
+- 第一条只核验 ZIP 和已有证据，不建目录，不运行程序。完整包返回 `ready`、步数、原失败阶段及归档和计划的 SHA-256。预检通过不表示旧版测试通过。
+- 第二条会重新核验，只使用本次读到的完整计划。程序由命令行指定，请使用可信的本地构建。沿用独立 MCP 和脚本自建的 127.0.0.1 模拟对端，不接管桌面，不打开串口或探针。每步至多发送一次，超时后停止。新目录的路径见 `artifacts`，内含原始计划 `plan.json` 和本次能保存的 `result.json`、`tx.raw`、`rx.raw`。脚本核对落盘数据后再比较。原包不变，包内路径不会用于启动程序或定位文件。
+- 第三条不启动程序。将 `runs/example` 替换成新运行目录。明确给出报告与双向 RAW，按旧包内的计划核对，计划摘要不符视为输入矛盾。支持成功报告，无需将新结果再打包。
+
+| outcome | 退出码 | 含义 |
+| --- | --- | --- |
+| `ready` | 0 | 仅完成预检，可以复测 |
+| `fail_to_pass` | 0 | 在相同计划下，本次记录通过 |
+| `both_failed` | 1 | 两次都失败，查看失败阶段和首个变化步骤 |
+| `insufficient` | 1 | 证据不完整，无法比较。旧包不完整时不会启动复测 |
+| `invalid_evidence` | 2 | 输入无效，或摘要、报告和字节之间有矛盾 |
+
+命令行参数有误时也返回 2，打印用法。结果可比时，`firstChangedStep` 从 1 开始，步骤相同为 `null`。另列两次的失败阶段 `stages` 及程序摘要是否相同 `sameExecutable`。两次使用相同脚本模拟回复，计划中指定的迟到或不匹配回复仍会按原设置生成。该结果只能说明回环观测，不能证明实物故障已经修复。原计划和双向 RAW 可能含敏感信息。
+
 ### 比较两个多步回环失败包
 
 ```sh

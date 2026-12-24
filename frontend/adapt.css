@@ -72,11 +72,19 @@
   .link-status { gap: 5px }
   .window-tools button { width: 32px }
   #captures.has-alert .count { font-size: 14px }
-  .titlebar #status { font-size: min(.71875rem, 21px) }
+  .link-status { container-type: inline-size }
+  .titlebar #status { font-size: min(.71875rem, 21px, max(14px, 10cqi)) }
   .titlebar #endpoint { font-size: min(.75rem, 19px) }
-  .titlebar { gap: 6px }
+  .titlebar { gap: 6px; container: caption / inline-size }
   .titlebar .toolstrip button { padding-inline: 4px }
   footer { font-size: min(.71875rem, 17px) }
+}
+/* Large native caption buttons can leave little room for the state label.
+   Reclaim decorative space before trimming the endpoint. */
+@container caption (max-width: 740px) {
+  .brand { display: none }
+  .titlebar #status { letter-spacing: normal }
+  #captures, #mcpButton { padding-inline: 5px }
 }
 @container (max-width: 56em) {
   .find kbd, #highlight > span, #sendSize:empty { display: none }
@@ -109,6 +117,13 @@
   .empty p { font-size: .8125rem }
   .empty h2 { font-size: 1.125rem }
 }
+/* At large text sizes the selectors can crowd out the editor even for
+   a single-line draft. Give the text its own row just as for a block. */
+@container (max-width: 28em) {
+  .filters .format { width: max(98px, 4.25rem) }
+  #sendForm { flex-wrap: wrap; justify-content: flex-end }
+  #sendForm .send-input { flex-basis: 100%; border-bottom: 1px solid var(--border) }
+}
 /* Measure against the user's terminal font. Fixed timestamp columns would
    otherwise leave just a few characters per row at large text sizes. */
 @container log (max-width: 25em) {
@@ -131,7 +146,7 @@
   #captureList { font-size: .75rem }
 }
 @container (max-height: 24em) {
-  .capture-head { padding-bottom: 4px }
+  .capture-head { padding-bottom: 4px; max-height: 31% }
   #captureList { height: max(34px, 1.8em); margin-bottom: 4px }
   .capture-head .between { font-size: .6875rem }
   #windowMeter { margin-block: 2px }
@@ -142,6 +157,13 @@
 @media (max-height: 720px) {
   .capture-head { padding-bottom: 8px }
   .section-bar { min-height: max(48px, 2.8rem) }
+  /* Leave space for wrapped trigger lines when the send form spans two rows. */
+  @container (max-width: 28em) {
+    .filters { min-height: max(48px, 2.2rem) }
+    #reviewBar { padding-block: 0 }
+    .paging { padding-block: 1px }
+    #sendForm { padding-block: 3px }
+  }
   .empty { padding-bottom: 0 }
   .scope { max-height: 70px; margin-bottom: 10px }
   .connect-actions { padding-block: 9px }

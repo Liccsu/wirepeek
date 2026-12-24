@@ -67,13 +67,15 @@ type saveProfileInput struct {
 
 // ViewRequest contains only declared presentation operations. There is no
 // script evaluation or generic invocation of methods on the desktop bridge.
+// A read must arrive as {}. JSON v2 needs omitzero for numeric IDs, while
+// the MCP schema uses omitempty for optional inputs.
 type ViewRequest struct {
 	Format      string         `json:"format,omitempty" jsonschema:"ascii or hex"`
 	Follow      *bool          `json:"follow,omitempty" jsonschema:"True resumes live display, false freezes it"`
 	Connections *bool          `json:"connections,omitempty"`
 	Inspector   *bool          `json:"inspector,omitempty"`
-	CaptureID   uint64         `json:"captureId,omitempty" jsonschema:"Open this capture in the terminal"`
-	LineID      uint64         `json:"lineId,omitempty" jsonschema:"Pause and center the terminal on this retained line ID"`
+	CaptureID   uint64         `json:"captureId,omitempty,omitzero" jsonschema:"Open this capture in the terminal"`
+	LineID      uint64         `json:"lineId,omitempty,omitzero" jsonschema:"Pause and center the terminal on this retained line ID"`
 	Search      *SearchPattern `json:"search,omitempty" jsonschema:"Show matching logs using a single line of text without CR or LF. Sets the view format and pauses live display. Use follow=true to clear."`
 	SendMode    string         `json:"sendMode,omitempty" jsonschema:"Desktop send bar only. ascii (UTF-8), gbk, gb18030 or hex. Does not transmit."`
 	Ending      string         `json:"ending,omitempty" jsonschema:"Desktop send bar only. raw, lf or crlf."`

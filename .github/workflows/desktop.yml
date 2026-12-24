@@ -1,0 +1,55 @@
+name: WirePeek Linux desktop
+on:
+  push:
+    branches: [dev, main, 'feature/**', 'bugfix/**']
+    paths:
+      - .github/workflows/desktop.yml
+      - frontend/**
+      - internal/app/**
+      - internal/e2e/**
+      - internal/engine/**
+      - internal/harness/**
+      - internal/stream/**
+      - internal/transport/**
+      - internal/workspace/**
+      - examples/uart-fault.txt
+      - go.mod
+      - go.sum
+      - main.go
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wirepeek-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: WebKitGTK and TCP loopback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install virtual display and native WebView
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 libwebkit2gtk-4.1-0 fonts-noto-cjk
+      - name: Run desktop regression in an isolated session
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          go mod download
+          go mod verify
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' \
+            go test -tags desktoptest -run '^TestDesktop$' -count=1 -timeout=4m -v ./internal/e2e
+      - name: Show desktop diagnostics on failure
+        if: failure()
+        run: if [ -f .cache/desktop.log ]; then tail -n 40 .cache/desktop.log; fi

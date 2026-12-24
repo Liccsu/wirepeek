@@ -149,34 +149,22 @@ def collect_partial(root, report):
         report["partial"] = partial
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("plan", type=Path)
-    parser.add_argument("--execute", action="store_true")
-    parser.add_argument("--wirepeek")
-    parser.add_argument("--output", type=Path, help="parent of a fresh run directory")
-    args = parser.parse_args()
-    if args.execute and not args.wirepeek:
-        parser.error("--execute requires --wirepeek")
-    try:
-        steps, digest = load_plan(args.plan)
-    except (OSError, ValueError, RuntimeError):
-        print(json.dumps(dict(result="INVALID", stage="plan")))
-        return 2
-    if not args.execute:
-        print(json.dumps(dict(result="VALID", planSha256=digest, count=len(steps))))
-        return 0
-
+def execute_plan(steps, digest, wirepeek, output_dir, *, plan_bytes=None):
+    """Run a validated plan once. Return the actual new directory separately from report metadata."""
     report = dict(schema="wirepeek.plan-result.v1", result="FAIL", stage="output",
                   planSha256=digest, count=len(steps), steps=[], artifacts=None, peerEOF=False, evidenceComplete=False)
     root = None
     try:
-        if args.output:
-            args.output.mkdir(parents=True, exist_ok=True)
-        root = Path(tempfile.mkdtemp(prefix="wirepeek-plan-", dir=args.output)).resolve()
+        if output_dir:
+            output_dir.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(prefix="wirepeek-plan-", dir=output_dir)).resolve()
         report["artifacts"] = str(root)
+        if plan_bytes is not None:
+            # A retest keeps the exact verified input alongside the new evidence.
+            with (root / "plan.json").open("xb") as saved:
+                saved.write(plan_bytes)
         report["stage"] = "startup"
-        exe, stamp, sha = executable_input(args.wirepeek)
+        exe, stamp, sha = executable_input(wirepeek)
         with socket.socket() as listener:
             listener.settimeout(6)
             listener.bind(("127.0.0.1", 0))
@@ -211,6 +199,28 @@ def main():
             if report["result"] == "PASS":
                 report.update(result="FAIL", stage="report")
             report["reportError"] = type(exc).__name__
+    return report, root
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--wirepeek")
+    parser.add_argument("--output", type=Path, help="parent of a fresh run directory")
+    args = parser.parse_args()
+    if args.execute and not args.wirepeek:
+        parser.error("--execute requires --wirepeek")
+    try:
+        steps, digest = load_plan(args.plan)
+    except (OSError, ValueError, RuntimeError):
+        print(json.dumps(dict(result="INVALID", stage="plan")))
+        return 2
+    if not args.execute:
+        print(json.dumps(dict(result="VALID", planSha256=digest, count=len(steps))))
+        return 0
+
+    report, _ = execute_plan(steps, digest, args.wirepeek, args.output)
     print(json.dumps(report))
     return 0 if report["result"] == "PASS" else 1
 
