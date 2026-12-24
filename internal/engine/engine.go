@@ -548,7 +548,8 @@ func (e *Engine) session(ctx context.Context, c transport.Config, sessionID uint
 		}
 		message := transport.Describe(err)
 		retry := c.Reconnect || (c.Kind == "tcp-server" && link != nil)
-		if c.Kind == "serial" && (errors.Is(err, transport.ErrSerialIdentity) || errors.Is(err, transport.ErrSerialCapacity)) {
+		if c.Kind == "serial" && (errors.Is(err, transport.ErrSerialIdentity) ||
+			errors.Is(err, transport.ErrSerialCapacity) || errors.Is(err, transport.ErrSerialOwned)) {
 			retry = false
 		}
 		// A serial driver that failed to close may still own the port.

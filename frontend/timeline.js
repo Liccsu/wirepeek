@@ -1,3 +1,4 @@
+import { channelLabel } from './channel-serial.js';
 import { label } from './clocks.js';
 import { openPlot } from './plot.js';
 import { $, call, click, on, press, text } from './ui.js';
@@ -47,7 +48,7 @@ export function initTimeline() {
       equal: '与触发同刻有记录',
     };
     const stats = lanes.map((c, i) => {
-      const t = tabs[i - 1], name = t ? labels[i] + ' ' + t.kind.toUpperCase() + ' ' + t.address : labels[i];
+      const t = tabs[i - 1], name = t ? labels[i] + ' ' + channelLabel(t) : labels[i];
       const lines = c.Lines ?? [];
       if (ordered[i].size < lines.length) {
         rows.push('', '未排序 · ' + (c.ClockRegression ? '主机时钟回拨' : c.Window?.Uncertain ? '无法按触发时刻关联' : '主机时间未知') + ' · ' + labels[i]);

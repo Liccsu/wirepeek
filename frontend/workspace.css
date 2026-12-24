@@ -477,7 +477,27 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 
 #channelDialog { width: min(1120px, 96vw); max-height: 96vh }
 .channel-fields { display: grid; grid-template-columns: 10em minmax(0, 1fr) 9em auto; align-items: end; gap: 10px; margin-top: 14px }
-.channel-fields label { min-width: 0 }
+.channel-fields label, #channelPortField, #channelSerialFields label { min-width: 0 }
+#channelPortField .row { margin-top: 5px }
+#channelPortField select { flex: 1 }
+#channelSerialFields {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1.1fr 1fr minmax(14em, 3fr);
+  gap: 10px;
+  align-items: end;
+  margin-top: 10px;
+}
+#channelSerialFields label { margin-bottom: 0 }
+#channelSerialFields .hint { align-self: center; overflow-wrap: anywhere }
+#channelSerialFields .hint span { display: block }
+#channelBaudError { color: var(--error) }
+#channelBaud { font-family: var(--mono) }
+#channelBaud:invalid { border-color: var(--error) }
+@media (max-width: 50rem) {
+  .channel-fields { grid-template-columns: 1fr 1.5fr }
+  #channelSerialFields { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  #channelSerialFields .hint { grid-column: 1 / -1 }
+}
 .channel-bar { margin: 12px 0 }
 #channelTabs { min-width: 0; overflow-x: auto; padding: 3px }
 #channelTabs button { max-width: 18em; white-space: nowrap; overflow: hidden; display: block; text-overflow: ellipsis; flex: none }
@@ -486,6 +506,7 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 .channel-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
 .channel-panes section { padding: 12px; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius); min-width: 0 }
 .channel-panes pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; height: clamp(150px, 100vh - 435px, 55vh); margin-top: 8px; border-top: 1px solid var(--border); padding-top: 8px; font: .8125rem/1.6 var(--mono); color: var(--line-text) }
+#channelDialog:has(#channelSerialFields:not([hidden])) .channel-panes pre { height: clamp(150px, 96vh - 510px, 55vh) }
 .extra-record, #extraRecordingError:not(:empty), #removedRecording:not(:empty) { margin-bottom: 10px }
 .extra-record button { flex: none }
 #extraRecording, #extraRecordingError, #removedRecording { overflow-wrap: anywhere; max-height: 5em; overflow: auto; user-select: text }

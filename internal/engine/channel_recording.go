@@ -79,7 +79,7 @@ func (g *ExtraChannels) installRecording(target ChannelTarget, previous uint64, 
 		return errRecordingChanged
 	}
 	cfg := link.config
-	if cfg.Kind != "tcp-client" && !(cfg.Kind == "rtt" && cfg.RTT.Backend == transport.RTTBackendSocket) {
+	if cfg.Kind != "tcp-client" && cfg.Kind != "serial" && !(cfg.Kind == "rtt" && cfg.RTT.Backend == transport.RTTBackendSocket) {
 		return errChannel
 	}
 	old := channelRecording(e.record.Load())

@@ -91,14 +91,27 @@ func openCheckedSerial(ctx context.Context, c Config, scan func() ([]PortInfo, e
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if c.SerialBinding != "" {
+	if c.SerialBinding == "" {
+		return open(c)
+	}
+	check := func() error {
 		ports, err := scan()
 		if err != nil || CheckSerialBinding(c.Port, string(c.SerialBinding), ports) != nil {
-			return nil, ErrSerialIdentity
+			return ErrSerialIdentity
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+		return ctx.Err()
 	}
-	return open(c)
+	if err := check(); err != nil {
+		return nil, err
+	}
+	p, err := open(c)
+	if err != nil {
+		return nil, err
+	}
+	// Enumeration and opening are separate operations. Do not publish a
+	// writable connection if the port changed hands during driver setup.
+	if err := check(); err != nil {
+		return nil, serialSetupError(err, p.Close())
+	}
+	return p, nil
 }

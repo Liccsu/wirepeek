@@ -1,3 +1,4 @@
+import { bindChannelSerial, channelLabel } from './channel-serial.js';
 import { pasteBlock } from './text-block.js';
 import { initTimeline } from './timeline.js';
 import { $, bytes, call, click, element, on, press, report, text } from './ui.js';
@@ -25,7 +26,7 @@ export function initChannels() {
 
   function labelTab(button, ch, state) {
     const mark = {active:'录制中', draining:'收尾中', error:'录制异常'}[state];
-    const label = '#' + ch.id + (mark ? ' · ' + mark : '') + '  ' + ch.kind.toUpperCase() + ' · ' + ch.address;
+    const label = '#' + ch.id + (mark ? ' · ' + mark : '') + '  ' + channelLabel(ch);
     if (button.textContent !== label) {
       button.textContent = label;
       button.title = label + ' · ' + (ch.encoding || 'utf-8');
@@ -240,6 +241,9 @@ export function initChannels() {
   }
   const command = guardField('extraInput', commandLimit, '发送内容', invalidate);
   const addressDraft = guardField('channelAddress', addressLimit, '地址', controls);
+  let primaryPort = '';
+  const serial = bindChannelSerial(controls, port => primaryPort === port ||
+    tabs.some(ch => ch.kind === 'serial' && ch.address === port));
   on('extraMode', 'change', invalidate);
   on('extraEnding', 'change', invalidate);
   // Toggle events may be delayed or coalesced. Revoke the draft before
@@ -267,7 +271,7 @@ export function initChannels() {
       return;
     }
     if (!current(draft) || !r.bytes) return;
-    draft.label = '#' + ch.id + ' · ' + ch.kind.toUpperCase() + ' · ' + ch.address + ' · ' + r.bytes + ' B';
+    draft.label = '#' + ch.id + ' · ' + channelLabel(ch) + ' · ' + r.bytes + ' B';
     text('extraBytes', draft.label + '\n' + r.hex);
     $('extraBytes').scrollTop = 0;
     preview = draft;
@@ -366,6 +370,13 @@ export function initChannels() {
     try {
       const r = await call('PollChannels', selected, frames.get('main')?.version ?? 0, frames.get('extra')?.version ?? 0);
       if (request !== epoch || !dialog.open || r.id !== selected || wait !== armed) return;
+      const main = r.primary?.status;
+      const reserved = main && (main.state !== 'DISCONNECTED' || main.canResume || main.retryAt);
+      const port = reserved ? main.endpoint : '';
+      if (primaryPort !== port) {
+        primaryPort = port;
+        if (serial.active()) void serial.scan();
+      }
       const peer = r.secondary;
       target(selected && peer?.status.state === 'CONNECTED' ? peer.connectionId || 0 : 0);
       // A poll started before start/stop may finish after its receipt.
@@ -421,7 +432,9 @@ export function initChannels() {
     $('openChannels').disabled = locked;
     $('openTimeline').disabled = locked;
     $('freezeChannels').disabled = locked || !tabs.length;
-    $('addChannel').disabled = locked || full() || !addressDraft.ready() || !addressField.value.trim();
+    serial.controls(locked);
+    $('addChannel').disabled = locked || full() ||
+      (serial.active() ? !serial.read() : !addressDraft.ready() || !addressField.value.trim());
     $('removeChannel').disabled = locked || !selected || stopPending;
     for (const id of ['channelAddress', 'channelKind', 'channelEncoding']) $(id).disabled = locked;
     text('channelCount', tabs.length);
@@ -480,15 +493,32 @@ export function initChannels() {
     if (firstOpen) selected = tabs[0]?.id ?? 0;
     firstOpen = false;
     select(tabs.some(t => t.id === selected) ? selected : 0);
+    if (serial.active()) void serial.scan();
   }));
   click('addChannel', () => change(async () => {
     if (!dialog.open || full()) return;
-    if (!addressDraft.ready()) return;
-    const address = addressField.value.trim(), kind = $('channelKind').value, encoding = $('channelEncoding').value;
-    if (!address) throw Error('请输入主机和端口');
-    const id = await call('AddChannel', kind, address, encoding);
-    tabs.push({ id, kind, address, encoding });
-    addressDraft.clear();
+    const kind = $('channelKind').value, encoding = $('channelEncoding').value;
+    let id;
+    if (serial.active()) {
+      const target = serial.read();
+      if (!target) return;
+      const { address, binding, serial:format } = target;
+      try {
+        id = await call('AddSerialChannel', address, binding, encoding, format);
+      } finally {
+        // A failed or late open must never leave the same device armed.
+        serial.reset();
+      }
+      tabs.push({ id, kind, address, encoding, serial:format });
+      if (dialog.open && !full()) void serial.scan();
+    } else {
+      if (!addressDraft.ready()) return;
+      const address = addressField.value.trim();
+      if (!address) throw Error('请输入主机和端口');
+      id = await call('AddChannel', kind, address, encoding);
+      tabs.push({ id, kind, address, encoding });
+      addressDraft.clear();
+    }
     if (dialog.open) select(id);
   }));
   click('removeChannel', async () => {
@@ -504,6 +534,7 @@ export function initChannels() {
     try {
       const final = await call('RemoveChannel', id);
       uncertain.delete(id); // A successful manual retry releases the original reservation.
+      if (dialog.open && request === epoch && serial.active()) void serial.scan();
       const failed = !!(final?.error || final?.dropped);
       if (dialog.open && request === epoch) {
         text('removedRecording', final?.id ? '已移除 · ' + describeRecording(id, final) : '');
@@ -550,6 +581,7 @@ export function initChannels() {
     clearTimeout(timer);
     target(0);
     if (addressDraft.unfinished()) addressDraft.clear();
+    serial.reset();
     controls();
     $('extraTX').open = false;
     frames.clear();

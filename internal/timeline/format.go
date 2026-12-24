@@ -1,7 +1,10 @@
 // Package timeline defines the saved multi-channel recording format.
 package timeline
 
-import "github.com/Liccsu/wirepeek/internal/engine"
+import (
+	"github.com/Liccsu/wirepeek/internal/engine"
+	"github.com/Liccsu/wirepeek/internal/transport"
+)
 
 const (
 	SchemaV1 = "wirepeek.timeline.v1"
@@ -9,10 +12,11 @@ const (
 )
 
 type ChannelInfo struct {
-	ID       uint64 `json:"id"`
-	Kind     string `json:"kind"`
-	Address  string `json:"address"`
-	Encoding string `json:"encoding"`
+	Serial   transport.SerialFormat `json:"serial,omitzero"`
+	ID       uint64                 `json:"id"`
+	Kind     string                 `json:"kind"`
+	Address  string                 `json:"address"`
+	Encoding string                 `json:"encoding"`
 }
 
 type DesktopTimeline struct {

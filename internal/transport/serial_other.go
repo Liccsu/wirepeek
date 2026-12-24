@@ -16,10 +16,6 @@ import (
 // the primary and up to three extra channels across this process.
 var unixSerialSlots = make(serialSlots, 4)
 
-func openSerial(c Config) (serialPort, error) {
-	return unixSerialSlots.open(c, openNativeSerial)
-}
-
 func openNativeSerial(c Config) (serialPort, error) {
 	signals := &serial.ModemOutputBits{DTR: c.DTR, RTS: c.RTS}
 	// Linux PTY slaves implement termios but have no modem pins.

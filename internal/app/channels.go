@@ -17,10 +17,13 @@ import (
 )
 
 type channelMonitor struct {
-	mu     sync.Mutex
-	picker sync.Mutex
-	list   []timeline.ChannelInfo
-	extra  engine.ExtraChannels
+	// Serialize desktop serial selections through publication of CONNECTING.
+	// Never hold the tab list lock while changing the primary session.
+	serialMu sync.Mutex
+	mu       sync.Mutex
+	picker   sync.Mutex
+	list     []timeline.ChannelInfo
+	extra    engine.ExtraChannels
 }
 
 func (m *channelMonitor) Close() {
@@ -46,14 +49,91 @@ func (t *Terminal) AddChannel(kind, address, encoding string) (uint64, error) {
 	default:
 		return 0, errors.New("请选择 TCP 客户端或已有 RTT 服务")
 	}
-	m := &t.channels
+	return t.channels.add(cfg, timeline.ChannelInfo{Kind: kind, Address: address, Encoding: encoding})
+}
+
+// AddSerialChannel never accepts arbitrary driver paths or stored profiles.
+// The selection must still be unique now and when the worker opens it.
+func (t *Terminal) AddSerialChannel(ctx context.Context, port, binding, encoding string, format transport.SerialFormat) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	cfg, err := checkedChannelSerial(port, binding, encoding, format, transport.PortDetails)
+	if err != nil {
+		return 0, err
+	}
+	t.channels.serialMu.Lock()
+	defer t.channels.serialMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	status := t.core.Poll(0).Status
+	if serialName(status.Endpoint) == port && (status.State != "DISCONNECTED" || status.CanResume || status.RetryAt != 0) {
+		return 0, errors.New("该串口已用于主通道或已让出给烧录器")
+	}
+	return t.channels.add(cfg, timeline.ChannelInfo{Kind: "serial", Address: port, Encoding: encoding, Serial: format})
+}
+
+func checkedChannelSerial(port, binding, encoding string, format transport.SerialFormat, scan func() ([]transport.PortInfo, error)) (transport.Config, error) {
+	cfg, err := format.ChannelConfig(port, encoding)
+	if err != nil {
+		return transport.Config{}, err
+	}
+	if len(binding) != 64 {
+		return transport.Config{}, transport.ErrSerialIdentity
+	}
+	ports, err := scan()
+	if err != nil || transport.CheckSerialBinding(port, binding, ports) != nil {
+		return transport.Config{}, transport.ErrSerialIdentity
+	}
+	cfg.SerialBinding = transport.SerialBinding(binding)
+	return cfg, nil
+}
+
+// Windows also accepts a case-insensitive COM name with the device prefix.
+func serialName(name string) string {
+	if strings.HasPrefix(name, "/") {
+		return name
+	}
+	return strings.ToUpper(strings.TrimPrefix(name, `\\.\`))
+}
+
+func (m *channelMonitor) checkPortLocked(port string) error {
+	name := serialName(port)
+	for _, tab := range m.list {
+		if tab.Kind == "serial" && tab.Address == name {
+			return errors.New("该串口已在分栏中，请先移除原通道")
+		}
+	}
+	return nil
+}
+
+func (m *channelMonitor) openPrimary(port string, open func() error) error {
+	m.serialMu.Lock()
+	defer m.serialMu.Unlock()
+	m.mu.Lock()
+	err := m.checkPortLocked(port)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return open()
+}
+
+func (m *channelMonitor) add(cfg transport.Config, tab timeline.ChannelInfo) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if tab.Kind == "serial" {
+		if err := m.checkPortLocked(tab.Address); err != nil {
+			return 0, err
+		}
+	}
 	id, err := m.extra.Open(cfg)
 	if err != nil {
 		return 0, err
 	}
-	m.list = append(m.list, timeline.ChannelInfo{ID: id, Kind: kind, Address: address, Encoding: encoding})
+	tab.ID = id
+	m.list = append(m.list, tab)
 	return id, nil
 }
 

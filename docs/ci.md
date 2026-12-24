@@ -56,6 +56,17 @@ go test -race -count=10 -timeout=2m -run '^TestJointSendReconnect$' ./internal/e
 
 常规 Go 测试和 Linux 竞态检查都包含此项，无需 soak 标签。主路和两条附加路连接同一 TCP 回环地址，仅目标路在引擎测试中开启重接。三路各追加 720 行，并发提交一次有效发送，不限定收发先后。重接前的连接代次在有效发送前后均须被拒绝。逐个对端读至 EOF，仅新目标允许收到一次 ONCE 加 CRLF。联合冻结须保留各路标记、旧连接残行和新会话触发，三路 RAW 分别逐字节比对，目标索引须在第 4 字节之后分段。此项不涉及桌面自动重接、真实串口或设备。
 
+### 附加 USB 串口
+
+```sh
+go test -race -count=10 -timeout=3m -run '^Test(BoundOpen.*|SerialDeviceReservation|DualSerialChannels|DesktopSerialChannelSelection|SerialChannelTimeline|ExtraSerialGuard|DualPTYConcurrentRetire|JointLoopbackReconnect)$' ./internal/app ./internal/engine ./internal/transport ./internal/timeline
+node --test --test-name-pattern='USB channel|macOS keeps USB' scripts/captures.test.mjs
+```
+
+Linux 的 `TestDualSerialChannels` 使用两对伪终端，主路 115200、附加路 9600。检查重复打开不重试、每路收到的字节、RAW、主机时间、联合触发和移除重开后拒绝旧发送。另用驱动替身测试别名、打开中途替换和未完成写操作对端口的占用。身份检查使用模拟 USB 描述，界面测试模拟 IPC。伪终端只能在引擎测试中直接传入，桌面附加串口仅允许选择可唯一识别的 USB 设备。
+
+实机复测需在 Windows、Linux 各接两块同型号适配器，先核对每路身份和控制线，再同时收流、分别发送并比对两路 RAW 和联合记录。拔出其中一路并复用端口号，核对旧选择、旧发送预览失效，另一路不受影响。另测无序列号、重复身份和引导程序切换 PID。macOS 仅检查被动描述与离线回读。
+
 ### 附加通道独立录制
 
 ```sh

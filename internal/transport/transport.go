@@ -154,6 +154,9 @@ var ErrSerialCleanup = errors.New("串口初始化后清理失败")
 // ErrSerialCapacity is reported before trying to acquire the device.
 var ErrSerialCapacity = errors.New("串口资源已占满，请等待端口释放")
 
+// ErrSerialOwned stops automatic retries against another live channel.
+var ErrSerialOwned = errors.New("串口已由其他通道占用或仍在关闭，请等待释放")
+
 func serialSetupError(cause error, cleanup ...error) error {
 	if err := errors.Join(cleanup...); err != nil {
 		return errors.Join(cause, ErrSerialCleanup, err)

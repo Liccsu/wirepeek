@@ -4701,3 +4701,85 @@ test('secondary multiline paste still requires a target-specific preview and exp
   await confirmExtra();
   assert.deepEqual(seen, [['Terminal.PreviewSend', '{\n}', 'ascii', 'raw'], ['Terminal.SendChannel', 38, 9, '{\n}', 'ascii', 'raw']]);
 });
+
+test('USB channel selection requires a fresh unique device and a valid independent line format', async t => {
+  const root = $('root').dataset, previous = root.os;
+  root.os = 'windows';
+  $('channelBaud').value = '115200';
+  $('channelKind').value = 'tcp';
+  initChannels();
+  t.after(() => {
+    $('channelDialog').close();
+    $('channelKind').value = 'tcp';
+    root.os = previous;
+  });
+  const pending = Promise.withResolvers(), adds = [];
+  const good = { name:'COM7', serial:'adapter-A', binding:'a'.repeat(64) };
+  let scan = pending.promise;
+  t.mock.method(window.mygo, 'call', async (method, ...args) => {
+    if (method === 'Terminal.ChannelList') return [];
+    if (method === 'Terminal.PollChannels') return {
+      id:args[0], primary:{ status:{ state:'CONNECTED', endpoint:'COM6' } },
+      secondary:{ status:{ state:'CONNECTING' } },
+    };
+    if (method === 'Terminal.PortDetails') return scan;
+    adds.push([method, ...args]);
+    if (method === 'Terminal.AddSerialChannel') return 42;
+    throw Error(method);
+  });
+  await $('openChannels').click();
+  const kind = $('channelKind'), port = $('channelPort'), add = $('addChannel');
+  kind.value = 'serial';
+  const old = kind.events.change();
+  assert.ok(add.disabled && port.disabled);
+  $('channelDialog').close();
+  scan = [{name:'COM6', serial:'primary', binding:'b'.repeat(64)}, good,
+    {name:'COM8', serial:'duplicate', binding:'c'.repeat(64)},
+    {name:'COM9', serial:'duplicate', binding:'c'.repeat(64)},
+    {name:'COM10', displayOnly:true, serial:'passive', binding:'d'.repeat(64)}];
+  await $('openChannels').click();
+  pending.resolve([{ ...good, name:'COM99' }]);
+  await old;
+  await nextTurn();
+  assert.deepEqual(port.children.map(o => o.disabled), [true, true, false, true, true, true]);
+  assert.equal(port.value, '');
+  assert.ok(add.disabled && $('channelHost').hidden);
+  $('channelBaud').value = '9600';
+  $('channelEncoding').value = 'gbk';
+  $('channelDataBits').value = '7';
+  $('channelParity').value = 'even';
+  $('channelStopBits').value = '2';
+  for (const name of ['COM6','COM8','COM9','COM10','COM99']) {
+    port.value = name;
+    port.events.change();
+    assert.ok(add.disabled);
+  }
+  port.value = 'COM7';
+  port.events.change();
+  assert.ok(!add.disabled);
+  await $('refreshChannelPorts').click();
+  assert.equal(port.value, '');
+  assert.ok(add.disabled);
+  port.value = 'COM7';
+  port.events.change();
+  $('channelBaud').value = '12000001';
+  $('channelBaud').events.input({});
+  assert.ok(add.disabled && !$('channelBaudError').hidden);
+  $('channelBaud').value = '9600';
+  $('channelBaud').events.input({});
+  await add.click();
+  await nextTurn();
+  assert.deepEqual(adds, [['Terminal.AddSerialChannel', 'COM7', good.binding, 'gbk',
+    { baud:9600, dataBits:7, parity:'even', stopBits:'2' }]]);
+  assert.match($('channelTabs').firstChild.textContent, /#42 .*COM7 · 9600 · 7E2/);
+  assert.equal(port.value, '');
+  assert.ok(add.disabled && port.children[2].disabled);
+});
+
+test('macOS keeps USB metadata passive in the secondary channel dialog', () => {
+  const root = $('root').dataset, previous = root.os;
+  root.os = 'darwin';
+  initChannels();
+  root.os = previous;
+  assert.ok($('channelSerialKind').hidden && $('channelSerialKind').disabled);
+});

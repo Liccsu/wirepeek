@@ -197,7 +197,7 @@ func TestExtraSerialGuard(t *testing.T) {
 	cfg.Port = "wirepeek-mock-only"
 	cfg.Reconnect = false
 	id, err := g.open(cfg, open)
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		if id != 0 || err == nil || len(g.slots) != 0 {
 			t.Fatal("unprotected secondary serial open", id, err)
 		}
