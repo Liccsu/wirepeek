@@ -4,7 +4,7 @@
   "identifier": "com.github.liccsu.wirepeek",
   "publisher": "Liccsu",
   "copyright": "Copyright © 2026 Liccsu",
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "version": "0.1.0-dev",
   "icon": "frontend/icon.png",
   "out": "bin/mygo"

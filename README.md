@@ -225,6 +225,23 @@ go run ./cmd/faultdiff lookup -report group.json -context 30 -- 1 a.json a.elf 3
 
 macOS 可用 `⌘` 代替 `Ctrl`。系统占用组合键时可用工具栏按钮。
 
+## 源码布局
+
+根目录的 `main.go` 只负责嵌入资源和启动程序。新增 Go 代码和单元测试放在对应的包中。
+
+| 路径 | 职责 |
+| --- | --- |
+| `internal/app/` | 桌面窗口、终端操作、设置、文件对话框和 MCP 启动参数 |
+| `internal/engine/`、`internal/stream/` | 会话、收发、录制、分帧、搜索和触发捕获 |
+| `internal/transport/` | 串口、RTT、TCP 和随程序分发的 OpenOCD |
+| `internal/timeline/` | 多通道联合记录的 JSON 格式与回读校验 |
+| `internal/harness/` | MCP 工具、权限和本地代理 |
+| `internal/firmware/`、`internal/selectedfile/`、`internal/workspace/` | 固件解析、用户所选文件的读取和工作区配置 |
+| `frontend/` | 桌面界面、样式和图标 |
+| `cmd/faultdiff/` | 独立的离线故障对比命令 |
+| `internal/e2e/` | 需要原生窗口的桌面端到端测试 |
+| `scripts/`、`examples/`、`docs/` | 构建与验证脚本、示例和文档 |
+
 ## 从源码启动
 
 需要 Go 1.27.3+。`go.mod` 固定 MyGo v0.10.0，前端随程序嵌入。Windows amd64 源码首次执行 Go 命令前先在 PowerShell 运行 `.\scripts\prepare-openocd.ps1`。脚本按第三方清单双重核验下载包和可执行文件，离线可传入 `-Archive` 指定 xPack ZIP。`build.ps1` 和 `verify.ps1` 已包含这一步。Windows 需要 WebView2 Runtime，Linux 需要 GTK 3 和 WebKitGTK 4.1，macOS 使用系统 WKWebView。
@@ -245,4 +262,4 @@ Windows PowerShell 在仓库根目录执行。脚本先运行本机测试，再�
 
 `-TargetOS` 默认 `windows`，`-TargetArch` 默认 `amd64`，`-OutputDir` 默认 `bin`，相对路径以仓库根目录为准。首次构建需要下载 Go 依赖。Linux 和 macOS 可直接运行 `go build -trimpath -tags mygo_noinspector,mygo_nodownload -o wirepeek .`。
 
-[开发路线](https://github.com/Liccsu/wirepeek/blob/dev/docs/roadmap.md) · [持续集成与发布](https://github.com/Liccsu/wirepeek/blob/dev/docs/ci.md) · [验证记录](docs/verification.md) · [MIT](LICENSE) · [第三方组件、来源及许可](THIRD_PARTY_NOTICES.txt)
+[开发路线](https://github.com/Liccsu/wirepeek/blob/dev/docs/roadmap.md) · [持续集成与发布](https://github.com/Liccsu/wirepeek/blob/dev/docs/ci.md) · [验证记录](docs/verification.md) · [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) · [第三方组件、来源及许可](THIRD_PARTY_NOTICES.txt)
