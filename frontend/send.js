@@ -1,3 +1,4 @@
+import { pasteBlock } from './text-block.js';
 import { $, bindDecimalInput, call, clearNotice, click, element, guardSingleLine, on, prefs, report, save, text } from './ui.js';
 
 const input = $('sendText');
@@ -40,7 +41,7 @@ function crcLabel(opt) {
 function fill(c) {
   editedOffline = !!c.editedOffline;
   crc = c.crc;
-  rejectedInput = c.rejectedInput || (c.mode !== 'hex' && lineBreaks.test(c.data) ? lineWarning : '');
+  rejectedInput = c.rejectedInput || (c.mode !== 'hex' && c.data.includes('\r') ? lineWarning : '');
   resetCommandEdit?.(!!rejectedInput);
   input.value = rejectedInput ? '' : c.mode === 'hex' ? oneLineHex(c.data) : c.data;
   $('sendMode').value = c.mode;
@@ -91,16 +92,21 @@ function updateSize() {
     : binary && !/^(?:[a-f0-9]{2})*$/i.test(raw) ? 'HEX 格式错误'
       : length === 0 ? '内容为空'
         : !pending && crc && (crc.start >= end || end > length) ? 'CRC 范围越界' : '');
-  input.placeholder = binary ? '00 FF 41' : '发送内容';
+  const multiline = lineBreaks.test(c.data);
+  input.rows = multiline ? Math.min(6, Math.max(3, c.data.split('\n', 7).length)) : 1;
+  $('sendHint').hidden = !multiline || binary;
+  if (multiline && !binary) text('sendHint', 'Enter 换行 · 正文 LF · ' +
+    (c.ending === 'raw' ? '末尾不追加' : '末尾追加 ' + c.ending.toUpperCase()));
+  input.placeholder = binary ? '00 FF 41' : '发送内容 · Shift+Enter 换行';
   text('sendSize', error || (pending ? '计算中' : `${length + (crc ? 2 : 0)} B`));
   $('crcButton').setAttribute('aria-pressed', String(!!crc));
   $('crcButton').title = crcLabel(crc) || '设置 CRC16-Modbus';
   text('crcHint', pending ? '正在计算编码后的字节数…' : measured?.error || (Number.isInteger(length) ? `当前帧校验前共 ${length} B。点击发送栏的字节数可预览结果。` : '请先核对 HEX 输入。'));
   $('sendSize').disabled = previewing || !!error;
   $('sendSize').title = error || '预览发送字节';
-  input.title = error || '';
+  input.title = error || (multiline ? 'Enter 换行，点击发送整段文本' : 'Enter 发送，Shift+Enter 换行');
   input.setCustomValidity(error || measured?.error || '');
-  $('sendButton').disabled = sending || !connected || !!rejectedInput;
+  updateSendButton();
   if (pending && !measuring) void measure(c);
   return !error;
 }
@@ -256,8 +262,11 @@ export function sendStatus(live, id) {
 function updateSendControls() {
   $('exchangeButton').disabled = !armed || checking || sending || previewing || !connected;
   stepControls();
+  updateSendButton();
+}
+function updateSendButton() {
   $('sendButton').disabled = sending || !connected || !!rejectedInput;
-  $('sendButton').title = connected ? '发送  Enter' : '连接设备后发送';
+  $('sendButton').title = !connected ? '连接设备后发送' : lineBreaks.test(input.value) ? '发送整段文本' : '发送  Enter';
 }
 function remember(c) {
   const last = history.at(-1);
@@ -453,7 +462,8 @@ async function exchange(useSteps = false) {
     updateSendControls();
   }
 }
-function bindSingleLine(id, mode, limit, tooLong, edit) {
+function bindDraft(id, mode, limit, tooLong, edit, blocks = false) {
+  const textBlock = () => blocks && $(mode).value !== 'hex';
   const input = $(id);
   let pending = '', rejected = false, stale = false, composing = false, committed;
   function sources(e) {
@@ -481,6 +491,7 @@ function bindSingleLine(id, mode, limit, tooLong, edit) {
     const continuation = !type && (pending === 'transfer' ||
       (pending === 'composition' && (e.cancelable === false || e.isComposing || e.inputType?.includes('Composition'))));
     pending = '';
+    if (!continuation && textBlock() && e.inputType === 'insertLineBreak' && !type) return;
     if (!continuation && !data) {
       if (type || (e.inputType === 'insertFromPaste' && values.length))
         rejected = stale = false;
@@ -488,7 +499,12 @@ function bindSingleLine(id, mode, limit, tooLong, edit) {
     }
     e.preventDefault();
     if (continuation || e.cancelable === false) pending = type ? 'transfer' : 'input';
-    if (continuation || pending || $(mode).value !== 'hex') return reject();
+    if (continuation || pending) return reject();
+    if (textBlock() && !composing && (type || e.inputType) === 'insertFromPaste') {
+      if (values.some(value => value.replace(/\r\n?/g, '\n').length > limit)) return reject(tooLong);
+      if (pasteBlock(input, e, values, limit)) return accept();
+    }
+    if ($(mode).value !== 'hex') return reject(blocks ? '无法确认换行内容，请重新粘贴完整文本' : lineWarning);
     if ((type || e.inputType) === 'insertFromDrop') return reject('多行 HEX 请使用粘贴');
     const start = input.selectionStart, end = input.selectionEnd;
     if (values.some(value => input.value.length - (end - start) + value.length > limit))
@@ -518,7 +534,7 @@ function bindSingleLine(id, mode, limit, tooLong, edit) {
     }
   });
   on(id, 'compositionend', e => {
-    if (lineBreaks.test(e.data ?? '') || lineBreaks.test(input.value)) {
+    if (lineBreaks.test(e.data ?? '') || (!textBlock() && lineBreaks.test(input.value))) {
       pending = 'composition';
       return reject();
     }
@@ -534,7 +550,9 @@ function bindSingleLine(id, mode, limit, tooLong, edit) {
   on(id, 'input', e => {
     const trailing = pending;
     pending = '';
-    if (trailing || lineBreaks.test(input.value) || sources(e).some(value => lineBreaks.test(value))) return reject();
+    const insertedLine = textBlock() && e?.inputType === 'insertLineBreak' && input.value.includes('\n');
+    if (trailing || (!textBlock() && lineBreaks.test(input.value)) ||
+        (!insertedLine && sources(e).some(value => lineBreaks.test(value)))) return reject();
     if (rejected || stale) {
       if (composing) return;
       const late = e?.isComposing || e?.inputType?.includes('Composition') ||
@@ -669,14 +687,14 @@ export function initSend() {
     updateSize();
   });
   on('ending', 'change', updateSize);
-  resetCommandEdit = bindSingleLine('sendText', 'sendMode', 65536, '超过 64 KiB，请重新输入', message => {
+  resetCommandEdit = bindDraft('sendText', 'sendMode', 65536, '超过 64 KiB，请重新输入', message => {
     // An empty draft with a line ending is itself sendable.
     editedOffline = !connected;
     rejectedInput = message;
     if (index === history.length) draft = null;
     updateSize();
-  });
-  resetExpectationEdit = bindSingleLine('expectText', 'expectMode', expectLimit, expectWarning, updateExpectation);
+  }, true);
+  resetExpectationEdit = bindDraft('expectText', 'expectMode', expectLimit, expectWarning, updateExpectation);
   on('sendForm', 'submit', async (e) => {
     e.preventDefault();
     if (sending || !connected) return;
@@ -708,7 +726,20 @@ export function initSend() {
     }
   });
   on('sendText', 'keydown', (e) => {
-    if (e.isComposing || !history.length || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    const multiline = lineBreaks.test(input.value);
+    if (e.key === 'Enter') {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        if (multiline) e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
+      if ((e.shiftKey || multiline) && $('sendMode').value !== 'hex') return;
+      e.preventDefault();
+      if (!e.repeat && !$('sendButton').disabled) $('sendForm').requestSubmit();
+      return;
+    }
+    if (multiline || !history.length || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
     e.preventDefault();
     if (index === history.length) draft = { ...command(), rejectedInput, editedOffline };
     index = Math.max(0, Math.min(history.length, index + (e.key === 'ArrowUp' ? -1 : 1)));

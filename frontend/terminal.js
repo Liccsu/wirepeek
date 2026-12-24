@@ -136,6 +136,7 @@ export function updateEmpty() {
   $('empty').hidden = !empty;
   if (!empty) return;
   if (paused) {
+    $('empty').classList.remove('waiting');
     const shown = page?.serial === sequence ? page : null;
     text('emptyTitle', shown?.query.exclude ? '排除后无剩余行' : shown ? '缓冲区内无匹配' : '显示已暂停');
     text('emptyText', shown?.evicted
@@ -143,7 +144,8 @@ export function updateEmpty() {
       : shown ? '修改搜索条件，或按 Esc 查看最新日志。' : '按 Esc 查看最新日志。');
     $('emptyAction').hidden = $('emptyOpen').hidden = $('emptyExample').hidden = true;
   } else {
-    const [title, description] = emptyState();
+    const [title, description, waiting] = emptyState();
+    $('empty').classList.toggle('waiting', !!waiting);
     text('emptyTitle', title);
     text('emptyText', description);
   }

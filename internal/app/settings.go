@@ -13,6 +13,8 @@ import (
 )
 
 type Startup struct {
+	Version  string             `json:"version"`
+	Arch     string             `json:"arch"`
 	Revision uint64             `json:"revision"`
 	Settings workspace.Settings `json:"settings"`
 	Defaults []stream.Rule      `json:"defaults"`
@@ -24,7 +26,9 @@ type Startup struct {
 func (t *Terminal) Startup() Startup {
 	t.prefsMu.Lock()
 	defer t.prefsMu.Unlock()
+	version, _ := t.version()
 	data := Startup{
+		Version: version, Arch: runtime.GOARCH,
 		Defaults: stream.DefaultRules, OS: runtime.GOOS,
 		Bundled: runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && os.Getenv("WIREPEEK_OPENOCD") == "",
 	}

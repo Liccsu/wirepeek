@@ -22,6 +22,7 @@ func TestWorkspaceRoundTripAndRejectedUpdates(t *testing.T) {
 		Config: transport.Config{TimedCapture: true, Kind: "serial", Port: "COM8", Baud: 123456, Parity: "none", StopBits: "1", DataBits: 8, ReconnectMS: 1500},
 	}}
 	s.Highlights = []string{"device[2]", "/ADC[0-9]/"}
+	s.UpdateMode = "auto"
 	s.ConnectionWidth = 296
 	s.InspectorWidth = 384
 	s.Rules = s.Rules[:0]
@@ -44,6 +45,7 @@ func TestWorkspaceRoundTripAndRejectedUpdates(t *testing.T) {
 		func(next *Settings) { next.Profiles = append(next.Profiles, next.Profiles[0]) },
 		func(next *Settings) { next.FontSize = 999 },
 		func(next *Settings) { next.Theme = "unknown" },
+		func(next *Settings) { next.UpdateMode = "unknown" },
 		func(next *Settings) { next.ConnectionWidth = 255 },
 		func(next *Settings) { next.ConnectionWidth = 421 },
 		func(next *Settings) { next.InspectorWidth = -1 },

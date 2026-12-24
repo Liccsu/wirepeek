@@ -32,7 +32,8 @@ export function icon(el, name) {
 }
 export function report(err) {
   const message = String(err?.message || err).replace(/^Terminal\.\w+: /, '');
-  const actions = document.querySelector('dialog[open] .actions');
+  const actions = document.activeElement?.closest?.('dialog[open]')?.querySelector('.actions') ||
+    document.querySelector('dialog[open] .actions');
   if (actions) {
     let error = actions.querySelector('.dialog-error');
     if (!error) {
@@ -350,26 +351,5 @@ export function initUI(startup) {
       appearance(prefs.theme);
       throw error;
     }
-  });
-  for (let size = 12; size <= 20; size++) $('fontSize').add(new Option(`${size} px`, size));
-  const form = $('viewForm');
-  click('viewSettings', () => {
-    form.elements.theme.value = prefs.theme;
-    $('timestamps').checked = prefs.timestamps;
-    $('wrap').checked = prefs.wrap;
-    $('fontSize').value = prefs.fontSize;
-    $('viewDialog').showModal();
-  });
-  on('viewForm', 'submit', async (e) => {
-    e.preventDefault();
-    await save({
-      theme: form.elements.theme.value,
-      timestamps: $('timestamps').checked,
-      wrap: $('wrap').checked,
-      fontSize: +$('fontSize').value,
-    });
-    $('viewDialog').close();
-    if (pressed('follow')) $('log').scrollTop = $('log').scrollHeight;
-    document.dispatchEvent(new Event('viewchange'));
   });
 }

@@ -20,6 +20,8 @@ func TestSendPreviewUsesWireEncoder(t *testing.T) {
 	// No engine or connected device is needed for a preview.
 	term := new(Terminal)
 	for _, tc := range []struct{ data, mode, ending, want string }{
+		{"{\n  \"n\": 1\n}", "ascii", "raw", "7B 0A 20 20 22 6E 22 3A 20 31 0A 7D"},
+		{"中\n文", "gbk", "crlf", "D6 D0 0A CE C4 0D 0A"},
 		{"status", "ascii", "crlf", "73 74 61 74 75 73 0D 0A"},
 		{"中文", "gbk", "crlf", "D6 D0 CE C4 0D 0A"},
 		{"🧪", "gb18030", "raw", "95 30 E2 38"},
@@ -74,6 +76,19 @@ func TestCRCPreviewMatchesWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := term.Poll(0, 0, 0, false).ConnectionID
+	block := "{\n  \"name\": \"测试\"\n}"
+	for suffix, tail := range map[string]string{"raw": "", "lf": "\n", "crlf": "\r\n"} {
+		want := block + tail
+		done := make(chan error, 1)
+		go func() { done <- term.Send(id, block, "ascii", suffix) }()
+		wire := make([]byte, len(want))
+		if _, err := io.ReadFull(peer, wire); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil || string(wire) != want {
+			t.Fatalf("multiline %s: %q, %v", suffix, wire, err)
+		}
+	}
 	end := 12
 	for _, tc := range []struct {
 		data, mode, ending string

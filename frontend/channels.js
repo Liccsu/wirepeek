@@ -1,3 +1,4 @@
+import { pasteBlock } from './text-block.js';
 import { initTimeline } from './timeline.js';
 import { $, bytes, call, click, element, on, press, report, text } from './ui.js';
 
@@ -124,7 +125,8 @@ export function initChannels() {
   function guardField(id, limit, label, changed) {
     const field = $(id);
     field.maxLength = limit + 2;
-    const multiline = label + '含换行，已清空。请使用单行内容。';
+    const textBlock = () => field === input && mode.value !== 'hex';
+    const multiline = label + (field === input ? '的换行无法确认，请重新粘贴。' : '含换行，已清空。请使用单行内容。');
     const tooLong = label + '超过 ' + limit + ' 个 UTF-16 代码单元，已清空，请重新输入。';
     const obsolete = label + '已变化，请重新输入。';
     // Track the gap between native events as well as the last complete value.
@@ -147,7 +149,7 @@ export function initChannels() {
     }
     function accept() {
       if (field.value.length > limit) return reject(tooLong);
-      if (/[\r\n]/.test(field.value)) return reject(multiline);
+      if (!textBlock() && /[\r\n]/.test(field.value)) return reject(multiline);
       warning = '';
       accepted = field.value;
       if ([multiline, tooLong, obsolete].includes($('channelActionError').textContent)) text('channelActionError', '');
@@ -155,7 +157,8 @@ export function initChannels() {
     }
     function issue(e) {
       const values = [e?.clipboardData?.getData('text/plain'), e?.dataTransfer?.getData('text/plain'), e?.data];
-      if (values.some(value => /[\r\n]/.test(value ?? ''))) return multiline;
+      if (values.some(value => /[\r\n]/.test(value ?? '')) &&
+          !(textBlock() && e?.inputType === 'insertLineBreak')) return multiline;
       if (values.some(value => value?.length > limit)) return tooLong;
       if (!available()) return obsolete;
     }
@@ -169,6 +172,14 @@ export function initChannels() {
         (previous === 'retired' && (transferred || e.cancelable === false || e.isComposing)));
       if (message || continuation) {
         e.preventDefault();
+        if (message === multiline && !continuation && available() && !composition && textBlock() &&
+            (e.type === 'paste' || e.inputType === 'insertFromPaste')) {
+          const values = [e.clipboardData?.getData('text/plain'), e.dataTransfer?.getData('text/plain'), e.data].filter(Boolean);
+          if (pasteBlock(field, e, values, limit)) {
+            committed = undefined;
+            return accept();
+          }
+        }
         if (e.cancelable === false || continuation) pending = start ? 'rejected' : 'retired';
         return reject(message || warning || obsolete);
       }

@@ -66,7 +66,7 @@
   .link-status:has(#retry:not(:empty)) #endpoint { display: none }
   #retry { grid-column: 2; font-size: min(.75rem, 18px) }
 }
-@container workbench (max-width: 66em) {
+@container workbench (max-width: 74em) {
   .brand { font-size: 0; gap: 0 }
   #captures > span:first-of-type { display: none }
   .link-status { gap: 5px }

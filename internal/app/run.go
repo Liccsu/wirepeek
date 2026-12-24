@@ -10,6 +10,7 @@ import (
 
 	"github.com/Liccsu/wirepeek/internal/engine"
 	"github.com/Liccsu/wirepeek/internal/harness"
+	"github.com/Liccsu/wirepeek/internal/update"
 	"github.com/Liccsu/wirepeek/internal/workspace"
 	"github.com/egoist/mygo"
 )
@@ -43,6 +44,7 @@ func Run(args []string, assets Assets) error {
 	mygo.App.SetName("wirepeek")
 	mygo.SetFrontend(web)
 	t := &Terminal{assets: assets, core: core, settings: workspace.Default(), desktop: &desktop{root: flags.root}}
+	t.updates.client = update.New()
 	defer t.channels.Close()
 	defer func() {
 		if _, err := t.SetMCPMode(harness.Off); err != nil {

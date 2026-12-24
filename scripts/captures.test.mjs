@@ -4687,3 +4687,17 @@ test('desktop clear retires only pre-clear bookmarks once, in either delivery or
     });
   }
 });
+
+test('secondary multiline paste still requires a target-specific preview and explicit send', async t => {
+  const { seen } = await secondaryDraft(t, () => ({ bytes: 3, hex: '7B 0A 7D' }));
+  const field = $('extraInput');
+  $('extraEnding').value = 'raw';
+  field.selectionStart = field.selectionEnd = 0;
+  field.setRangeText = text => { field.value = text; };
+  await field.events.paste({ type: 'paste', cancelable: true, clipboardData: { getData: () => '{\r\n}' }, preventDefault() {} });
+  assert.equal(field.value, '{\n}');
+  await $('extraSend').click();
+  assert.deepEqual(seen, []);
+  await confirmExtra();
+  assert.deepEqual(seen, [['Terminal.PreviewSend', '{\n}', 'ascii', 'raw'], ['Terminal.SendChannel', 38, 9, '{\n}', 'ascii', 'raw']]);
+});

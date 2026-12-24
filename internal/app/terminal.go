@@ -16,6 +16,7 @@ import (
 )
 
 type Terminal struct {
+	updates      desktopUpdates
 	assets       Assets
 	archive      timelineArchive
 	channels     channelMonitor

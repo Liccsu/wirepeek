@@ -17,7 +17,7 @@ func TestProfileCommandsRoundTripAndBounds(t *testing.T) {
 	end := 6
 	item := Command{Data: "01 03 00 00 00 0A", Mode: "hex", Ending: "raw", CRC: &stream.CRC16Modbus{Order: "little", End: &end}}
 	s := Default()
-	s.Profiles = []Profile{{Name: "A", Config: cfg, Mode: "ascii", Ending: "lf", Commands: []Command{item}}, {Name: "B", Config: cfg, Mode: "hex", Ending: "raw"}}
+	s.Profiles = []Profile{{Name: "A", Config: cfg, Mode: "ascii", Ending: "lf", Commands: []Command{item, {Data: "{\n  \"id\": 1\n}", Mode: "ascii", Ending: "raw"}}}, {Name: "B", Config: cfg, Mode: "hex", Ending: "raw"}}
 	if err := Save(path, s); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestProfileCommandsRoundTripAndBounds(t *testing.T) {
 	}
 	for _, bad := range [][]Command{
 		{{Data: "z", Mode: "hex", Ending: "raw"}},
-		{{Data: "x\ny", Mode: "ascii", Ending: "lf"}},
+		{{Data: "x\r\ny", Mode: "ascii", Ending: "lf"}},
 		{{Data: "x", Mode: "ascii", Ending: "raw", CRC: item.CRC}},
 		{{Data: "", Mode: "ascii", Ending: "raw"}},
 		{item, item},

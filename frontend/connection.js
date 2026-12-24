@@ -950,5 +950,6 @@ export function emptyState() {
       'tcp-client': '输入远端地址，或将日志文件拖到这里。',
       'tcp-server': '输入监听地址，等待客户端接入。',
     }[kind()],
+    true,
   ];
 }

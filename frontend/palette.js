@@ -13,7 +13,9 @@ const actions = [
   ['ascii', '文本视图', 'text'],
   ['hex', '十六进制视图', 'hex'],
   ['highlight', '日志高亮', 'highlight'],
-  ['viewSettings', '显示设置', 'settings', 'Ctrl ,'],
+  ['settings', '设置 · 外观与显示', 'settings 显示设置', 'Ctrl ,'],
+  ['updatesTab', '软件更新', 'update 检查更新 自动更新'],
+  ['aboutTab', '关于 wirepeek', 'about 仓库 作者 邮箱'],
   ['theme', '切换配色', 'theme'],
   ['shortcuts', '快捷键', 'keyboard shortcuts', 'F1'],
 ];

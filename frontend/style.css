@@ -372,3 +372,41 @@ dd { text-align: right }
   box-shadow: 0 4px 24px #0002;
   z-index: 4;
 }
+
+/* The same picker in the workbench and inside modal sheets. */
+select[aria-expanded=true] { outline: 2px solid var(--focus); outline-offset: 1px }
+.picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  width: max-content;
+  max-width: min(36rem, 100vw - 16px);
+  max-height: 20em;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  box-shadow: 0 10px 32px #08142c24, 0 2px 5px #08142c10;
+  outline: none;
+}
+.picker [role=option] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  gap: 14px;
+  min-height: max(32px, 2.3em);
+  padding: 5px 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.picker [role=option]:not([aria-selected=true])::before { content: ''; width: 16px; flex: none }
+.picker .glyph { width: 16px; height: 16px; stroke-width: 2.2 }
+.picker [aria-selected=true] { color: var(--accent); font-weight: 600 }
+.picker .active { background: var(--selected); color: var(--accent) }
+.picker [aria-disabled] { color: var(--muted); cursor: default; font-weight: normal }
+.contrast .picker .active { outline: 2px solid currentColor; outline-offset: -2px }
