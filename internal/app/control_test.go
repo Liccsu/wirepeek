@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +16,28 @@ import (
 	"github.com/Liccsu/wirepeek/internal/stream"
 	"github.com/Liccsu/wirepeek/internal/workspace"
 )
+
+// MyGo uses JSON v2 for Poll. The WebView distinguishes a read from a
+// mutation by checking for keys in request, including explicit false values.
+func TestDesktopViewCommandJSON(t *testing.T) {
+	off := false
+	for _, tc := range []struct {
+		in   harness.ViewRequest
+		want string
+	}{
+		{harness.ViewRequest{}, `{}`},
+		{harness.ViewRequest{Follow: &off}, `{"follow":false}`},
+		{harness.ViewRequest{Inspector: &off}, `{"inspector":false}`},
+		{harness.ViewRequest{Connections: &off}, `{"connections":false}`},
+		{harness.ViewRequest{CaptureID: 2}, `{"captureId":2}`},
+		{harness.ViewRequest{LineID: 121}, `{"lineId":121}`},
+	} {
+		got, err := json.Marshal(tc.in)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("desktop request = %s, want %s (%v)", got, tc.want, err)
+		}
+	}
+}
 
 func TestMCPModesAndRoot(t *testing.T) {
 	for _, args := range [][]string{nil, {"--native-flag"}} {
