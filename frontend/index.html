@@ -366,11 +366,27 @@
     </div>
     <p class="hint">最多 3 个附加通道。收起后继续接收和录制。移除会断开该通道、结束录制并清除其缓冲区。</p>
     <div class="channel-fields">
-      <label>连接类型<select id="channelKind"><option value="tcp">TCP 客户端</option><option value="rtt">已有 RTT 服务</option></select></label>
-      <label>主机和端口<input id="channelAddress" maxlength="260" spellcheck="false" autocomplete="off" placeholder="127.0.0.1:7150"></label>
+      <label>连接类型<select id="channelKind"><option value="tcp">TCP 客户端</option><option value="rtt">已有 RTT 服务</option><option id="channelSerialKind" value="serial" hidden disabled>USB 串口</option></select></label>
+      <label id="channelHost">主机和端口<input id="channelAddress" maxlength="260" spellcheck="false" autocomplete="off" placeholder="127.0.0.1:7150"></label>
+      <div id="channelPortField" hidden>
+        <label for="channelPort">附加串口</label>
+        <div class="row"><select id="channelPort" aria-describedby="channelPortHint" required></select>
+          <button id="refreshChannelPorts" class="icon outlined" data-icon="refresh-cw" title="刷新附加串口" aria-label="刷新附加串口"></button></div>
+      </div>
       <label>接收编码<select id="channelEncoding"><option value="utf-8">UTF-8</option><option value="gbk">GBK</option><option value="gb18030">GB18030</option></select></label>
       <button id="addChannel" class="primary">添加并连接</button>
     </div>
+    <fieldset id="channelSerialFields" hidden disabled>
+      <label>波特率<input id="channelBaud" aria-describedby="channelBaudError" inputmode="numeric" maxlength="10" value="115200" autocomplete="off" required></label>
+      <label>数据位<select id="channelDataBits"><option>8</option><option>7</option><option>6</option><option>5</option></select></label>
+      <label>校验位<select id="channelParity"><option value="none">无 (N)</option><option value="even">偶 (E)</option><option value="odd">奇 (O)</option><option value="mark">标记 (M)</option><option value="space">空格 (S)</option></select></label>
+      <label>停止位<select id="channelStopBits"><option>1</option><option>1.5</option><option>2</option></select></label>
+      <div class="hint">
+        <span id="channelBaudError" role="alert" hidden></span>
+        <span id="channelPortHint" role="status"></span>
+        <span>不主动置位 DTR、RTS，断开后不自动重连。</span>
+      </div>
+    </fieldset>
     <div class="between channel-bar">
       <div id="channelTabs" class="row" role="group" aria-label="选择附加通道"></div>
       <button id="removeChannel" disabled>移除所选通道</button>

@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/Liccsu/wirepeek/internal/stream"
+	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
 const MaxFileSize = 8 << 20
@@ -136,13 +137,27 @@ func (f *DesktopTimeline) validateTimeline(ctx context.Context) error {
 	lanes := f.Sample.Channels
 	encodings := []string{"mixed"}
 	var prev uint64
+	serials := make(map[string]bool)
 	for _, tab := range f.Tabs {
-		host, port, err := net.SplitHostPort(tab.Address)
-		n, e := strconv.Atoi(port)
-		if err != nil || e != nil || host == "" || strings.HasPrefix(port, "+") || strings.IndexFunc(host, unicode.IsSpace) >= 0 || n < 1 || n > 65535 || !safeLabel(tab.Address, 260) || tab.ID <= prev || tab.ID > safeInt || tab.Kind != "tcp" && tab.Kind != "rtt" {
+		if tab.ID <= prev || tab.ID > safeInt || !safeLabel(tab.Address, 260) {
 			return errTimelineFile
 		}
-		if _, err := stream.NewTextCodec(tab.Encoding); err != nil {
+		switch tab.Kind {
+		case "serial":
+			if _, err := tab.Serial.ChannelConfig(tab.Address, tab.Encoding); err != nil || serials[tab.Address] {
+				return errTimelineFile
+			}
+			serials[tab.Address] = true
+		case "tcp", "rtt":
+			host, port, err := net.SplitHostPort(tab.Address)
+			n, e := strconv.Atoi(port)
+			if err != nil || e != nil || host == "" || strings.HasPrefix(port, "+") || strings.IndexFunc(host, unicode.IsSpace) >= 0 || n < 1 || n > 65535 || tab.Serial != (transport.SerialFormat{}) {
+				return errTimelineFile
+			}
+			if _, err := stream.NewTextCodec(tab.Encoding); err != nil {
+				return errTimelineFile
+			}
+		default:
 			return errTimelineFile
 		}
 		encodings = append(encodings, tab.Encoding)

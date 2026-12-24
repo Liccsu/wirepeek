@@ -37,10 +37,19 @@ type Terminal struct {
 	dropped      string
 }
 
-func (t *Terminal) Connect(c transport.Config) error    { return t.core.OpenDesktop(c) }
-func (t *Terminal) ReleaseSerial(port, at string) error { return t.core.ReleaseSerial(port, at) }
+func (t *Terminal) Connect(c transport.Config) error {
+	if c.Kind != "serial" {
+		return t.core.OpenDesktop(c)
+	}
+	return t.channels.openPrimary(c.Port, func() error { return t.core.OpenDesktop(c) })
+}
+func (t *Terminal) ReleaseSerial(port, at string) error {
+	t.channels.serialMu.Lock()
+	defer t.channels.serialMu.Unlock()
+	return t.core.ReleaseSerial(port, at)
+}
 func (t *Terminal) ResumeSerial(c transport.Config, at string) error {
-	return t.core.ResumeSerial(c, at)
+	return t.channels.openPrimary(c.Port, func() error { return t.core.ResumeSerial(c, at) })
 }
 func (t *Terminal) Disconnect(sessionID uint64) error { return t.core.DisconnectSession(sessionID) }
 func (t *Terminal) Reconnect(id uint64, enabled bool) error {

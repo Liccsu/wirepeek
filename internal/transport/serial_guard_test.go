@@ -70,3 +70,33 @@ func TestSerialBindingConfig(t *testing.T) {
 		t.Fatal("digest in recording metadata")
 	}
 }
+
+type setupTestPort struct {
+	serialPort
+	closed int
+}
+
+func (p *setupTestPort) Close() error { p.closed++; return nil }
+
+func TestBoundOpenRechecksBeforePublishing(t *testing.T) {
+	info := PortInfo{Name: "COM7", VID: "10C4", PID: "EA60", Serial: "board-A", Interface: "00"}
+	info.clean()
+	cfg := Config{Kind: "serial", Port: info.Name, SerialBinding: info.Binding}
+	for _, replace := range []bool{false, true} {
+		current := info
+		driver := &setupTestPort{}
+		p, err := openCheckedSerial(t.Context(), cfg, func() ([]PortInfo, error) { return []PortInfo{current}, nil }, func(Config) (serialPort, error) {
+			if replace {
+				current.Serial = "board-B"
+			}
+			return driver, nil
+		})
+		if replace {
+			if !errors.Is(err, ErrSerialIdentity) || p != nil || driver.closed != 1 {
+				t.Fatal("replacement published or handle leaked", p, err, driver.closed)
+			}
+		} else if err != nil || p != driver || driver.closed != 0 {
+			t.Fatal("unchanged device refused", err)
+		}
+	}
+}

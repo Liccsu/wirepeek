@@ -51,10 +51,9 @@ func (g *ExtraChannels) open(cfg transport.Config, open transport.OpenFunc) (uin
 	if len(g.slots) >= 3 || g.next >= 1<<53-1 {
 		return 0, errors.New("不能再添加通道")
 	}
-	// The Unix serial backend does not serialize Write against descriptor
-	// close and reuse. Do not introduce a second serial target until writes
-	// can be safely canceled. The Windows backend gates overlapped I/O.
-	if cfg.Kind == "serial" && runtime.GOOS != "windows" {
+	// Linux reserves the device through driver retirement. Windows uses
+	// exclusive handles and gated overlapped I/O.
+	if cfg.Kind == "serial" && runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		return 0, errors.New("当前平台暂不支持附加串口通道，请使用主通道")
 	}
 	if err := cfg.Validate(); err != nil {
