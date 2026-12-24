@@ -30,7 +30,7 @@ func TestPlotSettings(t *testing.T) {
 }
 
 func TestPlotSuffix(t *testing.T) {
-	for _, unit := range []string{"°C", "mV", "%", "µs", "rpm", "kΩ"} {
+	for _, unit := range []string{"°C", "℃", "C", "°F", "F", "mV", "%", "µs", "rpm", "kΩ"} {
 		if !(Plot{Field: "t", Unit: unit, Suffix: true}).valid() {
 			t.Fatal(unit)
 		}

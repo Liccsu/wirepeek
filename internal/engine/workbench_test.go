@@ -400,6 +400,12 @@ func TestAdjacentReadIntervals(t *testing.T) {
 	if len(lines) != 9 {
 		t.Fatal(lines)
 	}
+	// A split line takes the host time of the read that finished it. Lines
+	// from that same read share the timestamp. Untimed input stays untimed.
+	if lines[0].Time != "23:59:59.990" || lines[1].Time != "00:00:00.015" ||
+		lines[2].Time != lines[1].Time || lines[7].Time != "" || lines[8].Time != "" {
+		t.Fatalf("unexpected host timestamps: %+v", lines)
+	}
 	for i, l := range lines {
 		if l.HasDelta != (i == 1 || i == 2) || (i == 1 && l.DeltaMS != 25) || (i == 2 && l.DeltaMS != 0) {
 			t.Fatal(i, l)
