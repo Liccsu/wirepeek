@@ -149,6 +149,13 @@
 @media (max-height: 720px) {
   .capture-head { padding-bottom: 8px }
   .section-bar { min-height: max(48px, 2.8rem) }
+  /* Leave space for wrapped trigger lines when the send form spans two rows. */
+  @container (max-width: 28em) {
+    .filters { min-height: max(48px, 2.2rem) }
+    #reviewBar { padding-block: 0 }
+    .paging { padding-block: 1px }
+    #sendForm { padding-block: 3px }
+  }
   .empty { padding-bottom: 0 }
   .scope { max-height: 70px; margin-bottom: 10px }
   .connect-actions { padding-block: 9px }
