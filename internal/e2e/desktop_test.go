@@ -203,7 +203,11 @@ func TestDesktop(t *testing.T) {
 		t.Helper()
 		wait(`[el('inspector'),el('connections')].every(p => p.style.opacity === '')`)
 		act(`window.painted=false; requestAnimationFrame(()=>requestAnimationFrame(()=>window.painted=true))`)
-		wait(`window.painted && document.getAnimations().every(a=>a.playState!=='running') &&
+		// The idle waveform is intentionally perpetual. Keep waiting for all
+		// other animations, including transient layout and theme changes.
+		wait(`window.painted && document.getAnimations().every(a=>a.playState!=='running' ||
+			(['sweep','trail'].includes(a.animationName) && a.effect?.getTiming().iterations===Infinity &&
+				a.effect.target?.closest('.waiting .scope'))) &&
 			[...document.querySelectorAll('.segments')].every(group=>{
 				const item = group.querySelector('[aria-pressed=true]');
 				return Math.abs(item.getBoundingClientRect().left-group.querySelector('.thumb').getBoundingClientRect().left) < 1;
@@ -211,6 +215,18 @@ func TestDesktop(t *testing.T) {
 	}
 	settle()
 	captureScreen("startup")
+	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
+		act(`el('openChannels').click()`)
+		wait(`el('channelDialog').open && !el('channelSerialKind').hidden`)
+		act(`changeField('channelKind','serial')`)
+		wait(`!el('channelSerialFields').hidden && el('channelHost').hidden &&
+			!el('refreshChannelPorts').disabled && el('channelPort').value==='' && el('addChannel').disabled`)
+		act(`el('channelBaud').value='12000001';el('channelBaud').dispatchEvent(new Event('input'))`)
+		wait(`!el('channelBaudError').hidden && el('addChannel').disabled`)
+		act(`el('channelBaud').value='115200';el('channelBaud').dispatchEvent(new Event('input'));
+			changeField('channelKind','tcp');el('channelDialog').close()`)
+		wait(`!el('channelDialog').open && el('channelSerialFields').hidden && !el('channelHost').hidden`)
+	}
 	if got := eval(`document.getElementById('notice').hidden`); got != "true" {
 		t.Fatal("startup notice: " + eval(`document.getElementById('notice').textContent`))
 	}
@@ -377,6 +393,22 @@ func TestDesktop(t *testing.T) {
 	terminator := make([]byte, 4)
 	if _, err = io.ReadFull(peer, terminator); err != nil || string(terminator) != "AT\r\n" {
 		t.Fatalf("CRLF TX %x %v", terminator, err)
+	}
+	// Enter edits a multi-line draft. Explicit send preserves the internal
+	// LF bytes and adds exactly one selected suffix at the very end.
+	wait(`el('sendText').value==='' && !el('sendText').disabled`)
+	act(`el('sendText').value='{\n  "temp": 22\n}';
+		el('sendText').dispatchEvent(new Event('input'));
+		window.enterEdits=pressKey(el('sendText'),'Enter')`)
+	wait(`enterEdits && !el('sendButton').disabled`)
+	act(`el('sendButton').click()`)
+	const block = "{\n  \"temp\": 22\n}\r\n"
+	if err = peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	received = make([]byte, len(block))
+	if _, err = io.ReadFull(peer, received); err != nil || string(received) != block {
+		t.Fatalf("multiline TX %q %v", received, err)
 	}
 	act(`document.getElementById('highlight').click(); document.getElementById('highlightText').value='HardFault'; document.getElementById('saveHighlight').click()`)
 	deadline = time.Now().Add(5 * time.Second)
