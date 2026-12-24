@@ -109,6 +109,13 @@
   .empty p { font-size: .8125rem }
   .empty h2 { font-size: 1.125rem }
 }
+/* At large text sizes the selectors can crowd out the editor even for
+   a single-line draft. Give the text its own row just as for a block. */
+@container (max-width: 28em) {
+  .filters .format { width: max(98px, 4.25rem) }
+  #sendForm { flex-wrap: wrap; justify-content: flex-end }
+  #sendForm .send-input { flex-basis: 100%; border-bottom: 1px solid var(--border) }
+}
 /* Measure against the user's terminal font. Fixed timestamp columns would
    otherwise leave just a few characters per row at large text sizes. */
 @container log (max-width: 25em) {
@@ -131,7 +138,7 @@
   #captureList { font-size: .75rem }
 }
 @container (max-height: 24em) {
-  .capture-head { padding-bottom: 4px }
+  .capture-head { padding-bottom: 4px; max-height: 31% }
   #captureList { height: max(34px, 1.8em); margin-bottom: 4px }
   .capture-head .between { font-size: .6875rem }
   #windowMeter { margin-block: 2px }
