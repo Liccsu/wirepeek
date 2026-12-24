@@ -185,7 +185,7 @@ function read() {
   if (!p) return;
   selection++;
   $('plotJump').disabled = !jump;
-  const unit = $('plotUnit').value.trim();
+  const unit = p.unit || $('plotUnit').value.trim();
   const clock = sampleClock(p);
   const at = clock ? '主机接收 ' + clock : '主机时间未知';
   const row = lane().lines[p.index];
@@ -203,13 +203,14 @@ function draw() {
   if ($('plotSuffix').checked && !units.has(suffix())) return clear('请从列表选择可识别的单位');
   series = plotSeries(source.lines, source.clocks, name, threshold, source.regression, suffix());
   const { points, faults, min, max, count } = series;
-  if (!points.length) return clear('未找到可绘制的字段。支持 temp=23.5 或 speed: -2，跳过重复字段及分片。');
+  if (!points.length) return clear('未找到可绘制的字段。支持 temp=23.5、temp=23.5°C 或 speed: -2，跳过重复字段及分片。');
   path('plotTrace', points.map(p => (p.join ? 'L' : 'M') + x(p.index) + ' ' + y(p.value)).join(''));
   path('plotDots', points.map(p => 'M' + x(p.index) + ' ' + y(p.value) + 'h0').join(''));
   path('plotFaults', faults.map(i => 'M' + x(i) + ' 4V228').join(''));
   path('plotLimit', threshold === null ? '' : 'M10 ' + y(threshold) + 'H790');
+  const mixed = points.some(p => p.unit !== points[0].unit);
   text('plotStatus', ['行 ' + source.lines[0].id + ' – ' + source.lines.at(-1).id, points.length + ' 个样本 / ' + count + ' 行',
-    '纵轴 ' + min + ' 至 ' + max, '故障 ' + faults.length, source.partialStart && '首行前缀不明，已跳过', source.regression && '时钟回拨，仅显示散点'].filter(Boolean).join(' · '));
+    '纵轴 ' + min + ' 至 ' + max, mixed && '单位变化处断线，数值未换算', '故障 ' + faults.length, source.partialStart && '首行前缀不明，已跳过', source.regression && '时钟回拨，仅显示散点'].filter(Boolean).join(' · '));
   const cursor = $('plotCursor');
   $('plotFind').disabled = false;
   cursor.disabled = false;

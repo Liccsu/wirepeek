@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fields, plotSeries, numeric } from '../frontend/plot-data.js';
 
-test('parse exact unique finite decimal fields, not units, partial values or duplicate keys', () => {
-  const values = fields('t=7 temp: -1.5e2; a.b = +.3, bad=9V n=0x7 nan=NaN a=1 a=2 b=bad b=4');
-  assert.deepEqual([...values], [['t',7],['temp',-150],['a.b',0.3]]);
+test('parse complete finite fields with recognized units, rejecting partial values and duplicate keys', () => {
+  const values = fields('t=7 temp: -1.5e2; a.b = +.3, v=9V bad=9Vjunk n=0x7 nan=NaN a=1 a=2 b=bad b=4');
+  assert.deepEqual([...values], [['t',7],['temp',-150],['a.b',0.3],['v',9]]);
   for (const s of ['1e999', '1e-999','Infinity','1.1e', '1_000','0xff','','9007199254740993'])
     assert.equal(numeric(s), null, s);
   assert.equal(numeric('-0.0'),-0);
@@ -70,12 +70,16 @@ test('a visible non-adjacent split does not hide a subsequent complete field',()
   assert.deepEqual(plotSeries(lines,[],'temp',null).points.map(p=>p.id),[3]);
 });
 
-test('measurement suffixes require an explicit exact unit and never silently mix scales',async()=>{
+test('automatic units preserve every reading, while an explicit suffix filters strictly',async()=>{
   const {selectedMeasurement}=await import('../frontend/plot-data.js');
   const lines=['T=28.5°C','T=28.6°C','T=70°F','T=27','T=-1e1°C','T=20°C T=7'].map((text,i)=>({id:i+1,text}));
   const s=plotSeries(lines,[],'T',null,false,'°C');
   assert.deepEqual(s.points.map(p=>[p.value,p.join]),[[28.5,false],[28.6,true],[-10,false]]);
-  assert.deepEqual(plotSeries(lines,[],'T',null).points.map(p=>p.value),[27]);
+  const auto = plotSeries(lines, [], 'T', null);
+  assert.deepEqual(auto.points.map(p => [p.value, p.unit, p.join]), [
+    [28.5, '°C', false], [28.6, '°C', true], [70, '°F', false], [27, '', false], [-10, '°C', false],
+  ]);
+  assert.deepEqual([auto.min, auto.max], [-10, 70]);
   assert.equal(fields('u=300mV','V').has('u'),false);
   assert.equal(fields('u=300mV','mV').get('u'),300);
   assert.equal(fields('u=23','3').has('u'),false);
@@ -108,4 +112,26 @@ test('time entry preserves excess precision for validation instead of truncating
   assert.ok(input);
   const max = Number(input.match(/maxlength="(\d+)"/)?.[1] ?? Infinity);
   assert.ok(max > '13:05:01.123'.length);
+});
+
+test('temperature candidates accept plain decimals and common suffixes without parsing arbitrary prefixes', () => {
+  for (const suffix of ['', 'C', '℃', '°C', 'F', '°F', '℉', 'K']) {
+    const text = 'temp=-2.5e+1' + suffix + ', v=3.3V humidity=65%';
+    assert.deepEqual([...fields(text)], [['temp', -25], ['v', 3.3], ['humidity', 65]]);
+    assert.equal(fields(text, suffix).get('temp'), -25);
+  }
+  for (const raw of ['1e', '1e°C', '0xFF', '23.5°CC', '2.4.6C', '24garbage', 'NaN℃', '1e999C', '1e-999°C']) {
+    assert.equal(fields('temp=' + raw).has('temp'), false, raw);
+  }
+  assert.equal(fields('temp=12℃ temp=2').has('temp'), false);
+  assert.equal(fields('temp=12℃ temp=2', '℃').has('temp'), false);
+  assert.equal(fields('temp=12 °C', '°C').has('temp'), false);
+  assert.equal(fields('temp=12C', '°C').has('temp'), false);
+  assert.equal(numeric('15°C'), null);
+});
+
+test('automatic unit handling does not draw a segment between mV and V', () => {
+  const lines = ['v=200mV', 'v=.2V', 'v=.3V'].map((text, i) => ({ text, id:i+1 }));
+  const { points } = plotSeries(lines, [], 'v', null);
+  assert.deepEqual(points.map(p => [p.value,p.unit,p.join]), [[200,'mV',false],[.2,'V',false],[.3,'V',true]]);
 });

@@ -417,13 +417,13 @@
       <label>数据来源<select id="plotLane"></select></label>
       <label>数值字段<input id="plotField" list="plotChoices" maxlength="48" autocomplete="off" spellcheck="false" placeholder="例如 temp"></label>
       <datalist id="plotChoices"></datalist>
-      <label>单位<input id="plotUnit" list="plotUnits" maxlength="16" placeholder="可选"></label>
+      <label>单位<input id="plotUnit" list="plotUnits" maxlength="16" placeholder="自动识别"></label>
       <label>阈值<input id="plotThreshold" maxlength="64" placeholder="可选"></label>
       <button id="plotApply" class="primary">绘图</button>
     </div>
     <datalist id="plotUnits"></datalist>
-    <label class="check"><input type="checkbox" id="plotSuffix">只读取紧接指定单位的值，例如 28.5°C</label>
-    <p class="hint">横轴为行序。红色竖线标记故障，水平虚线表示阈值。缺口、换行分片、会话切换或缺少数值时断线。</p>
+    <label class="check"><input type="checkbox" id="plotSuffix">只读取紧接指定单位的值</label>
+    <p class="hint">默认识别 temp=23.5 和 temp=23.5°C 等写法。横轴为行序，红线标记故障，虚线表示阈值。</p>
     <div id="plotStatus" role="status"></div>
     <svg id="plotGraph" viewBox="0 0 800 232" role="img" aria-label="按原始行序绘制的字段值" aria-describedby="plotStatus">
       <path id="plotGrid" d="M10 14H790M10 65H790M10 116H790M10 167H790M10 218H790"/>
@@ -594,7 +594,7 @@
         </fieldset>
         <div class="preferences">
           <label><i data-icon="type"></i>终端字号<select id="fontSize"></select></label>
-          <label class="switch"><i data-icon="clock-3"></i>显示时间戳<input id="timestamps" type="checkbox" role="switch"></label>
+          <label class="switch" title="按主机接收时间显示到毫秒，不改写 RAW 录制内容"><i data-icon="clock-3"></i>显示主机接收时间戳<input id="timestamps" type="checkbox" role="switch"></label>
           <label class="switch"><i data-icon="wrap-text"></i>自动换行<input id="wrap" type="checkbox" role="switch"></label>
         </div>
       </section>

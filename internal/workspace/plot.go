@@ -17,7 +17,7 @@ type Plot struct {
 	Threshold string `json:"threshold"`
 }
 
-var plotSuffix = regexp.MustCompile(`^(°C|℃|°F|℉|K|%|µV|μV|uV|mV|V|kV|nA|µA|μA|uA|mA|A|mW|W|kW|Ω|kΩ|MΩ|Hz|kHz|MHz|GHz|ns|µs|μs|us|ms|s|rpm|mm|cm|m|Pa|kPa|MPa|bar|dB|dBm)$`)
+var plotSuffix = regexp.MustCompile(`^(°C|℃|C|°F|℉|F|K|%|µV|μV|uV|mV|V|kV|nA|µA|μA|uA|mA|A|mW|W|kW|Ω|kΩ|MΩ|Hz|kHz|MHz|GHz|ns|µs|μs|us|ms|s|rpm|mm|cm|m|Pa|kPa|MPa|bar|dB|dBm)$`)
 var plotField = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,47}$`)
 var plotNumber = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
 

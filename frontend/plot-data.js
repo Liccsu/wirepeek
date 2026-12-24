@@ -1,5 +1,4 @@
-// Text telemetry only. Do not infer units or parse a numeric prefix out of
-// a malformed value. All bounds here are independent of the receive engine.
+// Only accept complete, finite decimal values. Thresholds stay unitless.
 export function numeric(raw) {
   if (raw.length > 64 || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) return null;
   const n = Number(raw);
@@ -11,49 +10,51 @@ export function numeric(raw) {
 // Leave a following assignment for the next match when a value is missing.
 const token = /(?:^|[\s,;])([A-Za-z_][A-Za-z0-9_.-]{0,47})[ \t]*[:=](?:(?=[ \t]+[A-Za-z_][A-Za-z0-9_.-]{0,47}[ \t]*[:=])|[ \t]*([^\s,;]*))/g;
 
-// A literal suffix is opt-in. A number without it is a different series.
-export const units = new Set('°C ℃ °F ℉ K % µV μV uV mV V kV nA µA μA uA mA A mW W kW Ω kΩ MΩ Hz kHz MHz GHz ns µs μs us ms s rpm mm cm m Pa kPa MPa bar dB dBm'.split(' '));
+// Recognize literal suffixes without guessing a scale or converting units.
+export const units = new Set('°C ℃ C °F ℉ F K % µV μV uV mV V kV nA µA μA uA mA A mW W kW Ω kΩ MΩ Hz kHz MHz GHz ns µs μs us ms s rpm mm cm m Pa kPa MPa bar dB dBm'.split(' '));
 
-export function selectedField(text, selection, offset, unit = '') {
-  if (!selection || selection.length > 128) return '';
-  const value = selection.trim();
-  const known = fields(text, unit);
-  for (const match of text.matchAll(token)) {
-    const [part, name] = match;
-    const start = match.index + part.indexOf(name);
-    if (offset !== undefined && offset + selection.length - selection.trimStart().length !== start) continue;
-    if (known.has(name) && (value === name || value === part.replace(/^[\s,;]/, ''))) return name;
-  }
-  return '';
-}
-
-export function selectedMeasurement(text, selection, offset) {
-  if (!selection || selection.length > 128) return null;
-  const name = selection.trim().match(/^[A-Za-z_][A-Za-z0-9_.-]{0,47}/)?.[0];
-  if (!name) return null;
-  for (const [, field, raw = ''] of text.matchAll(token)) {
-    if (name !== field) continue;
-    const unit = raw.match(/[a-zA-Z°℃℉%µμΩ]+$/u)?.[0] ?? '';
-    if (unit && !units.has(unit)) return null;
-    return selectedField(text, selection, offset, unit) ? { field, unit } : null;
-  }
-  return null;
-}
-
-export function fields(text, unit = '') {
+function measurements(text, required, key) {
   const values = new Map(), seen = new Set();
-  if (unit && !units.has(unit)) return values;
+  if (required && !units.has(required)) return values;
   for (const [, name, raw = ''] of text.matchAll(token)) {
+    if (key !== undefined && name !== key) continue;
+    // Reject duplicates even when only one assignment has the requested unit.
     if (seen.has(name)) {
       values.delete(name);
       continue;
     }
     seen.add(name);
-    if (unit && !raw.endsWith(unit)) continue;
-    const value = numeric(unit ? raw.slice(0,-unit.length) : raw);
-    if (value !== null) values.set(name, value);
+    if (raw.length > 64 + 16) continue;
+    const unit = raw.match(/[a-zA-Z°℃℉%µμΩ]+$/u)?.[0] ?? '';
+    if ((required && unit !== required) || (unit && !units.has(unit))) continue;
+    const value = numeric(raw.slice(0, raw.length - unit.length));
+    if (value !== null) values.set(name, { value, unit });
   }
   return values;
+}
+
+export function fields(text, unit = '') {
+  const values = new Map();
+  for (const [name, point] of measurements(text, unit)) values.set(name, point.value);
+  return values;
+}
+
+export function selectedMeasurement(text, selection, offset, required = '') {
+  if (!selection || selection.length > 128) return null;
+  const value = selection.trim();
+  for (const match of text.matchAll(token)) {
+    const [part, field] = match;
+    const start = match.index + part.indexOf(field);
+    if (offset !== undefined && offset + selection.length - selection.trimStart().length !== start) continue;
+    if (value !== field && value !== part.replace(/^[\s,;]/, '')) continue;
+    const point = measurements(text, required, field).get(field);
+    return point ? { field, unit: point.unit } : null;
+  }
+  return null;
+}
+
+export function selectedField(text, selection, offset, unit = '') {
+  return selectedMeasurement(text, selection, offset, unit)?.field ?? '';
 }
 
 export function isFragment(lines, i) {
@@ -69,16 +70,17 @@ export function plotSeries(lines, clocks, key, threshold, regression = false, un
     const row = lines[i], index = i - start;
     if (row.trigger) faults.push(index);
     if (isFragment(lines, i)) continue;
-    const value = fields(row.text, unit).get(key);
-    if (value === undefined) continue;
+    const point = measurements(row.text, unit, key).get(key);
+    if (!point) continue;
+    const { value } = point;
     const previous = points.at(-1);
     const at = clocks[i] || '';
     const time = at.startsWith('0001-01-01T') ? '' : at;
     const join = !regression && !row.clockBreak && !row.gap && !row.session && previous?.index === index - 1 &&
-      previous.id + 1 === row.id && !!previous.time === !!time;
+      previous.id + 1 === row.id && previous.unit === point.unit && !!previous.time === !!time;
     min = min === null ? value : Math.min(min, value);
     max = max === null ? value : Math.max(max, value);
-    points.push({ id:row.id, value, index, time, join });
+    points.push({ id:row.id, value, unit:point.unit, index, time, join });
   }
   return { points, count:lines.length - start, faults, min, max };
 }
