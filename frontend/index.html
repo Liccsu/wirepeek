@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="adapt.css">
+  <link rel="stylesheet" href="settings.css">
 </head>
 <body>
   <header class="titlebar">
@@ -29,6 +30,7 @@
       <button class="icon" id="palette" data-icon="terminal" title="命令面板  Ctrl+K" aria-label="命令面板" aria-haspopup="dialog"></button>
       <button class="icon" data-icon="keyboard" id="shortcuts" aria-label="快捷键" title="快捷键  F1"></button>
       <button class="icon" data-icon="sun" id="theme" aria-label="切换配色" title="切换配色"></button>
+      <button class="subtle" id="settings" data-icon="gear" title="设置  Ctrl+," aria-label="设置" aria-haspopup="dialog"><span>设置</span></button>
     </div>
     <button id="captures" data-icon="panel-right" title="故障快照  Ctrl+J" aria-label="故障快照" aria-describedby="captureCount" aria-controls="inspector" aria-pressed="false"><span>快照</span><span id="captureCount" class="count">0</span></button>
   </header>
@@ -190,7 +192,7 @@
           <button id="regex" class="icon" data-icon="regex" aria-pressed="false" aria-label="正则表达式" title="Go 正则表达式"></button>
         </div>
         <button id="highlight" class="subtle" data-icon="highlighter" aria-label="日志高亮" title="关键词和正则高亮" aria-haspopup="dialog"><span>高亮</span></button>
-        <button id="viewSettings" class="icon" title="显示设置  Ctrl+," aria-label="显示设置" aria-haspopup="dialog" data-icon="sliders-horizontal"></button>
+        <button id="viewSettings" class="icon" title="显示设置" aria-label="显示设置" aria-haspopup="dialog" data-icon="sliders-horizontal"></button>
       </div>
       <div id="notice" class="notice" hidden role="alert"><span id="noticeText"></span><button id="dismiss" class="icon" data-icon="x" aria-label="关闭"></button></div>
       <details id="errorBox" hidden><summary><i data-icon="circle-alert"></i><span id="errorBrief"></span><i data-icon="chevron-right"></i></summary><pre id="transportError"></pre></details>
@@ -210,7 +212,13 @@
                 <mask id="mask"><rect width="300" height="100" fill="url(#edge)"/></mask>
               </defs>
               <rect width="300" height="100" fill="url(#ticks)" mask="url(#mask)"/>
-              <path class="pulse" stroke="url(#pulse)" d="M0 50h92q3 0 5-4l4-9q2-4 4 0l8 19q2 4 4 0l2-3q2-3 5-3h3q3 0 4 3l5 15q1 4 2 0l11-49q1-4 2 0l11 60q1 4 2 0l7-26q1-3 4-3h8q3 0 5-3l5-10q2-4 4 0l5 10q2 3 5 3h93"/>
+              <defs><path id="waitingTrace" pathLength="100" d="M0 50h92q3 0 5-4l4-9q2-4 4 0l8 19q2 4 4 0l2-3q2-3 5-3h3q3 0 4 3l5 15q1 4 2 0l11-49q1-4 2 0l11 60q1 4 2 0l7-26q1-3 4-3h8q3 0 5-3l5-10q2-4 4 0l5 10q2 3 5 3h93"/></defs>
+              <use href="#waitingTrace" class="pulse" stroke="url(#pulse)"/>
+              <g class="sweep" stroke-linecap="round">
+                <use href="#waitingTrace" class="trail" stroke="url(#pulse)" stroke-width="3.5"/>
+                <use href="#waitingTrace" stroke="var(--accent)" stroke-width="17" opacity=".15"/>
+                <use href="#waitingTrace" stroke="var(--accent)" stroke-width="7"/>
+              </g>
               <circle class="tip" cx="220" cy="50" r="9" opacity=".15"/><circle class="tip" cx="220" cy="50" r="4"/>
             </svg>
             <h2 id="emptyTitle">等待连接</h2>
@@ -239,10 +247,11 @@
         <div class="send-input">
           <i data-icon="chevron-right"></i>
           <!-- Keep room for a final surrogate pair beyond 64 KiB. send.js must see overflow before submission. -->
-          <input id="sendText" placeholder="发送内容" spellcheck="false" aria-label="发送内容" aria-describedby="sendSize" maxlength="65538">
+          <textarea id="sendText" rows="1" wrap="off" placeholder="发送内容 · Shift+Enter 换行" spellcheck="false" aria-label="发送内容" aria-describedby="sendSize sendHint" maxlength="65538"></textarea>
           <button type="button" id="sendSize" class="muted" title="预览发送字节" aria-haspopup="dialog"></button>
           <button type="button" id="history" title="收藏与发送历史  ↑ ↓" data-icon="history" class="icon" aria-label="收藏与发送历史"></button>
         </div>
+        <span class="hint" id="sendHint" hidden></span>
         <button type="button" id="crcButton" class="subtle" aria-haspopup="dialog" aria-pressed="false" title="设置 CRC16-Modbus">CRC</button>
         <select id="sendMode" aria-label="发送编码"><option value="ascii">UTF-8</option><option value="gbk">GBK</option><option value="gb18030">GB18030</option><option value="hex">HEX</option></select>
         <select id="ending" aria-label="发送行尾"><option value="lf">LF</option><option value="crlf">CRLF</option><option value="raw">Raw</option></select>
@@ -383,7 +392,7 @@
     <details id="extraTX">
       <summary id="extraTXSummary">向所选附加通道发送</summary>
       <div class="extra-fields">
-        <input id="extraInput" aria-label="附加通道发送内容" maxlength="1024" spellcheck="false" autocomplete="off" placeholder="输入内容，先核对目标和字节" disabled>
+        <textarea id="extraInput" rows="2" aria-label="附加通道发送内容" maxlength="1026" spellcheck="false" autocomplete="off" placeholder="支持多行文本，先核对目标和字节" disabled></textarea>
         <select id="extraMode" aria-label="附加通道发送编码"><option value="ascii">UTF-8</option><option value="gbk">GBK</option><option value="gb18030">GB18030</option><option value="hex">HEX</option></select>
         <select id="extraEnding" aria-label="附加通道行尾"><option value="raw">Raw</option><option value="lf">LF</option><option value="crlf">CRLF</option></select>
         <button id="extraPreview" disabled>预览</button>
@@ -567,19 +576,62 @@
     <div class="actions"></div>
   </dialog>
   <dialog id="viewDialog" aria-labelledby="viewHeading">
-    <h2 id="viewHeading">显示设置</h2>
+    <nav class="settings-nav" aria-label="设置分类">
+      <h2 id="viewHeading">设置</h2>
+      <button id="displayTab" data-icon="sun" aria-controls="displayPage" aria-pressed="true">外观与显示</button>
+      <button id="toolsTab" data-icon="sliders-horizontal" aria-controls="toolsPage" aria-pressed="false">日志与工具</button>
+      <button id="updatesTab" data-icon="refresh-cw" aria-controls="updatesPage" aria-pressed="false">软件更新</button>
+      <button id="aboutTab" data-icon="info" aria-controls="aboutPage" aria-pressed="false">关于</button>
+    </nav>
     <form id="viewForm">
-      <fieldset class="appearance">
-        <legend>外观</legend>
-        <label><input name="theme" type="radio" value="system"><i></i>跟随系统</label>
-        <label><input name="theme" type="radio" value="light"><i></i>浅色</label>
-        <label><input name="theme" type="radio" value="dark"><i></i>深色</label>
-      </fieldset>
-      <div class="preferences">
-        <label><i data-icon="type"></i>终端字号<select id="fontSize"></select></label>
-        <label class="switch"><i data-icon="clock-3"></i>显示时间戳<input id="timestamps" type="checkbox" role="switch"></label>
-        <label class="switch"><i data-icon="wrap-text"></i>自动换行<input id="wrap" type="checkbox" role="switch"></label>
-      </div>
+      <section id="displayPage" aria-labelledby="displayTab">
+        <h2>外观与显示</h2>
+        <fieldset class="appearance">
+          <legend>外观</legend>
+          <label><input name="theme" type="radio" value="system"><i></i>跟随系统</label>
+          <label><input name="theme" type="radio" value="light"><i></i>浅色</label>
+          <label><input name="theme" type="radio" value="dark"><i></i>深色</label>
+        </fieldset>
+        <div class="preferences">
+          <label><i data-icon="type"></i>终端字号<select id="fontSize"></select></label>
+          <label class="switch"><i data-icon="clock-3"></i>显示时间戳<input id="timestamps" type="checkbox" role="switch"></label>
+          <label class="switch"><i data-icon="wrap-text"></i>自动换行<input id="wrap" type="checkbox" role="switch"></label>
+        </div>
+      </section>
+      <section id="toolsPage" aria-labelledby="toolsTab" hidden>
+        <h2>日志与工具</h2>
+        <div class="preferences">
+          <button type="button" data-tool="highlight" data-icon="highlighter">日志高亮<span id="highlightCount"></span><i data-icon="chevron-right"></i></button>
+          <button type="button" data-tool="editRules" data-icon="scan-line">快照触发规则<span id="ruleCount"></span><i data-icon="chevron-right"></i></button>
+          <button type="button" data-tool="mcpButton" data-icon="network">MCP 共享<span id="sharingState"></span><i data-icon="chevron-right"></i></button>
+          <button type="button" data-tool="shortcuts" data-icon="keyboard">快捷键<span>F1</span><i data-icon="chevron-right"></i></button>
+        </div>
+        <p class="hint">各工具的更改在对应窗口中单独保存。</p>
+      </section>
+      <section id="updatesPage" aria-labelledby="updatesTab" hidden>
+        <h2>软件更新</h2>
+        <div class="release between">
+          <div><strong id="currentVersion"></strong><p id="updateStatus" role="status">仅检查 GitHub 上的正式版本。</p></div>
+          <button type="button" id="checkUpdate" data-icon="refresh-cw">检查更新</button>
+          <button type="button" id="installUpdate" class="primary" data-icon="download" hidden>安装更新</button>
+        </div>
+        <div class="preferences">
+          <label class="switch"><i data-icon="clock-3"></i>启动时自动检查更新<input id="autoCheck" type="checkbox" role="switch"></label>
+          <label class="switch"><i data-icon="download"></i>自动更新<input id="autoInstall" type="checkbox" role="switch" aria-describedby="autoHint"></label>
+        </div>
+        <p class="hint" id="autoHint">开启自动更新后，启动时会下载并校验新版本，替换主程序。下次启动时生效，不会中断当前连接或录制。</p>
+        <button type="button" class="subtle external" id="releases" data-icon="arrow-up-right">查看 GitHub 发布记录</button>
+      </section>
+      <section id="aboutPage" aria-labelledby="aboutTab" hidden>
+        <h2>关于</h2>
+        <div class="product row"><img src="icon.png" width="64" height="64" alt=""><div><strong>wirepeek</strong><div id="buildInfo"></div></div></div>
+        <dl class="preferences">
+          <dt>作者</dt><dd>Liccsu</dd>
+          <dt>联系邮箱</dt><dd><button type="button" id="email" class="subtle external" data-icon="arrow-up-right">me@liccsu.com</button></dd>
+          <dt>项目仓库</dt><dd><button type="button" id="repository" class="subtle external" data-icon="arrow-up-right">https://github.com/Liccsu/wirepeek</button></dd>
+          <dt>许可证</dt><dd>MIT No Claude · MITNC-1.0</dd>
+        </dl>
+      </section>
       <div class="actions"><button data-close type="button">取消</button><button class="primary" id="saveView">应用</button></div>
     </form>
   </dialog>
@@ -618,7 +670,8 @@
       <dt>清空日志</dt><dd><kbd>Ctrl L</kbd></dd>
       <dt>连接面板</dt><dd><kbd>Ctrl B</kbd></dd>
       <dt>快照面板</dt><dd><kbd>Ctrl J</kbd></dd>
-      <dt>显示设置</dt><dd><kbd>Ctrl ,</kbd></dd>
+      <dt>发送栏换行</dt><dd><kbd>Shift Enter</kbd></dd>
+      <dt>设置</dt><dd><kbd>Ctrl ,</kbd></dd>
       <dt>调整面板宽度</dt><dd>选中分隔条后 <kbd>←</kbd> <kbd>→</kbd></dd>
       <dt>还原面板宽度</dt><dd>双击分隔条或按 <kbd>Enter</kbd></dd>
       <dt>发送历史</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd>

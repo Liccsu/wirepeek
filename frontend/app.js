@@ -1,3 +1,5 @@
+import { initPickers } from './picker.js';
+import { initSettings } from './settings.js';
 import { initChannels } from './channels.js';
 import { $, bytes, call, initUI, report, text } from './ui.js';
 import { initMCP } from './mcp.js';
@@ -80,7 +82,7 @@ function keyboard(e) {
     KeyK: () => $('palette').click(),
     KeyR: () => $('record').click(),
     KeyO: () => $('openLog').click(),
-    Comma: () => $('viewSettings').click(),
+    Comma: () => $('settings').click(),
     KeyB: () => $('toggleLeft').click(),
     KeyJ: () => $('captures').click(),
   };
@@ -94,6 +96,7 @@ async function start() {
   if (!window.mygo) throw new Error('请使用 wirepeek 桌面程序打开终端。');
   const startup = await call('Startup');
   initUI(startup);
+  initPickers();
   initPanels();
   initTerminal();
   initChannels();
@@ -102,6 +105,7 @@ async function start() {
   initCaptures(startup.defaults);
   initConnections(startup);
   initMCP();
+  initSettings(startup);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopQueries(); });
   document.addEventListener('keydown', keyboard);
   if (startup.warning) report(new Error(startup.warning));

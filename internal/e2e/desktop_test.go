@@ -224,6 +224,19 @@ func TestDesktop(t *testing.T) {
 	wait(`el('viewDialog').open && el('viewForm').elements.theme.value==='system'`)
 	settle()
 	captureScreen("appearance")
+	act(`el('aboutTab').click()`)
+	wait(`!el('aboutPage').hidden && el('repository').textContent==='https://github.com/Liccsu/wirepeek' &&
+		el('email').textContent==='me@liccsu.com' && el('aboutPage').textContent.includes('Liccsu')`)
+	act(`el('updatesTab').click();el('autoInstall').click()`)
+	wait(`!el('updatesPage').hidden && el('autoCheck').checked && el('autoInstall').checked`)
+	act(`el('autoCheck').click();el('displayTab').click()`)
+	wait(`!el('autoInstall').checked && !el('displayPage').hidden`)
+	if eval(`!!HTMLElement.prototype.showPopover && !matchMedia('(forced-colors: active)').matches`) == "true" {
+		act(`el('fontSize').click()`)
+		wait(`el('picker')?.matches(':popover-open') && el('picker').querySelector('[aria-selected=true]').textContent==='14 px'`)
+		act(`pressKey(el('picker'),'End');pressKey(el('picker'),'Escape')`)
+		wait(`!el('picker') && el('fontSize').value==='14' && el('viewDialog').open`)
+	}
 	act(`el('viewForm').elements.theme.value='dark';el('saveView').click()`)
 	wait(`!el('viewDialog').open && document.documentElement.dataset.theme==='dark' && appearanceMatches()`)
 	// A split view must support keyboard-only use and rapid changes of intent.

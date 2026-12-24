@@ -500,8 +500,8 @@ test('only crossing the HEX boundary selects a default ending', async () => {
 test('native input clipping cannot turn an oversized main draft into a sendable prefix', async () => {
   const { readFileSync } = await import('node:fs');
   const html = readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
-  const cap = Number(html.match(/<input[^>]+id="sendText"[^>]+maxlength="(\d+)"/)?.[1]);
-  // Native single-line inputs may drop the entire last surrogate pair.
+  const cap = Number(html.match(/<textarea[^>]+id="sendText"[^>]+maxlength="(\d+)"/)?.[1]);
+  // Native text fields may drop the entire last surrogate pair.
   const { sendStatus } = await import('../frontend/send.js');
   sendStatus(true, 101);
   get('sendMode').value = 'ascii';
@@ -1797,4 +1797,59 @@ test('a hidden offline draft belongs to the connection that recovered', async ()
   assert.equal(input.value, 'new');
   sendStatus(true, 145);
   assert.equal(input.value, '');
+});
+
+test('pasted JSON retains indentation and line boundaries through preview, send and history', async () => {
+  const { resetSendOptions, sendStatus } = await import('../frontend/send.js');
+  resetSendOptions();
+  sendStatus(true, 321);
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'raw';
+  const data = '{\r\n  "id": 1,\r\n  "name": "测试"\r\n}';
+  const normalized = data.replaceAll('\r\n', '\n');
+  const bytes = Buffer.from(normalized);
+  const hex = bytes.toString('hex').match(/../g).join(' ').toUpperCase();
+  input.value = 'old';
+  input.selectionStart = 0;
+  input.selectionEnd = 3;
+  input.setRangeText = (value, start, end) => { input.value = input.value.slice(0, start) + value + input.value.slice(end); };
+  const mark = calls.length;
+  let prevented = false;
+  await input.events.paste({ cancelable: true, clipboardData: { getData: () => data }, preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+  assert.equal(input.value, normalized);
+  assert.equal(input.rows, 4);
+  assert.equal(size.textContent, bytes.length + ' B');
+  for (const key of ['ArrowUp', 'ArrowDown', 'Enter']) {
+    await input.events.keydown({ key, preventDefault() { assert.fail('editor key consumed'); } });
+  }
+  assert.equal(calls.length, mark);
+  result = { bytes: bytes.length, hex };
+  await size.events.click();
+  assert.deepEqual(calls.at(-1), ['Terminal.PreviewSend', normalized, 'ascii', 'raw']);
+  assert.equal(get('previewHex').textContent, hex);
+  get('previewDialog').close();
+  await get('previewDialog').events.close();
+  await submitCommand();
+  assert.deepEqual(calls.slice(mark + 1), [['Terminal.Send', 321, normalized, 'ascii', 'raw']]);
+  assert.equal(input.rows, 1);
+  await input.events.keydown({ key: 'ArrowUp', preventDefault() {} });
+  assert.equal(input.value, normalized);
+  assert.equal(input.rows, 4);
+});
+
+test('manual line breaks do not submit and changing the suffix only adds bytes once', async () => {
+  const { resetSendOptions } = await import('../frontend/send.js');
+  resetSendOptions();
+  get('sendMode').value = 'ascii';
+  get('ending').value = 'crlf';
+  input.value = 'A';
+  await input.events.keydown({ key: 'Enter', shiftKey: true, preventDefault() { assert.fail('blocked newline'); } });
+  input.value = 'A\nB';
+  await input.events.input({ inputType: 'insertLineBreak', data: '\n' });
+  assert.equal(size.textContent, '5 B');
+  get('ending').value = 'raw';
+  await get('ending').events.change();
+  assert.equal(size.textContent, '3 B');
+  assert.equal(input.value, 'A\nB');
 });

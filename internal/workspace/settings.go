@@ -36,6 +36,7 @@ type Profile struct {
 }
 
 type Settings struct {
+	UpdateMode string        `json:"updateMode,omitempty"` // empty is offline, including older workspaces
 	Theme      string        `json:"theme"`
 	FontSize   int           `json:"fontSize"`
 	Timestamps bool          `json:"timestamps"`
@@ -68,6 +69,9 @@ func (s Settings) Patterns() []string {
 }
 
 func (s Settings) Validate() error {
+	if s.UpdateMode != "" && s.UpdateMode != "check" && s.UpdateMode != "auto" {
+		return fmt.Errorf("无效的更新方式")
+	}
 	if s.Theme != "system" && s.Theme != "dark" && s.Theme != "light" || s.FontSize < 12 || s.FontSize > 20 {
 		return fmt.Errorf("无效的主题或字号")
 	}
@@ -101,9 +105,9 @@ func (s Settings) Validate() error {
 			if commandBytes > maxFileBytes {
 				return fmt.Errorf("收藏命令超过工作区大小限制")
 			}
-			// A single-line input strips CR/LF on restore. Only Ending may add them.
-			if strings.ContainsAny(c.Data, "\r\n") {
-				return fmt.Errorf("收藏命令中不能直接包含换行符")
+			// The desktop editor uses LF internally. Never silently change a stored CR on restore.
+			if strings.ContainsRune(c.Data, '\r') || c.Mode == "hex" && strings.ContainsRune(c.Data, '\n') {
+				return fmt.Errorf("收藏文本内部请用 LF 换行，HEX 请用空格分隔")
 			}
 			if _, err := stream.EncodeWithCRC(c.Data, c.Mode, c.Ending, c.CRC); err != nil {
 				return fmt.Errorf("方案 %s 的第 %d 条收藏命令格式无效", p.Name, i+1)

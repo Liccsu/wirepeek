@@ -60,4 +60,7 @@
 <symbol id="regex" viewBox="0 0 24 24"><path d="M17 3v10" /> <path d="m12.67 5.5 8.66 5" /> <path d="m12.67 10.5 8.66-5" /> <path d="M9 17a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2z" /></symbol>
 <symbol id="list-filter" viewBox="0 0 24 24"><path d="M3 6h18" /> <path d="M7 12h10" /> <path d="M10 18h4" /></symbol>
 <symbol id="list" viewBox="0 0 24 24"><path d="M3 12h.01" /> <path d="M3 18h.01" /> <path d="M3 6h.01" /> <path d="M8 12h13" /> <path d="M8 18h13" /> <path d="M8 6h13" /></symbol>
+<!-- WirePeek settings -->
+<symbol id="gear" viewBox="0 0 24 24"><path d="M10 2h4l.7 2.5 2.6 1.5 2.5-.6 2 3.4-1.8 2v2.4l1.8 2-2 3.4-2.5-.6-2.6 1.5L14 22h-4l-.7-2.5L6.7 18l-2.5.6-2-3.4 1.8-2v-2.4l-1.8-2 2-3.4 2.5.6 2.6-1.5Z"/><circle cx="12" cy="12" r="3.4"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M11 11.5h1v5m-1.5 0h3M12 7.5v.2"/></symbol>
 </svg>

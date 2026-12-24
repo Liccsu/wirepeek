@@ -201,12 +201,12 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
   border-radius: 11px;
   height: max(34px, 2.3em);
 }
-.find input, .send-input input { background: transparent; border: 0; height: 100%; padding-inline: 3px }
+.find input, .send-input textarea { background: transparent; border: 0; height: 100%; padding-inline: 3px }
 .find:focus-within, #sendForm:has(#sendText:focus) {
   border-color: var(--focus);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 28%, transparent);
 }
-.find input:focus, .send-input input:focus { outline: none }
+.find input:focus, .send-input textarea:focus { outline: none }
 .find .icon { width: max(27px, 1.6rem); height: max(27px, 1.6rem); border-radius: 7px; color: var(--muted) }
 #exclude { width: auto; padding-inline: 5px; font-size: .75rem; white-space: nowrap }
 .find .icon[aria-pressed=true] { color: var(--on-fill); background: var(--fill) }
@@ -364,7 +364,15 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
   border-radius: 16px;
   box-shadow: var(--floating);
 }
-.send-input { height: max(34px, 2em) }
+.send-input { min-height: max(34px, 2em) }
+#sendText { height: auto; min-height: 34px; resize: none; padding-block: 6px; line-height: 1.5; tab-size: 2 }
+#sendForm:has(#sendText:not([rows="1"])) { flex-wrap: wrap; justify-content: flex-end }
+#sendForm:has(#sendText:not([rows="1"])) .send-input { flex-basis: 100%; align-items: flex-start; border-bottom: 1px solid var(--border) }
+#sendText:not([rows="1"]) { max-height: 23vh }
+#sendText[rows="1"] { overflow-y: hidden }
+#sendHint { margin-right: auto }
+@container (max-width: 38rem) { #sendHint { display: none } }
+.send-input > i { margin-block: 8px }
 .send-input > i { color: var(--accent) }
 .send-input > i .glyph { stroke-width: 2.4 }
 #crcButton { padding: 0 6px; font: .75rem var(--mono) }
@@ -483,6 +491,7 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #extraRecording, #extraRecordingError, #removedRecording { overflow-wrap: anywhere; max-height: 5em; overflow: auto; user-select: text }
 #channelDialog .record-error { color: var(--error) }
 #extraTX { margin-bottom: 12px }
+#extraInput { min-height: 34px; margin: 0; padding: 6px 10px; max-height: 20vh; line-height: 1.45 }
 #extraTX summary { cursor: pointer; font-weight: 600 }
 .extra-fields { display: grid; grid-template-columns: minmax(0, 1fr) 8em 6em auto auto; gap: 8px; margin-top: 8px }
 #extraBytes { margin-top: 6px; max-height: 12vh; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; font: .8125rem/1.5 var(--mono); user-select: text }
@@ -515,3 +524,22 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 .plot-time { flex-wrap: wrap; margin-bottom: 8px }
 #plotTime { width: 12em; font-family: var(--mono) }
 #plotMatches { font-size: .8125rem }
+
+/* All three strokes travel the very same normalized SVG path. */
+.scope .sweep { display: none }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.reduce-motion) .waiting .scope .tip { display: none }
+  :root:not(.reduce-motion) .waiting .scope .pulse { opacity: .58 }
+  :root:not(.reduce-motion) .waiting .scope .sweep {
+    display: inline;
+    stroke-dasharray: .01 99.99;
+    animation: sweep 3.8s linear infinite;
+  }
+  :root:not(.reduce-motion) .waiting .sweep .trail { stroke-dasharray: 23 77; animation: trail 3.8s linear infinite }
+}
+@keyframes sweep {
+  from { stroke-dashoffset: 0; opacity: 0 }
+  10%, 86% { opacity: 1 }
+  to { stroke-dashoffset: -100; opacity: 0 }
+}
+@keyframes trail { from { stroke-dashoffset: 23 } to { stroke-dashoffset: -77 } }

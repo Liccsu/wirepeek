@@ -54,12 +54,20 @@ func artifactRoot(path string) (string, error) {
 	return filepath.Abs(path)
 }
 
-func (t *Terminal) options(root string, readOnly bool) (harness.Options, error) {
+func (t *Terminal) version() (string, error) {
 	var app struct {
 		Version string `json:"version"`
 	}
 	if err := json.Unmarshal(t.assets.Manifest, &app); err != nil {
-		return harness.Options{}, fmt.Errorf("mygo.json: %w", err)
+		return "", fmt.Errorf("mygo.json: %w", err)
+	}
+	return app.Version, nil
+}
+
+func (t *Terminal) options(root string, readOnly bool) (harness.Options, error) {
+	version, err := t.version()
+	if err != nil {
+		return harness.Options{}, err
 	}
 	path, err := artifactRoot(root)
 	if err != nil {
@@ -71,7 +79,7 @@ func (t *Terminal) options(root string, readOnly bool) (harness.Options, error) 
 		}
 	}
 	opts := harness.Options{
-		Engine: t.core, Root: path, Example: t.assets.Example, ReadOnly: readOnly, Version: app.Version,
+		Engine: t.core, Root: path, Example: t.assets.Example, ReadOnly: readOnly, Version: version,
 		Settings: func() workspace.Settings { return t.Startup().Settings },
 		Edit: func(change func(*workspace.Settings) error) (workspace.Settings, error) {
 			err := t.edit(change)

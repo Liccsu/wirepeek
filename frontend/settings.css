@@ -1,0 +1,91 @@
+#settings { padding-inline: 7px 10px }
+.has-update { position: relative }
+.has-update::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fill);
+  position: absolute;
+  right: 3px;
+  top: 2px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+@container workbench (min-width: 66.01em) { #settings { width: auto } }
+@container workbench (max-width: 66em) {
+  #settings { padding: 0 }
+  #settings span { display: none }
+}
+
+#viewDialog {
+  padding: 0;
+  width: min(42rem, 94vw);
+  overflow: hidden;
+  background: var(--panel-material);
+}
+#viewDialog[open] { display: grid; grid-template-columns: 10.5rem minmax(0, 1fr) }
+.settings-nav { padding: 24px 10px; border-right: 1px solid var(--border); overflow: auto }
+.settings-nav h2 { margin: 0 12px 22px; font-size: 1.125rem }
+.settings-nav button, #toolsPage button {
+  width: 100%;
+  background: transparent;
+  color: var(--secondary);
+  height: max(38px, 2.5em);
+  justify-content: flex-start;
+  padding: 0 12px;
+  border: 0;
+  gap: 10px;
+  box-shadow: none;
+}
+.settings-nav button + button { margin-top: 3px }
+.settings-nav button[aria-pressed=true] { background: var(--selected); color: var(--accent); font-weight: 600 }
+.settings-nav .has-update::after { right: 10px; top: calc(50% - 4px); box-shadow: none }
+#viewForm {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: min(26.5rem, 88vh);
+  overflow-y: auto;
+  background: var(--canvas);
+  padding: 25px 26px 18px;
+}
+#viewForm h2 { margin-bottom: 20px }
+#viewForm .appearance { margin: 0 4px 20px }
+#viewForm .actions { margin-top: auto; padding-top: 20px }
+#viewForm .preferences { box-shadow: var(--elevation); background: var(--surface) }
+#viewForm .preferences label { min-height: max(46px, 2.75em) }
+#viewForm .hint { margin-top: 12px }
+#toolsPage .preferences { padding: 4px }
+#toolsPage button { height: max(50px, 3em); color: var(--text) }
+#toolsPage button > svg { color: var(--accent) }
+#toolsPage button span { margin-left: auto; color: var(--muted); font-size: .75rem }
+#toolsPage button i { color: var(--muted) }
+#toolsPage button:hover, .settings-nav button:hover { background-color: var(--hover) }
+.release { padding: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 13px }
+.release strong { font-size: .90625rem }
+#updateStatus { margin-top: 5px; font-size: .75rem; color: var(--muted); overflow-wrap: anywhere }
+#updateStatus.failed { color: var(--error) }
+#viewForm .external { padding: 0; color: var(--accent); flex-direction: row-reverse; white-space: normal; overflow-wrap: anywhere; height: auto; text-align: right }
+#viewForm .external:hover { text-decoration: underline; box-shadow: none }
+#viewForm .external .glyph { width: 14px; height: 14px }
+#releases { margin-top: 14px }
+.product { gap: 16px; color: var(--muted); margin-bottom: 22px }
+.product strong { display: block; font-size: 1.45rem; letter-spacing: -.04em; color: var(--text); margin-bottom: 4px }
+.product img { border-radius: 16px }
+#aboutPage dl { grid-template-columns: auto minmax(0, 1fr); gap: 0; padding: 0 14px }
+#aboutPage dt { color: var(--muted); padding-right: 12px }
+#aboutPage :is(dt, dd) { padding-block: 12px }
+#aboutPage :is(dt, dd):nth-child(n+3) { border-top: 1px solid var(--border) }
+#aboutPage dd { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text }
+:root:not(.reduce-motion) .checking .glyph { animation: checking 1.2s linear infinite }
+@keyframes checking { to { transform: rotate(360deg) } }
+@media (max-width: 44rem) {
+  #viewDialog[open] { grid-template-columns: 1fr; max-height: 94vh }
+  .settings-nav { display: flex; padding: 8px; border: none; overflow-x: auto }
+  .settings-nav h2 { position: absolute; clip-path: inset(50%) }
+  .settings-nav button { width: auto; flex: 1 0 auto; justify-content: center }
+  .settings-nav button + button { margin: 0 }
+  .settings-nav button .glyph { display: none }
+  #viewForm { padding: 16px; height: min(26.5rem, 94vh - 60px) }
+  .release { flex-wrap: wrap }
+}
