@@ -72,11 +72,19 @@
   .link-status { gap: 5px }
   .window-tools button { width: 32px }
   #captures.has-alert .count { font-size: 14px }
-  .titlebar #status { font-size: min(.71875rem, 21px) }
+  .link-status { container-type: inline-size }
+  .titlebar #status { font-size: min(.71875rem, 21px, max(14px, 10cqi)) }
   .titlebar #endpoint { font-size: min(.75rem, 19px) }
-  .titlebar { gap: 6px }
+  .titlebar { gap: 6px; container: caption / inline-size }
   .titlebar .toolstrip button { padding-inline: 4px }
   footer { font-size: min(.71875rem, 17px) }
+}
+/* Large native caption buttons can leave little room for the state label.
+   Reclaim decorative space before trimming the endpoint. */
+@container caption (max-width: 740px) {
+  .brand { display: none }
+  .titlebar #status { letter-spacing: normal }
+  #captures, #mcpButton { padding-inline: 5px }
 }
 @container (max-width: 56em) {
   .find kbd, #highlight > span, #sendSize:empty { display: none }
