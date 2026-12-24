@@ -125,7 +125,7 @@ node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 
 ## 正式版本
 
-1. 在 `dev` 完成验证和审阅，确认硬件与桌面验收记录。将 `mygo.json` 中版本更新为三段式数字。
+1. 在 `dev` 完成验证和审阅，确认硬件与桌面验收记录。将 `mygo.json` 中版本更新为三段式数字。发布说明可写在 `docs/releases/v主版本.次版本.修订号.md`，文件缺失或为空时由 GitHub 自动生成。
 2. 按项目流程合并到 `main`。核对测试结果，再在同一提交推送对应的 `v主版本.次版本.修订号` 标签。
 3. 标签触发三平台重新构建。仅在三项通过、标签指向当前 `main`、版本相同、三个压缩包的校验文件全部匹配时，发布作业才创建 GitHub Release。普通提交、PR 和手动运行不会发布。
 4. 发布作业使用仓库自带的 `GITHUB_TOKEN`，只在该作业授予 `contents: write`。无需个人令牌。已有同名版本不会被自动覆盖。

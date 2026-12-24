@@ -6,7 +6,7 @@
 
 ## 快速上手
 
-Windows 解压 `wirepeek-windows-amd64.zip` 后运行 `wirepeek.exe`。源码构建见下文。
+从 [GitHub Releases](https://github.com/Liccsu/wirepeek/releases/latest) 下载对应平台的便携包和同名 `.sha256` 校验文件。Windows x64 解压后运行 `wirepeek.exe`。Linux x64 和 macOS Apple Silicon 解压后执行 `./wirepeek`。运行依赖和源码构建见[从源码启动](#从源码启动)。
 
 **无设备试用**　在空白终端点击“打开示例”。程序在本机读取[模拟串口日志](examples/uart-fault.txt)。首次启动时，第 121 行触发 `HardFault`。右侧显示前 100 行、触发行和后 30 行。点击展开按钮，对照 `CFSR`、`BFAR` 与栈记录。`Esc` 返回日志。打开自己的文件可按 `Ctrl+O` 或将文件拖入窗口。
 

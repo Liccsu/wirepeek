@@ -5,7 +5,7 @@
   "publisher": "Liccsu",
   "copyright": "Copyright © 2026 Liccsu",
   "license": "LicenseRef-MITNC-1.0",
-  "version": "0.1.0-dev",
+  "version": "0.1.0",
   "icon": "frontend/icon.png",
   "out": "bin/mygo"
 }

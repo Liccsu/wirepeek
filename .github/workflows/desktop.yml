@@ -16,6 +16,7 @@ on:
       - go.mod
       - go.sum
       - main.go
+      - mygo.json
   workflow_dispatch:
 
 permissions:

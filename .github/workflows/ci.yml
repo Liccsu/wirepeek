@@ -152,4 +152,9 @@ jobs:
           done
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${assets[@]}"
+          notes="../docs/releases/$GITHUB_REF_NAME.md"
+          if [[ -s "$notes" ]]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "WirePeek $GITHUB_REF_NAME" --notes-file "$notes" "${assets[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${assets[@]}"
+          fi
