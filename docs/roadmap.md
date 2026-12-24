@@ -1164,7 +1164,7 @@ Go 1.27.3 依赖核验、vet、Node 401 项、分帧模糊测试、Linux amd64 �
 
 在 f268c507 的 v1 JSON 中，首行编号为 1 却声明已淘汰或已省略 1 行，原读取器仍会接受。首行编号为 2 且两项各 1 行、首行编号与两项之和均为最大安全整数、空通道仍有省略行也能复现。原来只有 v2 对照首行编号和空通道核查前文计数。
 
-现在两版都先核对计数范围，再要求首行编号大于淘汰与省略之和，空通道的省略数必须为零。没有首行时仍只检查累计淘汰数的取值范围。清屏不会重置行号，允许首行编号高于最小值。保留旧版手动和触发记录的字节回读，v2 的后窗和容量检查不变。未改文件格式、导出、在线收发或设备权限。可用 `go test -run '^TestReadTimelinePrefixCounts$' -count=1 .` 复跑。
+现在两版都先核对计数范围，再要求首行编号大于淘汰与省略之和，空通道的省略数必须为零。没有首行时仍只检查累计淘汰数的取值范围。清屏不会重置行号，允许首行编号高于最小值。保留旧版手动和触发记录的字节回读，v2 的后窗和容量检查不变。未改文件格式、导出、在线收发或设备权限。可用 `go test -run '^TestReadTimelinePrefixCounts$' -count=1 ./internal/timeline` 复跑。
 
 本机 Linux amd64 主包常规、竞态、vet 和构建通过，联合记录相关用例另跑常规 10 轮、竞态 5 轮。新程序 MCP 回环收到 6,485 字节，固定证据包核验通过。未使用原生选择框或真实设备。
 
@@ -1178,7 +1178,7 @@ Go 1.27.3 依赖核验、vet、Node 401 项、分帧模糊测试、Linux amd64 �
 
 现在按通道分别相加已展示行前、窗口后第一行前及尾部待归属的缺口。独立保存的触发行和前一分片只有在该通道的窗口外才另计。两版均拒绝累计丢失量低于可定位缺口总量的记录。清屏、淘汰、取样省略及接收队列中尚未处理的丢失都可能使累计量更大。未改导出格式、在线收发或权限。
 
-可用 `go test -count=1 -run '^Test(ReadTimelineDropCounts|TimelineTriggerPreviousBoundary|TriggerWindowRead)$' .` 复跑。另用临时引擎测试连续三次模拟已定位 3 字节、待归属 4 字节，每次清屏两次，累计量依次为 7、14、21 字节，清屏后行和待归属缺口均清空。十轮通过。
+可用 `go test -count=1 -run '^Test(ReadTimelineDropCounts|TimelineTriggerPreviousBoundary|TriggerWindowRead)$' ./internal/timeline` 复跑。另用临时引擎测试连续三次模拟已定位 3 字节、待归属 4 字节，每次清屏两次，累计量依次为 7、14、21 字节，清屏后行和待归属缺口均清空。十轮通过。
 
 本机 Linux amd64 使用 Go 1.27.3，依赖校验、vet、联合记录相关常规 10 轮和竞态 5 轮、Node 401 项通过。全量常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，仅排除这四项后两套各九包通过。
 
@@ -1196,7 +1196,7 @@ Linux 新包及七个随包文件回读、Python 66 项、MCP 回环、证据核
 
 两版联合记录现在按通道核对。每行最多分配一个编号，没有触发的行不占号。首个可见的非零编号最多等于窗口首行号，其余非零编号必须连续递增。独立触发行滑出窗口时，允许未保留的行占号。例如第 2 行触发 #1、第 5 行是窗口首行，窗口内首个非零编号可以是 #2 至 #4。即使第 5 行没有触发，第 6 行也不能直接是 #5。跨通道允许同号。未改在线检测、普通快照、导出或设备权限。
 
-可用 `go test -count=1 -run '^TestRead(TimelineTriggerSequence|ExpiredTriggerNumber|TriggerPredecessorNumber|SparseTriggerNumber)$' .` 复跑。另用临时引擎回归模拟两次清屏、重复看门狗告警抑制、复位、接收缺口、换规则和切换时长模式。第 3–8 行依次标记 2、0、3、4、5、6，竞态十轮通过。
+可用 `go test -count=1 -run '^TestRead(TimelineTriggerSequence|ExpiredTriggerNumber|TriggerPredecessorNumber|SparseTriggerNumber)$' ./internal/timeline` 复跑。另用临时引擎回归模拟两次清屏、重复看门狗告警抑制、复位、接收缺口、换规则和切换时长模式。第 3–8 行依次标记 2、0、3、4、5、6，竞态十轮通过。
 
 独立复审后补测相同编号分属不同通道、已滑出的触发编号大于新编号、空窗口与未触发的前一分片。联合记录相关常规 10 轮、竞态 5 轮通过。Go 1.27.3 依赖核验、vet、Node 401 项及 Linux amd64 新包与七个随包文件回读通过。MCP 回环及证据核验通过，与上轮本机包收到的 6,485 字节逐字节一致。八组边界通过，旧故障 100 轮零误判。
 
@@ -1210,7 +1210,7 @@ Python 66 项与分帧模糊测试通过。Go 全量常规和竞态均仅上节�
 
 现在前 128 处偏移各显示命中前后最多 16 字节的 HEX。上例分别显示 `10 [命中] 01` 和 `20 [命中] 02`。64 KiB 读取块之间保留最多 528 字节，补齐跨块的匹配与邻近字节。上下文和匹配都在索引分界处截断，无索引时按连续字节搜索。保留重叠命中和总数，沿用一次选择和同一次扫描。进度不返回内容，文件或索引校验失败、取消后不展示结果。未改变 MCP、在线收发或权限。
 
-可用 `go test -count=1 -run 'TestRaw|TestSearchRawFile' . ./internal/engine` 复跑。覆盖最大查询跨块、块首分界、重叠命中的第 128 项、索引损坏、取消与桌面调用。用 `node --test --test-name-pattern='whole-file' scripts/captures.test.mjs` 核对 HEX、空侧与旧回复。
+可用 `go test -count=1 -run 'TestRaw|TestSearchRawFile' ./internal/app ./internal/engine` 复跑。覆盖最大查询跨块、块首分界、重叠命中的第 128 项、索引损坏、取消与桌面调用。用 `node --test --test-name-pattern='whole-file' scripts/captures.test.mjs` 核对 HEX、空侧与旧回复。
 
 本机 Go 1.27.3 依赖校验、vet、定向常规五轮及竞态三轮、Node 401 项通过。FuzzRawSearch 用逐字节比对检查命中及前后文，执行 31,162 次通过。Linux amd64 打包及七个随包文件回读通过，MCP 回环收到 6,485 字节，固定证据包核验通过。界面仅验证模拟 IPC。未测原生窗口或真实设备。
 
@@ -1236,7 +1236,7 @@ Python 66 项与分帧模糊测试通过。Go 全量常规和竞态均仅上节�
 
 连续两次有效编号不同，即使中间轮询失败或对端地址相同，也会清理旧发送历史和 CRC。仅轮询失败不清空草稿，同号恢复保留输入。换号时可保留在离线期间明确编辑的文字，旧历史回填不当作新编辑。已有切换目标、断开对端和载入方案的清理规则仍然生效。旧回执不清除新草稿或追加历史。
 
-可用 `go test -race -count=10 -run '^TestDesktopSendReplacedLink$' .` 和 `node --test --test-name-pattern='direct send|offline history|hidden offline draft' scripts/send.test.mjs` 复跑。内存替身核对旧编号与零编号零次写入，当前编号下普通和 CRC 各一次，逐字节对照。模拟界面另测断续轮询、同文重输、迟到失败以及回看历史后返回草稿。
+可用 `go test -race -count=10 -run '^TestDesktopSendReplacedLink$' ./internal/app` 和 `node --test --test-name-pattern='direct send|offline history|hidden offline draft' scripts/send.test.mjs` 复跑。内存替身核对旧编号与零编号零次写入，当前编号下普通和 CRC 各一次，逐字节对照。模拟界面另测断续轮询、同文重输、迟到失败以及回看历史后返回草稿。
 
 Go 1.27.3 的依赖校验、vet、定向竞态 10 轮、Node 411 项通过。全量常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，仅排除这四项后两套各九包通过。Linux amd64 打包回读核对程序和七个随包文件。MCP 固定回环及证据核验通过，与上轮 RAW 本机包的接收原文 6,485 字节一致。
 
@@ -1248,7 +1248,7 @@ Go 1.27.3 的依赖校验、vet、定向竞态 10 轮、Node 411 项通过。全
 
 桌面现在随操作传入当前连接编号，后端在写锁内核对同一连接对象。编号为零、连接已替换时不调用驱动。DTR 失败不再调用 RTS，RTS 失败保留已更新的 DTR。轮询出错立即撤销界面目标。同号恢复时，在途操作返回前不允许再次应用。更换目标或轮询中断后的旧回执不再显示，已经进入驱动的操作无法撤回，需另行核对实际状态。等待期间更改勾选项不会把旧成功误报成当前选择已生效。未改变 MCP、设备权限或连接时的默认配置。
 
-复跑用 `go test -race -count=10 -run '^Test(DesktopSignalsReplacedLink|SerialSignals)$' . ./internal/engine` 和 `node --test --test-name-pattern='desktop signal controls' scripts/ports.test.mjs`。本机 Go 1.27.3 依赖校验、vet、主包及引擎常规测试、定向竞态 10 轮、Node 413 项、Linux amd64 构建通过。使用内存管道和界面替身，未测真实电平、复位或原生窗口。
+复跑用 `go test -race -count=10 -run '^Test(DesktopSignalsReplacedLink|SerialSignals)$' ./internal/app ./internal/engine` 和 `node --test --test-name-pattern='desktop signal controls' scripts/ports.test.mjs`。本机 Go 1.27.3 依赖校验、vet、主包及引擎常规测试、定向竞态 10 轮、Node 413 项、Linux amd64 构建通过。使用内存管道和界面替身，未测真实电平、复位或原生窗口。
 
 截至北京时间 11:28，[主发送栏 CI](https://github.com/Liccsu/wirepeek/actions/runs/50963051960) 的 macOS 已通过，Windows 和 Linux 仍在执行。下一步核对三端结果，补本项全量 Go 与竞态、打包回读、MCP 回环、Python、八组边界和持续收流。
 
@@ -1260,7 +1260,7 @@ Go 1.27.3 的依赖校验、vet、定向竞态 10 轮、Node 411 项通过。全
 
 现在同一主引擎每次开录都分配独立编号。桌面从同一个录制器读取编号、状态和收尾进度。停止只作用于该编号，旧编号和零编号都被拒绝。换连接或断开不改变录制编号。正在导入、等待回执、收尾或轮询失败时禁用按钮，操作结束后须等新发起的轮询确认。旧停录错误不能覆盖换号或轮询中断后的提示。未改 MCP 协议、附加通道或录制格式。
 
-用 `go test -race -count=10 -run '^Test(DesktopStopReplacedRecording|RecordingGenerationDrain|RecordingGenerationLimit)$' . ./internal/engine` 复跑。改名保留旧文件后在原路径开录，拒绝旧请求，断开后用新编号停录，逐字节核对两份文件。慢写替身另测旧录制尚未排空时替换录制器。用 `node --test --test-name-pattern='primary RAW' scripts/captures.test.mjs` 检查迟到的轮询和回执、同号恢复、首次录制与收尾状态。
+用 `go test -race -count=10 -run '^Test(DesktopStopReplacedRecording|RecordingGenerationDrain|RecordingGenerationLimit)$' ./internal/app ./internal/engine` 复跑。改名保留旧文件后在原路径开录，拒绝旧请求，断开后用新编号停录，逐字节核对两份文件。慢写替身另测旧录制尚未排空时替换录制器。用 `node --test --test-name-pattern='primary RAW' scripts/captures.test.mjs` 检查迟到的轮询和回执、同号恢复、首次录制与收尾状态。
 
 本机 Go 1.27.3 依赖校验、vet、定向竞态 10 轮和 Node 418 项通过。全量常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，排除这四项后两套各九包通过。Linux amd64 打包回读核对程序和七个随包文件。Python 66 项、MCP 回环、证据包核验和八组边界通过。与控制线修复本机包收到的 6,485 字节逐字节一致，旧故障 100 轮零误判。
 
@@ -1286,7 +1286,7 @@ Go 1.27.3 的依赖校验、vet、定向竞态 10 轮、Node 411 项通过。全
 
 三种桌面导出现在共用录制文件名检查，在创建目录、临时文件和替换目标之前拒绝 `.wpidx`。只判断末段文件名，忽略大小写和末尾的空格、句点。该检查不识别所有文件系统别名，也不阻止选中 RAW 本体。普通文件仍可覆盖，写盘失败的路径返回规则不变。快照仍先取证据再选路径，并在选址前后检查取消。未改通用写文件接口、MCP、录制与接收。
 
-用 `go test -race -count=10 -run '^Test(DesktopExportIndex|PrivateAnnotationExport|TimelineExport|SummaryPickerCancellationAndExclusion)$' .` 复跑。逐字节检查索引不变，按分界检索时不会把 `Hard` 与 `Fault` 拼成一次命中。另测拒绝后不建目录、取消和选择器报错、以目录作写入目标、父目录名带 `.wpidx`、无扩展名和 `.wpidx.json` 的正常保存与覆盖。
+用 `go test -race -count=10 -run '^Test(DesktopExportIndex|PrivateAnnotationExport|TimelineExport|SummaryPickerCancellationAndExclusion)$' ./internal/app` 复跑。逐字节检查索引不变，按分界检索时不会把 `Hard` 与 `Fault` 拼成一次命中。另测拒绝后不建目录、取消和选择器报错、以目录作写入目标、父目录名带 `.wpidx`、无扩展名和 `.wpidx.json` 的正常保存与覆盖。
 
 Go 1.27.3 依赖校验、vet、主包常规和竞态、定向竞态 10 轮、Node 418 项通过。Linux amd64 打包回读核对程序和七个随包文件。MCP 回环、证据包核验及八组边界通过，旧故障 100 轮零误判。与上轮本机包接收的 6,485 字节逐字节一致。
 
@@ -1298,7 +1298,7 @@ Go 1.27.3 依赖校验、vet、主包常规和竞态、定向竞态 10 轮、Nod
 
 现在从独占创建 RAW 文件到刷盘、关闭文件及分界索引收尾结束，按录制器登记实际文件身份。即使旧录制器已被替换，或附加通道已从列表摘除，仍保护原文件。桌面在选定路径后、编码前核对目标，在临时文件写完后再核对一次并替换。两次检查分别与开录互斥，目标从不存在变为存在、消失或变为另一文件时，拒绝替换。普通文件及选择前已结束的录制仍可明确覆盖。未改录制格式、MCP 权限或接收队列。
 
-用 `go test -race -count=10 -run '^Test(DesktopExport.*|RecordingExport.*|RecordingGenerationDrain|ChannelRecordingRemove|PrivateAnnotationExport|TimelineExport|SummaryPickerCancellationAndExclusion)$' . ./internal/engine` 复跑。覆盖主通道的目录授权开录、附加 TCP、已摘除和旧代收尾、文件别名、取消、编码期间开录并结束、开录与最终替换并发，以及完成后再次覆盖。
+用 `go test -race -count=10 -run '^Test(DesktopExport.*|RecordingExport.*|RecordingGenerationDrain|ChannelRecordingRemove|PrivateAnnotationExport|TimelineExport|SummaryPickerCancellationAndExclusion)$' ./internal/app ./internal/engine` 复跑。覆盖主通道的目录授权开录、附加 TCP、已摘除和旧代收尾、文件别名、取消、编码期间开录并结束、开录与最终替换并发，以及完成后再次覆盖。
 
 本机 Go 1.27.3 依赖核验、vet、定向竞态 10 轮、Node 418 项和 Python 66 项通过。全量常规和竞态均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因本机禁止 Unix 域套接字失败，排除这四项后两套各九包通过。Linux amd64 打包回读核对程序与七个随包文件。MCP 回环及证据核验通过，与 d6cb2061 本机构建收到的 6,485 字节逐字节一致。八组边界通过，旧故障 100 轮零误判。两种一分钟持续收流各收到 5,529,600 字节，零丢弃，RAW 逐字节与摘要一致。时长模式完成 59 轮联合取样。
 
@@ -1314,7 +1314,7 @@ Go 1.27.3 依赖校验、vet、主包常规和竞态、定向竞态 10 轮、Nod
 
 旧监听的迟到状态回调不能清除新会话的编号。轮询失败时撤销桌面停止目标，换会话或轮询中断后忽略旧请求的迟到错误。已有请求未返回时保持原操作锁。跨过停止回执才返回的旧轮询仍可能短暂显示原按钮，再次操作时后端仍会核对编号。
 
-用 `go test -race -count=10 -run '^Test(DesktopDisconnect.*|DisconnectSession.*|SerialResumeExplicitAndTimed)$' . ./internal/engine` 和 `node --test --test-name-pattern='desktop disconnect' scripts/ports.test.mjs` 复跑。覆盖暂停轮询、尾行发布、同址重开、等待连接、停止重试、恢复监听、同名导入、编号上限与迟到回调。常规测试 TestTCPServerReacceptAndCancel 另核对同一监听连续接入 100 次后的停止操作。
+用 `go test -race -count=10 -run '^Test(DesktopDisconnect.*|DisconnectSession.*|SerialResumeExplicitAndTimed)$' ./internal/app ./internal/engine` 和 `node --test --test-name-pattern='desktop disconnect' scripts/ports.test.mjs` 复跑。覆盖暂停轮询、尾行发布、同址重开、等待连接、停止重试、恢复监听、同名导入、编号上限与迟到回调。常规测试 TestTCPServerReacceptAndCancel 另核对同一监听连续接入 100 次后的停止操作。
 
 Go 1.27.3 依赖核验、vet、定向竞态 10 轮、Node 420 项、Python 66 项通过。全量 Go 常规与竞态均仅上节四项 Unix 域套接字用例因环境权限失败，排除这四项后两套各九包通过。Linux amd64 打包回读核对程序和七个随包文件。MCP 回环、证据核验和八组边界通过，接收的 6,485 字节与录制文件保护修复的本机包一致，旧故障 100 轮零误判。两种一分钟持续收流均收到 5,529,600 字节，零丢弃，RAW 逐字节与摘要一致。时长模式完成 59 轮联合取样。仅使用模拟串口、回环及界面替身，未验原生桌面、实物串口、探针或目标板。
 
@@ -1326,7 +1326,7 @@ Go 1.27.3 依赖核验、vet、定向竞态 10 轮、Node 420 项、Python 66 �
 
 桌面在线改动现在带上本次连接编号，在引擎锁内核对活动连接。即使属于同一次启动，自动重试接入的新连接也需要重新确认。MCP 的 set_reconnect 和 TCP 服务端原有规则不变。轮询中的 `liveReconnect` 只返回该连接的重连策略。同一连接的迟到策略读取不能覆盖用户刚编辑的开关。保留离线草稿、计时参数和串口控制线回填。
 
-在线等待回执、目标缺失或轮询失联时，暂停修改开关与保存方案。等待期间同号恢复后仍需新轮询确认，旧回执和旧轮询都不能重新开放保存。可运行 `go test -race -count=10 -run '^TestDesktopReconnect' .` 和 `node --test --test-name-pattern='desktop reconnect' scripts/ports.test.mjs`。
+在线等待回执、目标缺失或轮询失联时，暂停修改开关与保存方案。等待期间同号恢复后仍需新轮询确认，旧回执和旧轮询都不能重新开放保存。可运行 `go test -race -count=10 -run '^TestDesktopReconnect' ./internal/app` 和 `node --test --test-name-pattern='desktop reconnect' scripts/ports.test.mjs`。
 
 Go 1.27.3 依赖核验、vet、定向竞态 10 轮和 Node 425 项通过。全量 Go 常规和竞态测试均仅此前四项 Unix 域套接字用例因环境权限失败。两种一分钟持续收流各收到 5,529,600 字节，零丢弃，RAW 与摘要一致，时长模式完成 59 轮联合取样。补齐失联时回执先于恢复轮询返回的保护前，Linux amd64 包回读与 MCP 回环通过，6,485 字节与上一版本机包一致。保存保护补齐前的包已过八组边界及旧故障 100 轮，零误判。仅用模拟、回环与界面替身，未验原生桌面、实物串口、探针或目标板。
 
@@ -1340,7 +1340,7 @@ Go 1.27.3 依赖核验、vet、定向竞态 10 轮和 Node 425 项通过。全�
 
 [桌面重连保护 CI](https://github.com/Liccsu/wirepeek/actions/runs/50988432388) 三端通过。在 23022f6e 的界面替身上复现上节错位。`LinkConfig` 现在按轮询中的会话与连接编号核对配置，空闲时另核对状态时间。在线诊断更新时间不影响读取。目标已变化时，本轮不应用配置、不推进同步计数，暂停保存并重新轮询。
 
-若两次轮询之间从一个活动连接会话换到另一个，MCP 的切换通知可能还没到。即使只有策略通知或两种通知都没到，桌面也会重新载入完整配置。从空闲、文件导入或首次轮询进入新连接时仍依赖切换通知，以保留本地离线草稿。用 `node --test --test-name-pattern='desktop profile retries' scripts/ports.test.mjs` 复跑。另用 `go test -race -count=10 -run '^TestDesktopLinkConfig$' .` 检查同址替换、单项编号不符和空闲状态。
+若两次轮询之间从一个活动连接会话换到另一个，MCP 的切换通知可能还没到。即使只有策略通知或两种通知都没到，桌面也会重新载入完整配置。从空闲、文件导入或首次轮询进入新连接时仍依赖切换通知，以保留本地离线草稿。用 `node --test --test-name-pattern='desktop profile retries' scripts/ports.test.mjs` 复跑。另用 `go test -race -count=10 -run '^TestDesktopLinkConfig$' ./internal/app` 检查同址替换、单项编号不符和空闲状态。
 
 补齐通知迟到的前端保护前，Go 1.27.3 依赖核验和 vet 通过，全量常规与竞态仅上节四项 Unix 域套接字测试因权限失败。仅排除这四项后，两套各九包通过。
 
@@ -1352,7 +1352,7 @@ Go 1.27.3 依赖核验、vet、定向竞态 10 轮和 Node 425 项通过。全�
 
 [上版桌面方案同步 CI](https://github.com/Liccsu/wirepeek/actions/runs/50990446087) 在 Windows、Linux 和 macOS 通过。在 3d13769a 上先复现旧清屏请求误清新连接日志，修复后定向回归通过。引擎执行桌面清屏命令时再核对会话和连接编号。没有活动连接时还核对状态时间，文件导入中允许同一会话的进度时间变化。轮询失败或暂停时换源，界面等目标重新确认后才允许清屏。迟到回执不会抹掉已显示的清屏后新行。
 
-用 `go test -race -run '^TestDesktopClear' .` 复查同址替换、自动重接和离线导入，检查旧请求被拒后残行、游标、快照与 RAW 录制。用 `node --test --test-name-pattern='desktop clear' scripts/captures.test.mjs` 复查迟到回执与页面切换。
+用 `go test -race -run '^TestDesktopClear' ./internal/app` 复查同址替换、自动重接和离线导入，检查旧请求被拒后残行、游标、快照与 RAW 录制。用 `node --test --test-name-pattern='desktop clear' scripts/captures.test.mjs` 复查迟到回执与页面切换。
 
 本地 Go 1.27.3 依赖校验和 vet 通过。常规及竞态全量测试均仅 TestLocalOwnerLifecycle、TestLocalReattach、TestProxyReattach、TestProxyReadOnly 因环境禁止创建 Unix 域套接字失败。仅排除这四项后，两套各九包通过。Node 428 项、Python 66 项通过。Linux amd64 包摘要及解包程序回读、MCP 回环与证据归档核验通过，接收的 6,485 字节与上版本机包逐字节一致。八组边界通过，旧故障 100 轮零误判。
 
@@ -1366,7 +1366,7 @@ Go 1.27.3 依赖核验、vet、定向竞态 10 轮和 Node 425 项通过。全�
 
 桌面轮询现在从同一份状态读取来源、会话与连接编号。手动连接、状态切换、会话或连接更替时更新来源编号。导入进度与在线诊断更新保留编号。清屏和方案配置读取均核对三个编号，界面也用这三个编号区分等待中的清屏请求。状态时间仍供显示。未改接收循环、日志缓冲容量、RAW 格式或 MCP 清屏接口。
 
-用 `go test -count=100 -run '^TestDesktopClearSameTick$' .` 复跑同一时刻断开和连续两次导入同名示例，100 轮通过。另用 `go test -race -count=10 -run '^TestDesktop(Clear|LinkConfig)' .` 复跑同址替换、自动重试、断开及配置读取，10 轮通过。独立复核在同一虚拟时刻连续导入 12 次，竞态检测三轮均拒绝旧编号和零编号，每次保留 151 行。Node 429 项通过，包括相同时间下新旧清屏回执隔离。
+用 `go test -count=100 -run '^TestDesktopClearSameTick$' ./internal/app` 复跑同一时刻断开和连续两次导入同名示例，100 轮通过。另用 `go test -race -count=10 -run '^TestDesktop(Clear|LinkConfig)' ./internal/app` 复跑同址替换、自动重试、断开及配置读取，10 轮通过。独立复核在同一虚拟时刻连续导入 12 次，竞态检测三轮均拒绝旧编号和零编号，每次保留 151 行。Node 429 项通过，包括相同时间下新旧清屏回执隔离。
 
 上版同轮 Linux 和 macOS 通过。本轮在 Linux amd64 重建并解包，校验 SHA-256、程序、七个随包文件与内嵌的 mcp.js、terminal.js。解包程序的 Python 66 项、MCP 回环、归档核验和八组边界均通过，旧故障 100 轮零误判。两版回环包比较为 `same_observations`，接收的 6,485 字节逐字节一致。
 
@@ -1512,10 +1512,16 @@ Go 1.27.3 依赖核验、两种 vet、定向竞态和 10 秒分帧模糊测试�
 
 桌面手动打开或恢复串口时，在发布会话编号的同时标记来源。同一会话重试保留标记，断开、导入和远程替换不继承。仅桌面轮询额外返回 localSession，MCP 状态格式不变。首次或切换至非本地活动会话时，即使通知计数未变，也按会话、连接和来源三个编号核对 LinkConfig 后再应用完整配置。旧帧遇到新计数仍要核对。返回空值或调用失败时停用控制线与保存，等待重新同步。同一活动会话迟到的连接通知不重复清空草稿，策略和清屏通知仍单独处理。
 
-原五组模拟复跑，四组 TCP 均保存 8100 端口、4,000 毫秒，串口点击传入 `102, false, true`。新增 `desktop profile follows` 另核对空回复和调用失败后重试、本地连接时的离线发送文本和重连间隔草稿。运行 `node --test --test-name-pattern='desktop profile' scripts/ports.test.mjs` 及 `go test -race -run '^Test(DesktopLinkConfig|DisconnectSessionRetry|SerialResumeExplicitAndTimed|SerialCapacityPreservesRelease)$' -count=10 . ./internal/engine`。仅用模拟 DOM、IPC 和内存连接，未验原生桌面或设备。
+原五组模拟复跑，四组 TCP 均保存 8100 端口、4,000 毫秒，串口点击传入 `102, false, true`。新增 `desktop profile follows` 另核对空回复和调用失败后重试、本地连接时的离线发送文本和重连间隔草稿。运行 `node --test --test-name-pattern='desktop profile' scripts/ports.test.mjs` 及 `go test -race -run '^Test(DesktopLinkConfig|DisconnectSessionRetry|SerialResumeExplicitAndTimed|SerialCapacityPreservesRelease)$' -count=10 ./internal/app ./internal/engine`。仅用模拟 DOM、IPC 和内存连接，未验原生桌面或设备。
 
 首次审阅另发现，从旧连接或空闲状态取到的配置回复若迟于本地打开请求，仍可能覆盖本地表单。现从轮询发出到配置应用核对表单版本。本地提交开始后立即使旧版本失效，提交期间的轮询也不能应用，调用结束后再用新版本同步。模拟旧 COM8 回复在本地打开 COM7 期间或之后到达，最终均保存 COM7 和 9,600 波特，主动点击传入 `512, false, true`。独立复核也确认 TCP 本地草稿保留 7100 端口和 1,111 毫秒。
 
 另模拟窗口重新加载时，引擎中的本地连接仍在运行。仅凭 localSession 跳过核对时，控制线可能沿用新窗口默认值。现仅在该窗口成功提交后的首次同步允许复用本地表单。未提交过、提交失败或旧提交已被消费时，都要为新会话取回配置。模拟 COM7 首次轮询按编号取回配置，点击提交正确的 DTR、RTS 值。另测本地打开被 LINK_BUSY 拒绝后仍恢复原会话参数。未在原生窗口操作重载。
 
 最终版本本机 Go 1.27.3 依赖核验、两种 vet、专项竞态 10 轮、分帧模糊测试 10 秒、Node 441 项、Python 82 项、Linux 打包回读、固定 MCP 回环和归档核验、八组边界均通过。全量常规及竞态均仅前节四项 Unix 域套接字用例受限，排除后各九包通过。两种一分钟持续收流各 5,529,600 字节，零丢弃。后续核对三端 CI，另验原生窗口重载、打开与迟到回复交错、真实控制线状态。
+
+### 2026-12-24　整理桌面程序与测试目录
+
+根目录的 38 个 Go 文件收拢为一个 `main.go`，保留资源嵌入和 `go run .` 入口。桌面绑定、MCP 启动和相应单元测试放在 `internal/app`。联合记录的格式和校验放在 `internal/timeline`，文件选择与窗口状态仍由应用层处理。原生桌面测试移至 `internal/e2e`，构建和启动时使用仓库根目录。复跑命令见[验证记录](verification.md)和[持续集成](ci.md)。
+
+与 3c44f9d3 对比，带 desktoptest 标签的 353 个 Go 测试名称一致，MyGo 生成的前端接口逐字节一致。Linux 本机两种 vet、Node 441 项、Python 83 项、打包回读、MCP 回环和八组边界通过。新增打包测试核对内置示例的 6,454 字节和第 121 行的完整 HardFault 快照。迁移前后全量 Go 测试均只有四项本地代理测试因环境禁止创建 Unix 域套接字而失败，排除这四项后常规与竞态测试通过。已编译桌面测试和自动化版本，未操作原生窗口或真实设备。

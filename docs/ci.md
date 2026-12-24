@@ -32,9 +32,9 @@ go test -race -count=10 -timeout=2m -run '^(TestManagedRTTProcess|TestManagedRTT
 
 ### 多通道联合触发与回读
 
-在源码目录运行 `go test -count=10 -timeout=2m -run '^(TestJointLoopbackReconnect|TestTimelineTriggerPreviousBoundary|TestTimelineGapFragment)$' .`。测试仅监听本机随机端口，主通道、附加 TCP 和模拟 RTT 服务分别接收不同的 HardFault，每路的行号和快照号相同。关闭并重建附加通道后，核对旧冻结记录、变更后的通道顺序和迟到请求。主通道在 4,096 字节分片后断开，重新连接同一地址。导出和只读打开使用临时文件代替系统选择框。另测缺口前的短残段、同一连接的合法续段，以及跨会话、缺口伪造的前一分片。未连接探针，不覆盖原生窗口交互。
+在源码目录运行 `go test -count=10 -timeout=2m -run '^(TestJointLoopbackReconnect|TestTimelineTriggerPreviousBoundary|TestTimelineGapFragment)$' ./internal/app ./internal/timeline`。测试仅监听本机随机端口，主通道、附加 TCP 和模拟 RTT 服务分别接收不同的 HardFault，每路的行号和快照号相同。关闭并重建附加通道后，核对旧冻结记录、变更后的通道顺序和迟到请求。主通道在 4,096 字节分片后断开，重新连接同一地址。导出和只读打开使用临时文件代替系统选择框。另测缺口前的短残段、同一连接的合法续段，以及跨会话、缺口伪造的前一分片。未连接探针，不覆盖原生窗口交互。
 
-用 `go test -count=10 -run '^(TestTriggerWindow.*|TestJointLoopbackReconnect|TestJointTrigger)$' . ./internal/engine` 检查延迟取样。三路回环在主通道触发后向附加 TCP 路追加 721 行，对照手动冻结 v1、联合触发 v2 及导出后回读。引擎测试使用注入的纳秒时间核对同刻、等距、缺口、时钟回拨、行数和字节边界。桌面提示可用 `node --test --test-name-pattern='trigger window separates' scripts/captures.test.mjs` 检查。
+用 `go test -count=10 -run '^(TestTriggerWindow.*|TestJointLoopbackReconnect|TestJointTrigger)$' ./internal/app ./internal/timeline ./internal/engine` 检查延迟取样。三路回环在主通道触发后向附加 TCP 路追加 721 行，对照手动冻结 v1、联合触发 v2 及导出后回读。引擎测试使用注入的纳秒时间核对同刻、等距、缺口、时钟回拨、行数和字节边界。桌面提示可用 `node --test --test-name-pattern='trigger window separates' scripts/captures.test.mjs` 检查。
 
 ### 一分钟持续收流与并发取样
 
@@ -59,7 +59,7 @@ go test -race -count=10 -timeout=2m -run '^TestJointSendReconnect$' ./internal/e
 ### 附加通道独立录制
 
 ```sh
-go test -race -count=10 -timeout=2m -run '^TestChannelRecording(Dialog|Drain)?$' . ./internal/engine
+go test -race -count=10 -timeout=2m -run '^TestChannelRecording(Dialog|Drain)?$' ./internal/app ./internal/engine
 node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 ```
 
@@ -69,13 +69,15 @@ node --test --test-name-pattern='secondary RAW' scripts/captures.test.mjs
 
 用 `node --test --test-name-pattern='secondary RAW pending stop' scripts/captures.test.mjs` 单独复跑分栏停止录制。模拟两路同址，延迟第一路停止回执，核对切换后独立停止、撤销原预览、冻结、收起重开、回切、逆序回复和错误路径隔离。另测已布防时禁止停止、迟到的旧轮询、停止超时与写盘失败。回切或重开时暂缓第一次轮询，核对已知收尾或结果未知的通道不能重复停止、移除，其他通道仍可操作。此项不模拟真实磁盘或原生窗口。
 
-用 `go test -race -count=10 -timeout=2m -run '^TestChannelRecordingRemove$' . ./internal/engine` 单独复跑直接移除。桌面测试在摘除后暂缓执行关闭，核对通道列表、旧请求、手动与联合触发、关闭前后容量、同址重建和两份冻结记录的文件回读。引擎测试直接移除仍在录制的 TCP 通道，阻塞刷盘期间检查模拟 RTT 的收发、独立停止、原始文件和退出等待。放行后分别核对全部写入、短写、关闭报错的回执。这两层测试不覆盖 WebView 的操作锁。
+用 `go test -race -count=10 -timeout=2m -run '^TestChannelRecordingRemove$' ./internal/app ./internal/engine` 单独复跑直接移除。桌面测试在摘除后暂缓执行关闭，核对通道列表、旧请求、手动与联合触发、关闭前后容量、同址重建和两份冻结记录的文件回读。引擎测试直接移除仍在录制的 TCP 通道，阻塞刷盘期间检查模拟 RTT 的收发、独立停止、原始文件和退出等待。放行后分别核对全部写入、短写、关闭报错的回执。这两层测试不覆盖 WebView 的操作锁。
 
 用 `node --test --test-name-pattern='secondary RAW pending removal' scripts/captures.test.mjs` 复跑分栏移除。模拟同址通道和迟到回执，覆盖切换后独立停止、收起重开、旧列表迟到、重复拒绝后手动重试、三路容量与另一条在途移除。核对同址新增超时、第一次重开列表为空以及连续重开时不会自动改选。冻结遇到多余、缺失或乱序的通道时释放该次结果，保留原有编号和顺序。仅测试模拟 DOM 与 IPC，不覆盖原生窗口或真实磁盘。
 
 ### 复跑 Python 回归
 
 在源码目录将 `WIREPEEK_EXE` 指向本机刚构建的程序，再运行 `python -B -m unittest discover -s scripts -p 'test_*.py' -v`。未设置变量时会跳过依赖该程序的集成测试。CI 会先确认程序文件存在，再执行测试。
+
+单独核对可执行文件中的示例可运行 `python -B -m unittest discover -s scripts -p 'test_mcp_harness.py' -k test_embedded_example -v`。测试用 `mcp --read-only --example` 启动程序，逐字节比对内置日志与 `examples/uart-fault.txt`，检查第 121 行的 HardFault 快照是否完整。
 
 其中 `test_faultdiff_cli.py` 在临时目录内通过 MCP 导入三份日志并导出完整快照。仅核对导出和原始 HEX 时可运行 `python -B -m unittest discover -s scripts -p 'test_faultdiff_cli.py' -k test_export -v`。完整测试还需要仓库指定版本的 Go，在临时目录生成 faultdiff，核对人工拆分矛盾、替换复核记录后的结果和固件指纹变化。同一测试还用带冲突的分组报告按编号回查第 1、3 份档案，核对触发前事件的原始字节摘要、独有行及共同事件顺序，检查交换文件、仅改快照空白或固件填充时标准输出为空。设置了 `WIREPEEK_EXE` 后，构建失败会让整套测试失败。CI 继续运行完整测试，不上传快照、合成固件、复核记录或测试用 faultdiff。
 

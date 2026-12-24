@@ -74,7 +74,7 @@ go mod verify
 go test -count=1 ./...
 go vet -tags 'desktoptest,soak' ./...
 go test -race -count=1 ./...
-go test -tags desktoptest -run TestDesktop -count=1 -timeout 110s -v .
+go test -tags desktoptest -run '^TestDesktop$' -count=1 -timeout 110s -v ./internal/e2e
 go test -tags soak -run TestSustainedCapture -count=1 -timeout 100s -v ./internal/engine
 go test -run '^$' -bench BenchmarkFrameAndCapture -benchmem -count=3 ./internal/stream
 go test -run '^$' -fuzz FuzzFramerRoundTrip -fuzztime 40s -parallel 4 ./internal/stream
@@ -100,6 +100,7 @@ PowerShell 解析: PASS
 | 有界缓冲与上下文 | `internal/stream/stream.go`。日志 10,000 行 / 16 MiB 估算成本，快照、队列和 UI 分别限量 |
 | 重连、超时、错误原文与复位 | `internal/transport`、`internal/engine/engine.go` |
 | 批量取帧、搜索、离线日志 | `internal/engine/search.go`、`import.go`、`frontend/terminal.js` |
-| 配置白名单、本地证据 | `internal/workspace`、`main.go`、`internal/harness/evidence.go` |
-| MCP 入口、权限、设备握手与回包游标 | `cli.go`、`control.go`、`internal/harness`、`internal/engine/wait.go` |
+| 桌面入口、终端操作与联合记录 | `internal/app/run.go`、`internal/app/terminal.go`、`internal/timeline` |
+| 配置白名单、本地证据 | `internal/workspace`、`internal/app/settings.go`、`internal/harness/evidence.go` |
+| MCP 入口、权限、设备握手与回包游标 | `internal/app/cli.go`、`internal/app/control.go`、`internal/harness`、`internal/engine/wait.go` |
 | 构建版本、参数及产物 | `go.mod`、`mygo.json`、`scripts/build.ps1`、`scripts/verify.ps1` |

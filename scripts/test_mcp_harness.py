@@ -143,6 +143,18 @@ class HarnessReport(unittest.TestCase):
             self.assertEqual(report["stage"], "startup")
             self.assertNotIn("executableSha256", report)
 
+    @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "requires packaged WirePeek")
+    def test_embedded_example(self):
+        exe, stamp, digest = harness.executable_input(os.environ["WIREPEEK_EXE"])
+        command = [str(exe), "mcp", "--read-only", "--example"]
+        with harness.session(command, {}, stamp, digest) as client:
+            page = client.call("read_logs", limit=200, includeHex=True)
+            capture, = client.call("list_captures")["captures"]
+        raw = b"".join(bytes.fromhex(line["hex"]) for line in page["lines"])
+        self.assertEqual(raw, Path(harness.__file__).with_name("uart-fault.txt").read_bytes())
+        self.assertEqual((capture["rule"], capture["triggerId"]), ("HardFault", 121))
+        self.assertTrue(capture["complete"])
+
     @unittest.skipUnless(os.getenv("WIREPEEK_EXE"), "set WIREPEEK_EXE to a local build")
     def test_loopback_fingerprints(self):
         exe = Path(os.environ["WIREPEEK_EXE"]).resolve(strict=True)
