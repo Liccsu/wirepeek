@@ -310,6 +310,24 @@ func testManagedRTT(t *testing.T, mode string) {
 	checkRTTExit(t, err)
 }
 
+func TestRTTShutdownRace(t *testing.T) {
+	for _, tt := range []struct {
+		cancelled bool
+		err       error
+		stopped   bool
+	}{
+		{true, context.Canceled, true},
+		{false, context.Canceled, false},
+		{true, context.DeadlineExceeded, false},
+		{true, errors.Join(context.Canceled, errors.New("backend failed")), false},
+	} {
+		p := &backendProcess{commander: true, killSent: tt.cancelled, err: tt.err}
+		if got := p.failure(); (got == nil) != tt.stopped {
+			t.Errorf("cancelled=%t err=%v: got %v", tt.cancelled, tt.err, got)
+		}
+	}
+}
+
 func checkRTTExit(t *testing.T, err error) {
 	t.Helper()
 	var exit *exec.ExitError
