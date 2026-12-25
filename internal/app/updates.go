@@ -56,6 +56,8 @@ func (t *Terminal) OpenProjectLink(link string) error {
 		return mygo.Shell.OpenExternal(update.Repository)
 	case "releases":
 		return mygo.Shell.OpenExternal(update.Repository + "/releases")
+	case "usb-driver":
+		return mygo.Shell.OpenExternal("https://zadig.akeo.ie/")
 	}
 	return errors.New("未知的项目链接")
 }

@@ -31,7 +31,7 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a -s '-scr
 
 ### 托管 RTT 进程退出与诊断
 
-运行 `go test -race -count=3 -run 'Commander|RememberedRTT' ./internal/transport ./internal/workspace`，覆盖 SEGGER 安装目录、型号校验、启动参数、交互进程生命周期、默认通道无配置写入、手动范围及超时。子进程替身先开端口，再模拟探针失败，验证不会只凭端口已开就报告成功。实机需另外验证 Windows 上仅使用 SEGGER 驱动时，关闭 RTT Viewer 后能以相同型号连接并接收固件输出。
+Windows x64 运行 `go test -run TestJLinkUSB ./internal/transport`，覆盖系统 USB 枚举、随包 libusb 的重复加载及释放和实例标识脱敏。运行 `node --test scripts/usb.test.mjs scripts/ports.test.mjs` 验证复合接口、驱动、原始错误、无效型号、上次连接记录和重检。使用替身输入的驱动状态不能证明实机可用。实机验收时应分别核对无探针、专用驱动、WinUSB 调试接口和真实 RTT 收发，确认未修改 USB 驱动。
 
 运行 `go test -race -count=3 -run '^(TestRTTQuickConnect|TestRTTControlBlockModes|TestRTTInlineDetection)$' ./internal/transport ./internal/harness`。探针替身同时启动两条未指定监听地址的连接，检查回环端口、通道 0 和读写。另测按芯片查找、指定地址、手动范围、端口限制、外部进程启动命令及 MCP 参数。运行 `node --test scripts/ports.test.mjs` 验证旧方案、隐藏字段和错误提示。桌面回归检查默认探针、型号、速率、控制块模式和已有服务的切换。Windows amd64 还会启动随包的 OpenOCD 测试未找到探针的提示。连接实板时应另行确认 USB 驱动、目标固件和实际通道输出。
 

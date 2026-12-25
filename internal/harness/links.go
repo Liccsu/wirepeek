@@ -15,12 +15,12 @@ import (
 // External OpenOCD programs and Tcl scripts can only originate in a
 // preconfigured workspace profile, never in an MCP request.
 type probe struct {
-	Backend       string `json:"backend" jsonschema:"segger for installed J-Link Commander, jlink for OpenOCD USB, socket for an existing RTT service"`
+	Backend       string `json:"backend" jsonschema:"jlink for Cortex-M or socket for a running raw RTT service"`
 	Probe         string `json:"probe,omitempty" jsonschema:"jlink, stlink or cmsis-dap"`
 	Transport     string `json:"transport,omitempty" jsonschema:"swd or jtag"`
 	SpeedKHz      int    `json:"speedKhz,omitempty"`
 	ProbeSerial   string `json:"probeSerial,omitempty"`
-	Device        string `json:"device,omitempty" jsonschema:"Required part name for segger. For OpenOCD automatic detection only: GD32F307ZG, STM32F103C8, STM32F103CB, STM32F103VE or STM32F103ZE."`
+	Device        string `json:"device,omitempty" jsonschema:"Search SRAM automatically: GD32F307ZG, STM32F103C8, STM32F103CB, STM32F103VE or STM32F103ZE. Omit manual address and size."`
 	ExactAddress  bool   `json:"exactAddress,omitempty" jsonschema:"Use searchAddress as the control block address, omit searchSize."`
 	SearchAddress string `json:"searchAddress,omitempty" jsonschema:"RAM start covering the SEGGER RTT control block"`
 	SearchSize    int    `json:"searchSize,omitempty"`

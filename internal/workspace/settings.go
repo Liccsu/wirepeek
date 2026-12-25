@@ -70,7 +70,7 @@ func (s Settings) Patterns() []string {
 }
 
 func (s Settings) Validate() error {
-	if s.LastRTTDevice != "" && !transport.ValidJLinkDevice(s.LastRTTDevice) {
+	if _, ok := transport.LookupRTTDevice(s.LastRTTDevice); s.LastRTTDevice != "" && !ok {
 		return fmt.Errorf("无效的 RTT 芯片型号")
 	}
 	if s.UpdateMode != "" && s.UpdateMode != "check" && s.UpdateMode != "auto" {
@@ -122,7 +122,7 @@ func (s Settings) Validate() error {
 				}
 			}
 		}
-		if err := p.Config.Validate(); err != nil {
+		if err := validateStoredConfig(p.Config); err != nil {
 			return fmt.Errorf("%s: %w", p.Name, err)
 		}
 		if !stream.ValidSendMode(p.Mode) || (p.Ending != "raw" && p.Ending != "lf" && p.Ending != "crlf") {
@@ -146,6 +146,25 @@ func (s Settings) Validate() error {
 	return nil
 }
 
+// Retain old profiles (including commands and plots) without turning a saved
+// endpoint into a different executable connection. Transport rejects these.
+var legacyPart = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,95}$`)
+
+func validateStoredConfig(c transport.Config) error {
+	r := &c.RTT
+	if c.Kind == "rtt" && r.Backend == "segger" {
+		if r.Probe != "jlink" || r.Executable != "" || r.Interface != "" || r.Target != "" || !legacyPart.MatchString(r.Device) {
+			return fmt.Errorf("旧版 RTT 方案无效")
+		}
+		// Validate shared fields on a copy. No old part name may select RAM.
+		r.Backend, r.Device = transport.RTTBackendJLink, ""
+		if !r.ExactAddress && r.SearchAddress == "" && r.SearchSize == 0 {
+			r.ExactAddress, r.SearchAddress = true, "0"
+		}
+	}
+	return c.Validate()
+}
+
 func Load(path string) (Settings, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -164,6 +183,10 @@ func Load(path string) (Settings, error) {
 	var s Settings
 	if err := json.Unmarshal(data, &s); err != nil {
 		return Settings{}, err
+	}
+	// Legacy free-form history must not make unrelated settings unreadable.
+	if _, ok := transport.LookupRTTDevice(s.LastRTTDevice); !ok && legacyPart.MatchString(s.LastRTTDevice) {
+		s.LastRTTDevice = ""
 	}
 	if err := s.Validate(); err != nil {
 		return Settings{}, err

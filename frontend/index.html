@@ -103,8 +103,7 @@
             </fieldset>
             <fieldset id="rttSelector" hidden disabled>
               <label>连接方式<select id="rttBackend">
-                <option value="jlink">OpenOCD</option>
-                <option value="segger">J-Link USB · SEGGER</option>
+                <option value="jlink">USB 直连</option>
                 <option value="openocd">外部 OpenOCD 配置</option>
                 <option value="socket">已有 RTT TCP 服务</option>
               </select></label>
@@ -120,6 +119,22 @@
               </fieldset>
             </div>
             <fieldset id="rttFields" hidden disabled>
+              <fieldset id="usbCheck" hidden disabled>
+                <div class="between">
+                  <button type="button" class="subtle" id="checkUSB" data-icon="cable" title="用内置 libusb 测试能否打开 USB 设备，不连接目标芯片">检测 USB</button>
+                  <button type="button" class="subtle" id="deviceManager" hidden>设备管理器</button>
+                </div>
+                <div id="usbReport" class="hint" role="status" hidden>
+                  <p id="usbAdvice"></p>
+                  <div id="usbDetails"></div>
+                  <details id="usbGuide" hidden>
+                    <summary><i data-icon="chevron-right"></i>如何核对驱动</summary>
+                    <p>仅接入一支探针。在设备管理器中打开「属性 → 详细信息 → 硬件 ID」，逐项核对 VID、PID 和接口号 MI。无法确认调试接口时请保留原驱动。</p>
+                    <p>若调试接口使用不兼容的专用驱动，先记录原驱动和恢复方式。确认能接受对其他软件的影响后，可用 Zadig 为该接口选择 WinUSB，重新插拔并检测。</p>
+                    <button class="subtle" type="button" id="zadigSite">访问 Zadig 网站</button>
+                  </details>
+                </div>
+              </fieldset>
               <fieldset id="builtinFields">
                 <div class="pair">
                   <label>接口<select id="rttTransport"><option value="swd">SWD</option><option value="jtag">JTAG</option></select></label>
@@ -134,10 +149,6 @@
               <fieldset id="probeFields">
                 <fieldset id="deviceFields">
                   <label>目标芯片<select id="rttDevice" required><option value="" disabled selected>请选择芯片型号</option></select></label>
-                </fieldset>
-                <fieldset id="seggerFields" hidden disabled>
-                  <label>目标芯片<input id="seggerDevice" list="seggerDevices" placeholder="输入 RTT Viewer 中的型号" autocomplete="off" spellcheck="false" required></label>
-                  <datalist id="seggerDevices"></datalist>
                 </fieldset>
                 <label>RTT 控制块<select id="rttDetection">
                   <option value="auto">自动检测</option>
