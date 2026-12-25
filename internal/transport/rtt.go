@@ -289,11 +289,18 @@ func (p *backendProcess) failure() error {
 	return nil
 }
 
-// A successful Kill can race a natural exit. Only suppress the termination
-// status used by os.Process.Kill on this platform.
+// A successful Kill can race a natural exit. Cmd.Wait returns the bare
+// context error when Cancel succeeded but the child exited with code 0.
+// Preserve real exit errors and any additional diagnostics.
 func (p *backendProcess) stopped() bool {
+	if !p.killSent {
+		return false
+	}
+	if p.err == context.Canceled {
+		return true
+	}
 	var exit *exec.ExitError
-	if !p.killSent || !errors.As(p.err, &exit) {
+	if !errors.As(p.err, &exit) {
 		return false
 	}
 	if runtime.GOOS == "windows" {
