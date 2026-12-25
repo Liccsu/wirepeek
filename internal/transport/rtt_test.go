@@ -105,6 +105,47 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+func TestRTTQuickConnect(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WIREPEEK_OPENOCD", exe)
+	t.Setenv("WIREPEEK_RTT_HELPER", "1")
+	cfg := Config{Kind: "rtt", ReconnectMS: 1500, RTT: RTTConfig{
+		Backend: RTTBackendJLink, Probe: "jlink", Transport: "swd", SpeedKHz: 4000, Device: "GD32F307ZG",
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// Two independent launches must coexist without an assigned listener.
+	for range 2 {
+		link, err := Open(ctx, cfg, func(Status) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer link.Close()
+		socket := link.(*rttLink).Link.(*tcpLink)
+		remote := socket.RemoteAddr().(*net.TCPAddr)
+		if !remote.IP.IsLoopback() || remote.Port == 0 {
+			t.Fatal(remote)
+		}
+		if err := socket.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		const greeting = "RTT channel 0\n"
+		got := make([]byte, len(greeting))
+		if _, err := io.ReadFull(link, got); err != nil || string(got) != greeting {
+			t.Fatalf("read %q: %v", got, err)
+		}
+		if _, err := io.WriteString(link, "m"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfg.Address != "" || cfg.RTT.SearchAddress != "" {
+		t.Fatal("runtime addresses leaked into profile")
+	}
+}
+
 func TestManagedRTTProcess(t *testing.T) {
 	for _, mode := range []string{"exited", "draining", "live", "natural", "write-exited", "write-draining", "write-live", "manual"} {
 		t.Run(mode, func(t *testing.T) { testManagedRTT(t, mode) })

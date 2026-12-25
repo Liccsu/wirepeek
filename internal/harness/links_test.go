@@ -15,6 +15,22 @@ import (
 	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
+func TestRTTInlineDetection(t *testing.T) {
+	in := LinkOptions{Kind: "rtt", RTT: &probe{Backend: "jlink", Probe: "jlink", Transport: "swd", SpeedKHz: 4000, Device: "GD32F307ZG"}}
+	c, err := in.config()
+	if err != nil || c.Address != "" || c.Metadata()["search_size"] != "98304" {
+		t.Fatalf("%+v: %v", c, err)
+	}
+	in.RTT.ExactAddress, in.RTT.SearchAddress = true, "0x20012000"
+	if _, err := in.config(); err == nil {
+		t.Fatal("conflicting RTT modes accepted")
+	}
+	in.RTT.Device = ""
+	if c, err := in.config(); err != nil || !c.RTT.ExactAddress || c.RTT.SearchAddress != "0x20012000" {
+		t.Fatalf("%+v: %v", c, err)
+	}
+}
+
 func listen(t *testing.T) *net.TCPListener {
 	t.Helper()
 	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})

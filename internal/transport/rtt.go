@@ -43,9 +43,61 @@ type RTTConfig struct {
 
 	// Shared by both process backends.
 	ProbeSerial   string `json:"probeSerial"`
+	Device        string `json:"device,omitempty"` // Search this device's SRAM.
+	ExactAddress  bool   `json:"exactAddress,omitempty"`
 	SearchAddress string `json:"searchAddress"`
 	SearchSize    int    `json:"searchSize"`
 	Channel       int    `json:"channel"`
+}
+
+// RTTDevice describes a single contiguous SRAM bank. Keep this list ordered:
+// the first model is the desktop default. Never guess RAM for unknown devices.
+type RTTDevice struct {
+	Name string `json:"name"`
+	KiB  int    `json:"kib"`
+}
+
+func RTTDevices() []RTTDevice {
+	return []RTTDevice{
+		{"GD32F307ZG", 96},
+		{"STM32F103C8", 20}, {"STM32F103CB", 20},
+		{"STM32F103VE", 64}, {"STM32F103ZE", 64},
+	}
+}
+
+const rttID = "SEGGER RTT"
+
+// An old profile has neither device nor exactAddress and keeps its explicit range.
+func (r RTTConfig) searchRange() (string, int, error) {
+	if r.Device != "" {
+		if r.ExactAddress || r.SearchAddress != "" || r.SearchSize != 0 {
+			return "", 0, fmt.Errorf("RTT device detection cannot be combined with a manual address or size")
+		}
+		for _, d := range RTTDevices() {
+			if r.Device == d.Name {
+				return "0x20000000", d.KiB << 10, nil
+			}
+		}
+		return "", 0, fmt.Errorf("unknown RTT device %q, specify the RAM range instead", r.Device)
+	}
+	addr, err := strconv.ParseUint(r.SearchAddress, 0, 32)
+	if err != nil {
+		return "", 0, fmt.Errorf("RTT search address: %w", err)
+	}
+	size := r.SearchSize
+	if r.ExactAddress {
+		if size != 0 {
+			return "", 0, fmt.Errorf("exact RTT address does not take a search size")
+		}
+		// Search exactly one signature, so an adjacent block cannot match.
+		size = len(rttID)
+	} else if size < 16 || size > 64<<20 {
+		return "", 0, fmt.Errorf("RTT search size must be 16..67108864 bytes")
+	}
+	if addr+uint64(size) > 1<<32 {
+		return "", 0, fmt.Errorf("RTT search range exceeds 32-bit address space")
+	}
+	return r.SearchAddress, size, nil
 }
 
 // probeDrivers maps the UI probe name to an OpenOCD adapter driver.
@@ -83,23 +135,11 @@ func (r RTTConfig) validate(host string) error {
 	default:
 		return fmt.Errorf("unknown RTT backend %q", r.Backend)
 	}
-	if strings.TrimSpace(r.SearchAddress) == "" {
-		return fmt.Errorf("RTT search address required: RAM range must cover the SEGGER RTT control block, e.g. 0x20000000")
-	}
-	addr, err := strconv.ParseUint(r.SearchAddress, 0, 32)
-	if err != nil {
-		return fmt.Errorf("RTT search address: %w", err)
-	}
-	if r.SearchSize < 16 || r.SearchSize > 64<<20 {
-		return fmt.Errorf("RTT search size must be 16..67108864 bytes")
-	}
-	if addr+uint64(r.SearchSize) > 1<<32 {
-		return fmt.Errorf("RTT search range exceeds 32-bit address space")
-	}
 	if r.ProbeSerial != "" && !probeSerialPattern.MatchString(r.ProbeSerial) {
 		return fmt.Errorf("invalid probe serial")
 	}
-	return nil
+	_, _, err := r.searchRange()
+	return err
 }
 
 // RTTArgs builds the OpenOCD command line. The bundled backend declares the
@@ -139,7 +179,12 @@ func RTTArgs(c Config) []string {
 		args = append(args, "-c", "target create chip.cpu cortex_m -dap chip.dap")
 	}
 	args = append(args, "-c", "init")
-	return append(args, "-c", fmt.Sprintf("%srtt setup %s %d {SEGGER RTT}; %srtt start; rtt server start %s %d", target, r.SearchAddress, r.SearchSize, target, port, r.Channel))
+	address, size, _ := r.searchRange() // validated by Open
+	// OpenOCD 0.12 returns success from "rtt start" even when no block was
+	// found. "rtt channels" must succeed before exposing a usable server.
+	setup := fmt.Sprintf("%srtt setup %s %d {%s}", target, address, size, rttID)
+	server := fmt.Sprintf("rtt server start %s %d", port, r.Channel)
+	return append(args, "-c", strings.Join([]string{setup, target + "rtt start", target + "rtt channels", server}, "; "))
 }
 
 // diagnosticWriter retains 8 KiB. Driver messages are separate from target bytes.
@@ -313,11 +358,16 @@ func openRTT(ctx context.Context, c Config, report func(Status)) (Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Detect an occupied endpoint before starting a backend; never attach to it.
-	probe, err := net.Listen("tcp", c.Address)
+	// Reserve a local port for this launch only. Reconnects and saved profiles
+	// retain the empty address. Reject occupied fixed ports before spawning.
+	if c.Address == "" {
+		c.Address = "127.0.0.1:0"
+	}
+	probe, err := net.Listen("tcp4", c.Address)
 	if err != nil {
 		return nil, err
 	}
+	c.Address = probe.Addr().String()
 	if err = probe.Close(); err != nil {
 		return nil, err
 	}

@@ -31,6 +31,8 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a -s '-scr
 
 ### 托管 RTT 进程退出与诊断
 
+运行 `go test -race -count=3 -run '^(TestRTTQuickConnect|TestRTTControlBlockModes|TestRTTInlineDetection)$' ./internal/transport ./internal/harness`。探针替身同时启动两条未指定监听地址的连接，检查回环端口、通道 0 和读写。另测按芯片查找、指定地址、手动范围、端口限制、外部进程启动命令及 MCP 参数。运行 `node --test scripts/ports.test.mjs` 验证旧方案、隐藏字段和错误提示。桌面回归检查默认探针、型号、速率、控制块模式和已有服务的切换。Windows amd64 还会启动随包的 OpenOCD 测试未找到探针的提示。连接实板时应另行确认 USB 驱动、目标固件和实际通道输出。
+
 ```sh
 go test -race -count=10 -timeout=2m -run '^(TestManagedRTTProcess|TestManagedRTTReadEnd|TestRTTExitWindow|TestRTTLateDiagnostic|TestSplitProbeDiagnostics|TestRTTConcurrentClose|TestRTTWriteFailureReconnect)$' ./internal/transport ./internal/engine
 ```
