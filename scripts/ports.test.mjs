@@ -1066,6 +1066,87 @@ async function rttDraft(driver, settings = {}) {
   applyConfig(rttConfig(driver, settings));
 }
 
+test('RTT auto-detection omits hidden address drafts on both save and connect', async () => {
+  const { get, configs } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  await rttDraft('jlink');
+  const profile = { ...defaultTimes, kind: 'rtt', address: '', rtt: {
+    backend: 'jlink', device: 'GD32F307ZG', probe: 'jlink', speedKhz: 4000, transport: 'swd', channel: 0, probeSerial: '',
+  } };
+  applyConfig(profile);
+  assert.equal(get('rttDetection').value, 'auto');
+  assert.equal(get('rttOptions').open, false);
+  assert.equal(get('deviceFields').hidden, false);
+  for (const id of ['networkFields', 'searchFields', 'sizeFields']) assert.equal(get(id).disabled, true);
+  get('address').value = 'unusable';
+  get('searchAddress').value = '';
+  get('searchSize').value = '1e-400';
+  const calls = await saveAndConnect('rtt');
+  assert.deepEqual(calls, [['Terminal.SaveSettings', profile.rtt], ['Terminal.Connect', profile.rtt]]);
+  assert.equal(configs.at(-2).profiles[0].config.address, '');
+  assert.equal(configs.at(-1).address, '');
+  get('rttDetection').value = 'range';
+  await get('rttDetection').events.change();
+  assert.equal(get('sizeFields').disabled, false);
+  await expectBlockedRTT('invalid range should remain blocked after switching back');
+});
+
+test('RTT address mode ignores length, retains manual listeners and restores legacy ranges', async () => {
+  const { get, configs } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  await rttDraft('jlink');
+  assert.equal(get('rttDetection').value, 'range');
+  assert.equal(get('rttFixed').checked, true);
+  assert.equal(get('networkFields').disabled, false);
+  get('rttDetection').value = 'address';
+  await get('rttDetection').events.change();
+  assert.equal(get('deviceFields').disabled, true);
+  assert.equal(get('searchFields').disabled, false);
+  assert.equal(get('sizeFields').disabled, true);
+  get('searchSize').value = '';
+  get('searchAddress').value = '0x20015600';
+  get('address').value = '127.0.0.1:19023';
+  const calls = await saveAndConnect('rtt');
+  assert.equal(calls.length, 2);
+  for (const [, c] of calls) {
+    assert.equal(c.searchAddress, '0x20015600');
+    assert.equal(c.exactAddress, true);
+    assert.equal(c.searchSize, undefined);
+    assert.equal(c.device, undefined);
+  }
+  assert.equal(configs.at(-1).address, '127.0.0.1:19023');
+  applyConfig(configs.at(-1));
+  assert.equal(get('rttDetection').value, 'address');
+  get('rttFixed').checked = false;
+  await get('rttFixed').events.change();
+  assert.equal(get('networkFields').disabled, true);
+  for (const backend of ['socket', 'jlink']) {
+    get('rttBackend').value = backend;
+    await get('rttBackend').events.change();
+    assert.equal(get('networkFields').disabled, backend === 'jlink');
+  }
+  get('rttFixed').checked = true;
+  await get('rttFixed').events.change();
+  assert.equal(get('address').value, '127.0.0.1:19023');
+  get('address').value = '';
+  await expectBlockedRTT('an explicitly cleared fixed address is not automatic');
+});
+
+test('RTT startup errors include a useful next step without replacing the raw diagnostic', async () => {
+  const { get, connectionStatus } = mock;
+  await rttDraft('jlink');
+  for (const [error, hint] of [
+    ['OpenOCD exited: Info : rtt: No control block found', /固件已初始化/],
+    ['Error: No J-Link device found.', /USB/],
+    ['Error: Multiple devices found, specify the desired device', /序列号/],
+    ['RTT_STARTUP_TIMEOUT after 10s', /接线/],
+  ]) {
+    connectionStatus({ state: 'DISCONNECTED', error }, {}, true);
+    assert.match(get('errorBrief').textContent, hint);
+    assert.equal(get('transportError').textContent, error);
+  }
+});
+
 test('RTT numbers cannot round to valid integers in a saved profile or connection', async () => {
   for (const [id, raw] of [['speedKhz', '4000.00000000000001'], ['searchSize', '65536.00000000000001'],
     ['channel', '2.0000000000000001'], ['channel', '1e-400']]) {

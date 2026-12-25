@@ -17,7 +17,7 @@
 | 串口 | 选择检测到的端口或手动输入。波特率默认 115200，提供 28 档预设和 1–12000000 自定义值。设置 5–8 数据位、校验和停止位。在线修改 DTR / RTS 后点击“应用”。实际支持范围取决于驱动。 |
 | TCP 客户端 | 输入 `host:port` 或 `[IPv6]:port`。拒绝、超时、复位和 EOF 均显示在终端上方，展开查看系统原文。 |
 | TCP 服务端 | 输入 `bind_addr:port`，本机测试可用 `127.0.0.1:9000`。`LISTENING` 等待客户端，`CONNECTED` 可收发。单客户端正常关闭后立即重新监听。异常断开仍按重连间隔等待。 |
-| RTT | 选择探针、外部配置或已有 RTT TCP 服务。托管后端需要空闲的 `127.0.0.1:端口`、覆盖 RTT 控制块的 RAM 起址和长度、通道号。 |
+| RTT | 接好 USB 探针，确认芯片型号，保留「自动检测」并点击「连接」。也可以复用已有的 RTT 服务。 |
 
 **串口身份**　Windows、Linux 桌面端可显示适配器、序列号尾号和接口。Linux 从 `/dev` 目录列出端口，再从 sysfs 读取可用描述。macOS 桌面端通过系统 `ioreg` 被动读取可用的 USB 产品名、序列号尾号和接口，分别匹配已列出的 `/dev/cu.*` 和 `/dev/tty.*`。描述仅供显示，标为“身份未确认”，不能据此绑定或恢复监听。查询忙碌、超时、数据超限或归属冲突时只列端口名。MCP `list_ports` 只列名称。刷新不会试开设备。候选列表不能确认占用或权限，缺失的自定义路径可手动输入。
 
@@ -174,11 +174,20 @@ go run ./cmd/faultdiff lookup -report group.json -context 30 -- 1 a.json a.elf 3
 
 ## SEGGER RTT
 
-目标固件需已初始化 SEGGER RTT。Windows amd64 随附 [xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6)，首次使用提取到用户缓存目录。探针仍需可用的 USB 驱动。
+**使用 J-Link 连接 GD32F307ZG**　给目标板上电，确认固件已经初始化 SEGGER RTT。接好 SWD 和 USB，关闭占用探针的 RTT Viewer 或调试器。切到「RTT」，直接点「连接」。默认使用 J-Link、SWD、4000 kHz、通道 0。WirePeek 自动分配本机端口，在芯片的 96 KiB SRAM 内查找控制块。
 
-- **Cortex-M**　配置 J-Link、ST-Link 或 CMSIS-DAP，选择 SWD / JTAG、速度和可选的探针序列号。依次查找 `WIREPEEK_OPENOCD`、内置副本、程序同目录和 `PATH`。
-- **外部 OpenOCD 配置**　指定程序及探针、目标芯片的 `.cfg` 文件。托管进程只使用回环地址，启动等待上限 10 秒。
-- **已有 RTT TCP 服务**　连接外部后端提供的原始 TCP 端口。芯片、探针和通道由外部服务设置。
+**已经开着 J-Link 调试会话**　如果调试器提供 [RTT Telnet 服务](https://kb.segger.com/J-Link_RTT_Telnet_Protocol)，选「已有 RTT TCP 服务」并点击「连接」。预填的 `127.0.0.1:19021` 是 J-Link 的默认地址。使用其他服务时填入实际地址。此模式由外部服务管理探针、芯片和通道。
+
+| RTT 控制块 | 使用方法 |
+| --- | --- |
+| 自动检测 | 确认目标芯片。按所选型号从 `0x20000000` 起搜索片上 SRAM。支持 [GD32F307ZG](https://www.gd32mcu.com/data/documents/datasheet/GD32F307xx%20Datasheet%20Rev3.0.pdf)、[STM32F103C8 / CB](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf) 和 [STM32F103VE / ZE](https://www.st.com/resource/en/datasheet/stm32f103ve.pdf)。芯片型号由你选择。 |
+| 指定地址 | 已从固件的 map 文件查到 `_SEGGER_RTT` 时，只填该符号的地址。 |
+| 搜索范围 | 芯片不在列表中或控制块位于另一段内存时，按链接脚本填写 RAM 起始地址和字节数。 |
+
+「探针与端口选项」可以指定序列号、RTT 通道和固定的本机监听地址。原有方案保留已填的地址、搜索范围和通道。调整后可点「保存方案」供下次使用。
+
+- **USB 直连**　支持 Cortex-M，探针可选 J-Link、ST-Link 或 CMSIS-DAP / DAPLink，接口可选 SWD 或 JTAG。需要 OpenOCD 可用的 USB 驱动。Windows amd64 随附 [xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6)，首次使用提取到用户缓存目录。程序依次查找 `WIREPEEK_OPENOCD`、内置副本、程序同目录和 `PATH`。
+- **外部 OpenOCD 配置**　指定程序及探针、目标芯片的 `.cfg` 文件。两种托管方式均只使用回环地址，启动等待上限 10 秒。如果找不到控制块，检查固件是否已运行到 RTT 初始化以及所选 RAM 范围是否正确。
 
 `CONNECTED` 表示 RTT 数据链路可用。托管进程的诊断单独显示。`Target halted` 保留当前窗口，明确的复位诊断结束旧窗口。纯 TCP 字节流不提供探针状态。
 

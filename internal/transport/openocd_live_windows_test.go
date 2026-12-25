@@ -4,7 +4,6 @@ package transport
 
 import (
 	"context"
-	"net"
 	"strings"
 	"testing"
 	"time"
@@ -15,17 +14,9 @@ import (
 func TestBundledBackendReportsMissingProbe(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	t.Setenv("WIREPEEK_OPENOCD", "")
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	c := Config{Kind: "rtt", Address: address, ReconnectMS: 100, RTT: RTTConfig{
+	c := Config{Kind: "rtt", ReconnectMS: 100, RTT: RTTConfig{
 		Backend: RTTBackendJLink, Probe: "jlink", ProbeSerial: "999999999", Transport: "swd", SpeedKHz: 4000,
-		SearchAddress: "0x20000000", SearchSize: 65536,
+		Device: "GD32F307ZG",
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

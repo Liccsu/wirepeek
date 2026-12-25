@@ -137,8 +137,11 @@ fieldset > label, fieldset .pair, .port-field, #port, #baud, #options label { ma
 .signals { gap: 24px; min-height: 32px; margin-block: 8px 0 }
 .signals button { margin-left: auto; color: var(--accent) }
 #policy { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px }
-#options summary { font-size: .8125rem; margin-left: -4px }
-#options[open] summary { margin-bottom: 12px }
+#options summary, #rttOptions summary { font-size: .8125rem; margin-left: -4px }
+#options[open] summary, #rttOptions[open] summary { margin-bottom: 12px }
+#rttOptions, #rttOptions > label { margin-bottom: 12px }
+#rttSelector.pair { margin-bottom: 0 }
+#rttHint { margin-bottom: 12px }
 .connect-actions {
   position: sticky;
   bottom: 0;

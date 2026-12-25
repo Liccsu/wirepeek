@@ -272,6 +272,19 @@ func TestDesktop(t *testing.T) {
 	wait(`el('kind').value==='rtt' && document.querySelector('[data-kind=rtt]').tabIndex===0`)
 	settle()
 	captureScreen("rtt")
+	wait(`el('rttBackend').value==='jlink' && el('probe').value==='jlink' &&
+		el('rttDevice').value==='GD32F307ZG' && el('rttDetection').value==='auto' &&
+		el('rttTransport').value==='swd' && el('speedKhz').value==='4000' && el('channel').value==='0' &&
+		!el('rttOptions').open && !el('address').willValidate && !el('searchAddress').willValidate &&
+		!el('searchSize').willValidate && el('connectionForm').checkValidity()`)
+	act(`changeField('rttDetection','address')`)
+	wait(`el('searchAddress').willValidate && !el('searchSize').willValidate && !el('rttDevice').willValidate`)
+	act(`changeField('rttDetection','range')`)
+	wait(`el('searchAddress').willValidate && el('searchSize').willValidate && el('searchSize').value==='98304' && !el('address').willValidate`)
+	act(`changeField('rttBackend','socket')`)
+	wait(`el('address').willValidate && el('address').value==='127.0.0.1:19021' && !el('searchSize').willValidate`)
+	act(`changeField('rttBackend','jlink');changeField('rttDetection','auto')`)
+	wait(`!el('address').willValidate && el('connectionForm').checkValidity()`)
 	act(`pressKey(document.querySelector('[data-kind=rtt]'),'Home')`)
 	wait(`el('kind').value==='serial' && !el('refreshPorts').disabled`)
 	act(`changeField('ports','@manual');el('port').value='UART-TEST'; changeField('baudPreset','custom'); el('baud').value='123456';
@@ -596,23 +609,15 @@ func TestDesktop(t *testing.T) {
 	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
 		// The bundled RTT backend must run end to end from the UI: the app extracts
 		// the embedded OpenOCD and reports the adapter failure instead of hanging.
-		rttListener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		rttAddress, _ := json.Marshal(rttListener.Addr().String())
-		rttListener.Close()
-		eval(fmt.Sprintf(`(() => {
+		eval(`(() => {
 		const kind = document.getElementById('kind');
 		kind.value = 'rtt'; kind.dispatchEvent(new Event('change'));
 		const backend = document.getElementById('rttBackend');
 		backend.value = 'jlink'; backend.dispatchEvent(new Event('change'));
-		document.getElementById('address').value = %s;
-		document.getElementById('searchAddress').value = '0x20000000';
 		document.getElementById('probeSerial').value = '999999999';
 		document.getElementById('connectionForm').requestSubmit();
 		return true;
-	})()`, rttAddress))
+	})()`)
 		deadline = time.Now().Add(20 * time.Second)
 		var rttError string
 		for time.Now().Before(deadline) {
