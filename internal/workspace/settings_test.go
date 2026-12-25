@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,7 +18,7 @@ func TestRememberedRTTDevice(t *testing.T) {
 		t.Fatal("defaulted to a particular target")
 	}
 	path := filepath.Join(t.TempDir(), "settings.json")
-	settings.LastRTTDevice = "STM32H743ZI"
+	settings.LastRTTDevice = "STM32F103C8"
 	if err := Save(path, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -25,9 +26,9 @@ func TestRememberedRTTDevice(t *testing.T) {
 	if err != nil || saved.LastRTTDevice != settings.LastRTTDevice {
 		t.Fatalf("last chip: %q %v", saved.LastRTTDevice, err)
 	}
-	settings.LastRTTDevice = "STM32\nH743ZI"
+	settings.LastRTTDevice = "abc123"
 	if settings.Validate() == nil {
-		t.Fatal("multiline target accepted")
+		t.Fatal("unknown target accepted")
 	}
 }
 
@@ -114,5 +115,35 @@ func TestInvalidFileIsNotOverwritten(t *testing.T) {
 		if got, err := os.ReadFile(path); err != nil || string(got) != data {
 			t.Fatal("configuration changed on read")
 		}
+	}
+}
+
+func TestRetiredRTTProfile(t *testing.T) {
+	settings := Default()
+	settings.LastRTTDevice = "STM32H743ZI"
+	settings.Profiles = []Profile{{
+		Name: "旧板", Mode: "hex", Ending: "raw",
+		Config: transport.Config{Kind: "rtt", ReconnectMS: 100, RTT: transport.RTTConfig{
+			Backend: "segger", Device: settings.LastRTTDevice, Probe: "jlink", Transport: "swd", SpeedKHz: 4000,
+		}},
+		Commands: []Command{{Data: "FF", Mode: "hex", Ending: "raw"}},
+	}}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	data, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil || loaded.LastRTTDevice != "" || !reflect.DeepEqual(loaded.Profiles, settings.Profiles) {
+		t.Fatalf("legacy profile lost: %+v, %v", loaded.Profiles, err)
+	}
+	if loaded.Profiles[0].Config.Validate() == nil {
+		t.Fatal("retired backend is executable")
+	}
+	if err := Save(path, loaded); err != nil {
+		t.Fatal(err)
 	}
 }

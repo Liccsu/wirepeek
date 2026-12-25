@@ -106,7 +106,9 @@ async function mockConnections() {
   const { initUI } = await import('../frontend/ui.js');
   const { initConnections, connectionStatus } = await import('../frontend/connection.js');
   initUI({ settings: { highlights: [], profiles: [] } });
-  initConnections({});
+  initConnections({os: 'windows', arch: 'amd64', bundled: true, rttDevices: [
+    { name: 'GD32F307ZG', kib: 96 }, { name: 'STM32F103C8', kib: 20 },
+  ]});
   await new Promise(setImmediate);
   return { get, sent, configs, connectionStatus, setDevices(value) { devices = value; }, onRelease(fn) { release = fn; } };
 }
@@ -1132,32 +1134,21 @@ test('RTT address mode ignores length, retains manual listeners and restores leg
   await expectBlockedRTT('an explicitly cleared fixed address is not automatic');
 });
 
-test('SEGGER keeps the target in all detection modes and never reuses OpenOCD paths', async () => {
-  const { get, configs } = mock;
-  const { applyConfig } = await import('../frontend/connection.js');
-  for (const search of [{}, { exactAddress: true, searchAddress: '0x20011000' },
-    { searchAddress: '0x20000000', searchSize: 98304 }]) {
-    await rttDraft('openocd');
-    const rtt = { backend: 'segger', probe: 'jlink', device: 'STM32H743ZI', transport: 'swd',
-      speedKhz: 4000, probeSerial: '', channel: 0, ...search };
-    applyConfig({ ...defaultTimes, kind: 'rtt', address: '', rtt });
-    assert.equal(get('seggerFields').disabled, false);
-    for (const id of ['deviceFields', 'usbFields', 'managedFields', 'networkFields']) assert.equal(get(id).disabled, true);
-    assert.equal(get('rttDetection').value, search.exactAddress ? 'address' : search.searchSize ? 'range' : 'auto');
-    assert.deepEqual(await saveAndConnect('rtt'), [['Terminal.SaveSettings', rtt], ['Terminal.Connect', rtt]]);
-    assert.equal(configs.at(-1).address, '');
+test('unknown automatic RTT parts cannot be saved or connected, even after DOM injection', async () => {
+  for (const driver of ['jlink', 'openocd']) {
+    await rttDraft(driver, { device: 'STM32F103C8', searchAddress: '', searchSize: 0 });
+    for (const invalid of ['', 'abc123', 'STM32F103C8\n', 'STM32F103C9']) {
+      mock.get('rttDevice').value = invalid;
+      await expectBlockedRTT('invalid model ' + invalid);
+    }
   }
-  get('seggerDevice').value = '';
-  await expectBlockedRTT('missing chip');
-  get('seggerDevice').value = 'STM32\nH7';
-  await expectBlockedRTT('multiline chip');
 });
 
 test('only a successful local RTT connection remembers the selected model', async () => {
   const { get, configs, connectionStatus } = mock;
   const { prefs } = await import('../frontend/ui.js');
-  await rttDraft('segger', { device: 'STM32H743ZI', searchAddress: '', searchSize: 0, probeSerial: '' });
-  get('rttBackend').selectedOptions = [{ textContent: 'J-Link USB · SEGGER' }];
+  await rttDraft('jlink', { device: 'STM32F103C8', searchAddress: '', searchSize: 0, probeSerial: '' });
+  get('rttBackend').selectedOptions = [{ textContent: 'USB 直连' }];
   const start = configs.length;
   const connect = () => get('connectionForm').events.submit({ preventDefault() {} });
   const state = (state, local) => connectionStatus({ state, error: '', at: new Date().toISOString() },
@@ -1175,7 +1166,7 @@ test('only a successful local RTT connection remembers the selected model', asyn
   state('CONNECTED', true);
   await new Promise(setImmediate);
   assert.equal(configs.length, start + 3);
-  assert.equal(configs.at(-1).lastRTTDevice, 'STM32H743ZI');
+  assert.equal(configs.at(-1).lastRTTDevice, 'STM32F103C8');
   state('DISCONNECTED', true);
 });
 
@@ -1184,10 +1175,12 @@ test('RTT startup errors include a useful next step without replacing the raw di
   await rttDraft('jlink');
   for (const [error, hint] of [
     ['OpenOCD exited: Info : rtt: No control block found', /固件已初始化/],
-    ['Error: No J-Link device found.', /J-Link USB · SEGGER/],
-    ['Error: device not found', /J-Link USB · SEGGER/],
-    ['J-Link Commander: Cannot connect to J-Link.', /关闭 RTT Viewer/],
-    ['J-Link Commander: Cannot connect to target.', /连接芯片失败/],
+    ['Error: No J-Link device found.', /探针序列号/],
+    ['Warn : Failed to open device: LIBUSB_ERROR_NOT_FOUND\nError: No J-Link device found', /LIBUSB_ERROR_NOT_FOUND.*检测 USB/],
+    ['LIBUSB_ERROR_BUSY\nError: No J-Link device found', /占用/],
+    ['LIBUSB_ERROR_ACCESS', /拒绝/],
+    ['LIBUSB_ERROR_NO_DEVICE', /已断开/],
+    ['LIBUSB_ERROR_NOT_SUPPORTED', /不支持/],
     ['Error: Multiple devices found, specify the desired device', /序列号/],
     ['RTT_STARTUP_TIMEOUT after 10s', /接线/],
   ]) {
@@ -2137,4 +2130,36 @@ test('desktop profile follows new remote sessions before the link notice', async
     globalThis.setTimeout = timeout;
     window.mygo.call = original;
   }
+});
+
+test('USB detection works before selecting a chip and failed opens refresh PnP without touching the probe', async () => {
+  const { get, connectionStatus } = mock;
+  const saved = window.mygo.call;
+  const calls = [];
+  try {
+    await rttDraft('jlink');
+    get('rttDetection').value = 'auto';
+    await get('rttDetection').events.change();
+    get('rttDevice').value = '';
+    assert.equal(get('usbCheck').hidden, false);
+    window.mygo.call = async (method, open) => {
+      assert.equal(method, 'Terminal.CheckJLinkUSB');
+      calls.push(open);
+      return { interfaces: [{ id: 'VID_1366&PID_0105&MI_00', service: 'JLink' }],
+        devices: open ? [{ pid: '0105', code: -5 }] : [] };
+    };
+    await get('checkUSB').events.click();
+    assert.match(get('usbDetails').textContent, /LIBUSB_ERROR_NOT_FOUND/);
+    const error = 'Warn : Failed to open device: LIBUSB_ERROR_NOT_FOUND\nError: No J-Link device found';
+    connectionStatus({ state: 'DISCONNECTED', error }, {}, true);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, [true, false]);
+    assert.equal(get('transportError').textContent, error);
+    assert.match(get('usbDetails').textContent, /MI_00/);
+    assert.doesNotMatch(get('usbDetails').textContent, /LIBUSB/);
+    get('probe').value = 'stlink';
+    await get('probe').events.change();
+    assert.equal(get('usbCheck').hidden, true);
+    assert.equal(get('usbReport').hidden, true);
+  } finally { window.mygo.call = saved; }
 });

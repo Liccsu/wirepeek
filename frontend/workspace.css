@@ -142,6 +142,13 @@ fieldset > label, fieldset .pair, .port-field, #port, #baud, #options label { ma
 #rttOptions, #rttOptions > label { margin-bottom: 12px }
 #rttSelector.pair { margin-bottom: 0 }
 #rttHint { margin-bottom: 12px }
+#usbCheck { margin: -6px 0 10px }
+#usbCheck .between { flex-wrap: wrap; margin-inline: -6px }
+#usbCheck button { color: var(--accent); font-size: .8125rem }
+#usbAdvice { color: var(--secondary); margin: 3px 0 6px }
+#usbDetails { font: .75rem/1.55 var(--mono); user-select: text; white-space: pre-wrap }
+#usbGuide summary { margin-top: 6px; font-size: .8125rem }
+#usbGuide p { margin-top: 6px }
 .connect-actions {
   position: sticky;
   bottom: 0;
@@ -237,6 +244,7 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
 #pausedLines { flex: none; margin-left: auto; font-variant-numeric: tabular-nums }
 #resume { flex: none; color: inherit; font-weight: 600 }
 #errorBox summary { color: inherit }
+#errorBrief { white-space: pre-wrap }
 #errorBox i:last-child { margin-left: auto }
 #errorBox pre { margin: 4px 0 6px }
 .reading-surface { position: relative; min-height: 0; flex: 1 }

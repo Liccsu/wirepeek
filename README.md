@@ -174,26 +174,37 @@ go run ./cmd/faultdiff lookup -report group.json -context 30 -- 1 a.json a.elf 3
 
 ## SEGGER RTT
 
-**首次使用 J-Link**　给目标板上电，确认固件已初始化 SEGGER RTT。接好 SWD 和 USB，关闭占用探针的 RTT Viewer 或调试器。在「RTT」里选择「J-Link USB · SEGGER」，输入与 RTT Viewer 一致的目标型号，保留「自动检测」并点击「连接」。接口默认 SWD，速度 4000 kHz，通道 0。本机端口自动分配。首次使用时芯片型号留空，桌面连接成功后记住上次使用的型号。
+**首次连接**　给目标板上电，确保固件已初始化 RTT。接好 USB 探针和 SWD，关闭占用探针的调试会话。选择「RTT → USB 直连」和探针，从列表中选择目标芯片，保留「自动检测」并点击「连接」。默认使用 SWD、4000 kHz、通道 0，本机端口自动分配。首次使用不预选芯片，桌面连接成功后才记住型号。
 
-**Viewer 正常，OpenOCD 却报 No J-Link device found**　两者在 Windows 上使用的 [USB 驱动可能不同](https://kb.segger.com/OpenOCD)。优先使用「J-Link USB · SEGGER」保留现有驱动。旧的 USB 直连方案仍使用 OpenOCD，如需改用 SEGGER 请切换连接方式并另存方案。
-
-WirePeek 会在启动时检测已安装的 [J-Link Commander](https://kb.segger.com/J-Link_Commander)，找到后默认使用它。支持 Windows 的 SEGGER 安装目录（含带版本号的子目录）、Linux 的 `/opt/SEGGER`、macOS 的 `/Applications/SEGGER` 及 `PATH`。若未检测到，请安装 SEGGER J-Link Software Pack，或将环境变量 `WIREPEEK_JLINK` 设为本机 Commander 程序的绝对路径（Windows 为 `JLink.exe`，其他系统通常为 `JLinkExe`），再重启 WirePeek。软件包由 SEGGER 提供，WirePeek 不附带该程序。
-
-**已经开着 J-Link 调试会话**　如果调试器提供 [RTT Telnet 服务](https://kb.segger.com/J-Link_RTT_TELNET_Channel)，选「已有 RTT TCP 服务」并点击「连接」。预填的 `127.0.0.1:19021` 是 J-Link 的默认地址。使用其他服务时填入实际地址。此模式由外部服务管理探针、芯片和通道。
+Windows x64 随包提供 OpenOCD 和 libusb。直连无需安装其他 RTT 软件，也无需提供其路径。自动检测只接受内置型号，界面和连接后端都会核对。芯片没有列出时请使用固件提供的地址或实际 RAM 范围。旧版停用的方案保留原参数和收藏命令，载入后请核对并另存 USB 直连方案。
 
 | RTT 控制块 | 使用方法 |
 | --- | --- |
-| 自动检测 | SEGGER 模式使用本机 J-Link 软件的芯片数据库，可直接输入型号。OpenOCD 按所选型号从 `0x20000000` 起搜索片上 SRAM，预设包括 [GD32F307ZG](https://www.gd32mcu.com/data/documents/datasheet/GD32F307xx%20Datasheet%20Rev3.0.pdf)、[STM32F103C8 / CB](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf) 和 [STM32F103VE / ZE](https://www.st.com/resource/en/datasheet/stm32f103ve.pdf)。 |
+| 自动检测 | OpenOCD 按所选型号从 `0x20000000` 起搜索片上 SRAM，预设包括 [GD32F307ZG](https://www.gd32mcu.com/data/documents/datasheet/GD32F307xx%20Datasheet%20Rev3.0.pdf)、[STM32F103C8 / CB](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf) 和 [STM32F103VE / ZE](https://www.st.com/resource/en/datasheet/stm32f103ve.pdf)。 |
 | 指定地址 | 已从固件的 map 文件查到 `_SEGGER_RTT` 时，只填该符号的地址。 |
 | 搜索范围 | 芯片不在列表中或控制块位于另一段内存时，按链接脚本填写 RAM 起始地址和字节数。 |
 
-「探针与端口选项」可以指定序列号、RTT 通道和固定的本机监听地址。SEGGER 模式在所有检测方式下均需目标型号。通道 0 自动检测时无需发送配置字符串。手动地址、范围和非零通道需要本机 J-Link 软件支持对应的 RTT Telnet 配置命令。
+「探针与端口选项」可以指定序列号、RTT 通道和固定的本机监听地址。
 
-- **OpenOCD**　支持 Cortex-M，探针可选 J-Link、ST-Link 或 CMSIS-DAP / DAPLink，接口可选 SWD 或 JTAG。需要 OpenOCD 可用的 USB 驱动。Windows amd64 随附 [xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6)，首次使用提取到用户缓存目录。程序依次查找 `WIREPEEK_OPENOCD`、内置副本、程序同目录和 `PATH`。
-- **外部 OpenOCD 配置**　指定程序及探针、目标芯片的 `.cfg` 文件。两种托管方式均只使用回环地址，启动等待上限 10 秒。如果找不到控制块，检查固件是否已运行到 RTT 初始化以及所选 RAM 范围是否正确。
+- **USB 直连**　支持 Cortex-M，探针可选 J-Link、ST-Link 或 CMSIS-DAP / DAPLink，接口可选 SWD 或 JTAG。Windows x64 随附 [xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6)，首次使用提取到用户缓存目录。程序依次查找 `WIREPEEK_OPENOCD`、内置副本、程序同目录和 `PATH`。其他平台需提供 OpenOCD。
+- **外部 OpenOCD 配置**　指定程序及探针、芯片的 `.cfg` 文件。两种托管方式均只使用回环地址，启动等待上限 10 秒。
+- **已有 RTT TCP 服务**　直接连接已有服务，默认地址为 `127.0.0.1:19021`。服务端负责探针、芯片和通道配置。
 
-`CONNECTED` 表示数据链路已建立。J-Link Commander 的 RTT 端口连通后，仍需确认固件已初始化控制块并向所选通道输出。托管进程的诊断单独显示。`Target halted` 保留当前窗口，明确的复位诊断结束旧窗口。纯 TCP 字节流不提供探针状态。
+### Windows 上的 J-Link USB 检测
+
+在「USB 直连 → J-Link」下点击「检测 USB」，无需选择芯片。WirePeek 读取 Windows 当前的设备和驱动服务，用随包的 libusb 试开 VID 为 `1366` 且 PID 在内置 J-Link 列表中的候选设备并立即关闭。检测不会连接芯片、复位目标、占用调试接口或更换驱动。连接失败时可展开查看原始日志。USB 打开失败时会自动刷新系统驱动信息。
+
+| 检测结果 | 下一步 |
+| --- | --- |
+| Windows 未枚举到设备 | 检查 USB 数据线、接口和探针供电，重新插拔后再检测。 |
+| `Failed to open device: LIBUSB_ERROR_NOT_FOUND`，随后 `No J-Link device found` | USB 打开失败，尚未进入芯片连接。查看调试候选接口绑定的驱动。 |
+| `LIBUSB_ERROR_ACCESS` 或 `LIBUSB_ERROR_BUSY` | 检查设备权限，退出占用探针的其他调试会话后重试。 |
+| libusb 打开成功 | 点击「连接」继续验证探针、目标和 RTT。若指定过探针序列号，检查是否一致。 |
+| 找不到控制块 | 检查固件是否已执行 RTT 初始化，核对芯片型号、控制块地址或搜索范围。 |
+
+Windows 系统能枚举设备时，[专用驱动仍可能与 OpenOCD 不兼容](https://kb.segger.com/OpenOCD)。只接入一支探针，在设备管理器的「属性 → 详细信息 → 硬件 ID」核对 VID、PID 和接口编号 MI。标记为调试候选的接口只匹配 USB 类和子类。**不要替换整个复合设备、串口或存储接口的驱动。** 已绑定 WinUSB 时先排查占用和接口匹配。若确认调试接口需要 WinUSB，请先记录原驱动和恢复方式。更换可能影响其他调试软件。确认可以接受后可用 [Zadig](https://zadig.akeo.ie/) 为该接口选择 WinUSB，再重新插拔并检测。无法确认接口时保留现状。
+
+`CONNECTED` 表示数据链路已建立。托管进程的诊断单独显示。`Target halted` 保留当前窗口，明确的复位诊断结束旧窗口。纯 TCP 字节流不提供探针状态。
 
 ## 故障快照
 
