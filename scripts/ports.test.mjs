@@ -1132,12 +1132,62 @@ test('RTT address mode ignores length, retains manual listeners and restores leg
   await expectBlockedRTT('an explicitly cleared fixed address is not automatic');
 });
 
+test('SEGGER keeps the target in all detection modes and never reuses OpenOCD paths', async () => {
+  const { get, configs } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  for (const search of [{}, { exactAddress: true, searchAddress: '0x20011000' },
+    { searchAddress: '0x20000000', searchSize: 98304 }]) {
+    await rttDraft('openocd');
+    const rtt = { backend: 'segger', probe: 'jlink', device: 'STM32H743ZI', transport: 'swd',
+      speedKhz: 4000, probeSerial: '', channel: 0, ...search };
+    applyConfig({ ...defaultTimes, kind: 'rtt', address: '', rtt });
+    assert.equal(get('seggerFields').disabled, false);
+    for (const id of ['deviceFields', 'usbFields', 'managedFields', 'networkFields']) assert.equal(get(id).disabled, true);
+    assert.equal(get('rttDetection').value, search.exactAddress ? 'address' : search.searchSize ? 'range' : 'auto');
+    assert.deepEqual(await saveAndConnect('rtt'), [['Terminal.SaveSettings', rtt], ['Terminal.Connect', rtt]]);
+    assert.equal(configs.at(-1).address, '');
+  }
+  get('seggerDevice').value = '';
+  await expectBlockedRTT('missing chip');
+  get('seggerDevice').value = 'STM32\nH7';
+  await expectBlockedRTT('multiline chip');
+});
+
+test('only a successful local RTT connection remembers the selected model', async () => {
+  const { get, configs, connectionStatus } = mock;
+  const { prefs } = await import('../frontend/ui.js');
+  await rttDraft('segger', { device: 'STM32H743ZI', searchAddress: '', searchSize: 0, probeSerial: '' });
+  get('rttBackend').selectedOptions = [{ textContent: 'J-Link USB · SEGGER' }];
+  const start = configs.length;
+  const connect = () => get('connectionForm').events.submit({ preventDefault() {} });
+  const state = (state, local) => connectionStatus({ state, error: '', at: new Date().toISOString() },
+    {}, true, 11, 12, false, undefined, local);
+  await connect();
+  state('CONNECTING', true);
+  state('DISCONNECTED', true);
+  state('CONNECTED', false);
+  state('DISCONNECTED', false);
+  await new Promise(setImmediate);
+  assert.equal(configs.length, start + 1);
+  assert.equal(prefs.lastRTTDevice, undefined);
+  await connect();
+  state('CONNECTED', true);
+  state('CONNECTED', true);
+  await new Promise(setImmediate);
+  assert.equal(configs.length, start + 3);
+  assert.equal(configs.at(-1).lastRTTDevice, 'STM32H743ZI');
+  state('DISCONNECTED', true);
+});
+
 test('RTT startup errors include a useful next step without replacing the raw diagnostic', async () => {
   const { get, connectionStatus } = mock;
   await rttDraft('jlink');
   for (const [error, hint] of [
     ['OpenOCD exited: Info : rtt: No control block found', /固件已初始化/],
-    ['Error: No J-Link device found.', /USB/],
+    ['Error: No J-Link device found.', /J-Link USB · SEGGER/],
+    ['Error: device not found', /J-Link USB · SEGGER/],
+    ['J-Link Commander: Cannot connect to J-Link.', /关闭 RTT Viewer/],
+    ['J-Link Commander: Cannot connect to target.', /连接芯片失败/],
     ['Error: Multiple devices found, specify the desired device', /序列号/],
     ['RTT_STARTUP_TIMEOUT after 10s', /接线/],
   ]) {

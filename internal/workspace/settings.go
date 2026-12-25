@@ -36,14 +36,15 @@ type Profile struct {
 }
 
 type Settings struct {
-	UpdateMode string        `json:"updateMode,omitempty"` // empty is offline, including older workspaces
-	Theme      string        `json:"theme"`
-	FontSize   int           `json:"fontSize"`
-	Timestamps bool          `json:"timestamps"`
-	Wrap       bool          `json:"wrap"`
-	Profiles   []Profile     `json:"profiles"`
-	Rules      []stream.Rule `json:"rules"`
-	Highlights []string      `json:"highlights"`
+	LastRTTDevice string        `json:"lastRTTDevice,omitempty"`
+	UpdateMode    string        `json:"updateMode,omitempty"` // empty is offline, including older workspaces
+	Theme         string        `json:"theme"`
+	FontSize      int           `json:"fontSize"`
+	Timestamps    bool          `json:"timestamps"`
+	Wrap          bool          `json:"wrap"`
+	Profiles      []Profile     `json:"profiles"`
+	Rules         []stream.Rule `json:"rules"`
+	Highlights    []string      `json:"highlights"`
 
 	// Zero means fit the default to the current display. Older workspaces
 	// have no panel widths and retain that behavior.
@@ -69,6 +70,9 @@ func (s Settings) Patterns() []string {
 }
 
 func (s Settings) Validate() error {
+	if s.LastRTTDevice != "" && !transport.ValidJLinkDevice(s.LastRTTDevice) {
+		return fmt.Errorf("无效的 RTT 芯片型号")
+	}
 	if s.UpdateMode != "" && s.UpdateMode != "check" && s.UpdateMode != "auto" {
 		return fmt.Errorf("无效的更新方式")
 	}

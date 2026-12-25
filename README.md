@@ -174,22 +174,26 @@ go run ./cmd/faultdiff lookup -report group.json -context 30 -- 1 a.json a.elf 3
 
 ## SEGGER RTT
 
-**使用 J-Link 连接 GD32F307ZG**　给目标板上电，确认固件已经初始化 SEGGER RTT。接好 SWD 和 USB，关闭占用探针的 RTT Viewer 或调试器。切到「RTT」，直接点「连接」。默认使用 J-Link、SWD、4000 kHz、通道 0。WirePeek 自动分配本机端口，在芯片的 96 KiB SRAM 内查找控制块。
+**首次使用 J-Link**　给目标板上电，确认固件已初始化 SEGGER RTT。接好 SWD 和 USB，关闭占用探针的 RTT Viewer 或调试器。在「RTT」里选择「J-Link USB · SEGGER」，输入与 RTT Viewer 一致的目标型号，保留「自动检测」并点击「连接」。接口默认 SWD，速度 4000 kHz，通道 0。本机端口自动分配。首次使用时芯片型号留空，桌面连接成功后记住上次使用的型号。
 
-**已经开着 J-Link 调试会话**　如果调试器提供 [RTT Telnet 服务](https://kb.segger.com/J-Link_RTT_Telnet_Protocol)，选「已有 RTT TCP 服务」并点击「连接」。预填的 `127.0.0.1:19021` 是 J-Link 的默认地址。使用其他服务时填入实际地址。此模式由外部服务管理探针、芯片和通道。
+**Viewer 正常，OpenOCD 却报 No J-Link device found**　两者在 Windows 上使用的 [USB 驱动可能不同](https://kb.segger.com/OpenOCD)。优先使用「J-Link USB · SEGGER」保留现有驱动。旧的 USB 直连方案仍使用 OpenOCD，如需改用 SEGGER 请切换连接方式并另存方案。
+
+WirePeek 会在启动时检测已安装的 [J-Link Commander](https://kb.segger.com/J-Link_Commander)，找到后默认使用它。支持 Windows 的 SEGGER 安装目录（含带版本号的子目录）、Linux 的 `/opt/SEGGER`、macOS 的 `/Applications/SEGGER` 及 `PATH`。若未检测到，请安装 SEGGER J-Link Software Pack，或将环境变量 `WIREPEEK_JLINK` 设为本机 Commander 程序的绝对路径（Windows 为 `JLink.exe`，其他系统通常为 `JLinkExe`），再重启 WirePeek。软件包由 SEGGER 提供，WirePeek 不附带该程序。
+
+**已经开着 J-Link 调试会话**　如果调试器提供 [RTT Telnet 服务](https://kb.segger.com/J-Link_RTT_TELNET_Channel)，选「已有 RTT TCP 服务」并点击「连接」。预填的 `127.0.0.1:19021` 是 J-Link 的默认地址。使用其他服务时填入实际地址。此模式由外部服务管理探针、芯片和通道。
 
 | RTT 控制块 | 使用方法 |
 | --- | --- |
-| 自动检测 | 确认目标芯片。按所选型号从 `0x20000000` 起搜索片上 SRAM。支持 [GD32F307ZG](https://www.gd32mcu.com/data/documents/datasheet/GD32F307xx%20Datasheet%20Rev3.0.pdf)、[STM32F103C8 / CB](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf) 和 [STM32F103VE / ZE](https://www.st.com/resource/en/datasheet/stm32f103ve.pdf)。芯片型号由你选择。 |
+| 自动检测 | SEGGER 模式使用本机 J-Link 软件的芯片数据库，可直接输入型号。OpenOCD 按所选型号从 `0x20000000` 起搜索片上 SRAM，预设包括 [GD32F307ZG](https://www.gd32mcu.com/data/documents/datasheet/GD32F307xx%20Datasheet%20Rev3.0.pdf)、[STM32F103C8 / CB](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf) 和 [STM32F103VE / ZE](https://www.st.com/resource/en/datasheet/stm32f103ve.pdf)。 |
 | 指定地址 | 已从固件的 map 文件查到 `_SEGGER_RTT` 时，只填该符号的地址。 |
 | 搜索范围 | 芯片不在列表中或控制块位于另一段内存时，按链接脚本填写 RAM 起始地址和字节数。 |
 
-「探针与端口选项」可以指定序列号、RTT 通道和固定的本机监听地址。原有方案保留已填的地址、搜索范围和通道。调整后可点「保存方案」供下次使用。
+「探针与端口选项」可以指定序列号、RTT 通道和固定的本机监听地址。SEGGER 模式在所有检测方式下均需目标型号。通道 0 自动检测时无需发送配置字符串。手动地址、范围和非零通道需要本机 J-Link 软件支持对应的 RTT Telnet 配置命令。
 
-- **USB 直连**　支持 Cortex-M，探针可选 J-Link、ST-Link 或 CMSIS-DAP / DAPLink，接口可选 SWD 或 JTAG。需要 OpenOCD 可用的 USB 驱动。Windows amd64 随附 [xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6)，首次使用提取到用户缓存目录。程序依次查找 `WIREPEEK_OPENOCD`、内置副本、程序同目录和 `PATH`。
+- **OpenOCD**　支持 Cortex-M，探针可选 J-Link、ST-Link 或 CMSIS-DAP / DAPLink，接口可选 SWD 或 JTAG。需要 OpenOCD 可用的 USB 驱动。Windows amd64 随附 [xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6)，首次使用提取到用户缓存目录。程序依次查找 `WIREPEEK_OPENOCD`、内置副本、程序同目录和 `PATH`。
 - **外部 OpenOCD 配置**　指定程序及探针、目标芯片的 `.cfg` 文件。两种托管方式均只使用回环地址，启动等待上限 10 秒。如果找不到控制块，检查固件是否已运行到 RTT 初始化以及所选 RAM 范围是否正确。
 
-`CONNECTED` 表示 RTT 数据链路可用。托管进程的诊断单独显示。`Target halted` 保留当前窗口，明确的复位诊断结束旧窗口。纯 TCP 字节流不提供探针状态。
+`CONNECTED` 表示数据链路已建立。J-Link Commander 的 RTT 端口连通后，仍需确认固件已初始化控制块并向所选通道输出。托管进程的诊断单独显示。`Target halted` 保留当前窗口，明确的复位诊断结束旧窗口。纯 TCP 字节流不提供探针状态。
 
 ## 故障快照
 

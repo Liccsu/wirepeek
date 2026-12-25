@@ -29,6 +29,7 @@ let rangeEdited = false;
 let addressKey = '',
   customBaud,
   bundled = false,
+  commander = false,
   busy = false,
   submitting = false;
 // A poll may use the form only if no local open overlaps its replies.
@@ -168,7 +169,9 @@ function rttFields() {
   const rtt = kind() === 'rtt', socket = backend() === 'socket';
   const managed = rtt && !socket;
   const mode = $('rttDetection').value;
-  group('deviceFields', managed && mode === 'auto');
+  const segger = backend() === 'segger';
+  group('deviceFields', managed && !segger && mode === 'auto');
+  group('seggerFields', managed && segger);
   group('searchFields', managed && mode !== 'auto');
   group('sizeFields', managed && mode === 'range');
   text('searchLabel', mode === 'address' ? '控制块地址' : '搜索起始地址');
@@ -177,9 +180,13 @@ function rttFields() {
   const driver = bundled ? '内置 OpenOCD' : '系统 OpenOCD';
   text('rttHint', socket
     ? '可复用正在运行的 J-Link 调试会话，默认使用本机 19021 端口。'
+    : segger && !commander ? '未检测到 J-Link Commander。请安装 SEGGER J-Link 软件包，或选择已有 RTT TCP 服务。'
     : mode === 'address' ? '填写固件中 _SEGGER_RTT 的实际地址。'
     : mode === 'range' ? '从起始地址查找控制块，长度请勿超出芯片的 RAM。'
-    : backend() === 'jlink' ? `${driver} 会搜索所选芯片的 SRAM。请先关闭占用探针的调试工具。`
+    : segger ? '使用本机 J-Link Commander 自动查找控制块。请先关闭占用探针的 RTT Viewer。'
+    : backend() === 'jlink' && $('probe').value === 'jlink' && commander
+      ? '已检测到官方工具。使用 SEGGER 驱动时，请将连接方式切换为「J-Link USB · SEGGER」。'
+    : backend() === 'jlink' ? `${driver} 会搜索所选芯片的 SRAM。其他芯片可选择「搜索范围」。`
     : '请确认所选芯片与目标配置一致，在芯片的 SRAM 中自动查找控制块。');
 }
 
@@ -198,8 +205,8 @@ function fields() {
   group('usbFields', rtt && direct);
   $('rttSelector').classList.toggle('pair', direct);
   group('rttFields', rtt);
-  group('builtinFields', rtt && direct);
-  group('managedFields', rtt && !direct && !socket);
+  group('builtinFields', rtt && (direct || backend() === 'segger'));
+  group('managedFields', rtt && backend() === 'openocd');
   group('probeFields', rtt && !socket);
   $('signals').hidden = !serial;
   if (addressKey) addresses.set(addressKey, $('address').value.trim());
@@ -254,8 +261,10 @@ function config(live = current.state === 'CONNECTED') {
   c.rtt = { backend: backend() };
   if (backend() === 'socket') return c;
   const mode = $('rttDetection').value;
-  if (mode === 'auto') c.rtt.device = $('rttDevice').value;
-  else {
+  const segger = backend() === 'segger';
+  if (segger) c.rtt.device = $('seggerDevice').value.trim();
+  else if (mode === 'auto') c.rtt.device = $('rttDevice').value;
+  if (mode !== 'auto') {
     c.rtt.searchAddress = $('searchAddress').value.trim();
     if (mode === 'address') c.rtt.exactAddress = true;
     else c.rtt.searchSize = rttNumbers.searchSize.read();
@@ -264,9 +273,9 @@ function config(live = current.state === 'CONNECTED') {
     channel: rttNumbers.channel.read(),
     probeSerial: $('probeSerial').value.trim(),
   });
-  if (backend() === 'jlink') {
+  if (backend() === 'jlink' || segger) {
     Object.assign(c.rtt, {
-      probe: $('probe').value,
+      probe: segger ? 'jlink' : $('probe').value,
       transport: $('rttTransport').value,
       speedKhz: rttNumbers.speedKhz.read(),
     });
@@ -284,7 +293,7 @@ function describe(c) {
   const endpoint = c.kind === 'serial'
     ? `${c.port} · ${c.baud} ${c.dataBits}${c.parity[0].toUpperCase()}${c.stopBits}`
     : c.kind === 'rtt' && c.rtt.backend !== 'socket'
-      ? ['RTT', c.rtt.probe || 'OpenOCD', c.rtt.device || c.rtt.searchAddress, c.address].filter(Boolean).join(' · ')
+      ? ['RTT', c.rtt.backend === 'segger' ? 'SEGGER' : c.rtt.probe || 'OpenOCD', c.rtt.device, c.rtt.searchAddress, c.address].filter(Boolean).join(' · ')
       : `${names[c.kind]} · ${c.address}`;
   return [endpoint, c.serialBinding && '已绑定身份', c.receiveEncoding && c.receiveEncoding !== 'utf-8' && c.receiveEncoding.toUpperCase(), c.timedCapture && '按时长捕获'].filter(Boolean).join(' · ');
 }
@@ -307,9 +316,9 @@ export function applyConfig(c) {
     if (r.backend !== 'socket') {
       if (c.address) fixedListeners.add(r.backend);
       else fixedListeners.delete(r.backend);
-      $('rttDetection').value = r.device ? 'auto' : r.exactAddress ? 'address' : 'range';
-      if (r.device) $('rttDevice').value = r.device;
-      else rangeEdited = true;
+      $('rttDetection').value = r.exactAddress ? 'address' : r.searchAddress || !r.device ? 'range' : 'auto';
+      if (r.device && r.backend !== 'segger') $('rttDevice').value = r.device;
+      if (r.searchAddress) rangeEdited = true;
       $('rttOptions').open = !!(c.address || r.probeSerial || r.channel);
     }
   }
@@ -332,7 +341,7 @@ export function applyConfig(c) {
       const r = c.rtt;
       for (const id of rttInputs(r.backend)) {
         resetConnectionInput.get(id)?.();
-        const value = r[id === 'openocd' ? 'executable' : id] ?? '';
+        const value = r[id === 'openocd' ? 'executable' : id === 'seggerDevice' ? 'device' : id] ?? '';
         if (rttNumbers[id]) rttNumbers[id].load(value);
         else if (lineBreak.test(value)) rejectLine(id);
         else {
@@ -340,9 +349,10 @@ export function applyConfig(c) {
           if (id === 'probeSerial') $(id).setCustomValidity('');
         }
       }
-      if (r.backend === 'jlink') {
-        $('probe').value = r.probe;
+      if (r.backend === 'jlink' || r.backend === 'segger') {
+        if (r.backend === 'jlink') $('probe').value = r.probe;
         $('rttTransport').value = r.transport;
+        rttFields();
       }
     }
   }
@@ -420,7 +430,8 @@ function linkSummary(s) {
     fields.push(['后端', $('rttBackend').selectedOptions[0].textContent]);
     if (c.rtt.backend !== 'socket') {
       fields.push(['探针', c.rtt.probe || c.rtt.interface], ['通道', c.rtt.channel]);
-      fields.push(['控制块', c.rtt.device ? `${c.rtt.device} · 自动检测` : c.rtt.searchAddress]);
+      if (c.rtt.device) fields.push(['目标芯片', c.rtt.device]);
+      fields.push(['控制块', c.rtt.searchAddress || '自动检测']);
     }
   } else {
     if (s.peer && s.peer !== s.endpoint) fields.push(['对端', s.peer]);
@@ -471,7 +482,7 @@ export function clearDisconnectTarget() {
   disconnectTarget = undefined;
   $('disconnect').disabled = true;
 }
-export function connectionStatus(s, recording, changed, connectionId, sessionId, liveReconnect, revision = reconnectRevision) {
+export function connectionStatus(s, recording, changed, connectionId, sessionId, liveReconnect, revision = reconnectRevision, localSession = false) {
   const retry = !!s.retryAt,
     active = s.state !== 'DISCONNECTED' || retry;
   const importing = s.state === 'IMPORTING';
@@ -489,6 +500,13 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
     if (live) {
       connectedAt = Date.parse(s.at);
       linkSummary(s);
+      // A successful Connect request only starts the worker. Remember the
+      // part after the corresponding local session actually connects.
+      if (localSession && formRevision?.submitted && formRevision.device) {
+        const device = formRevision.device;
+        delete formRevision.device;
+        if (prefs.lastRTTDevice !== device) save({ lastRTTDevice: device }).catch(report);
+      }
     }
   }
   if (live) {
@@ -600,11 +618,21 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
 }
 
 function rttError(error) {
+  if (/J-Link Commander/i.test(error)) {
+    if (/未找到 J-Link Commander/.test(error)) return '未检测到 J-Link Commander。请安装 SEGGER J-Link 软件包或复用已有调试会话。';
+    if (/unknown device|device (?:.* )?not (found|supported)/i.test(error)) return 'J-Link 无法识别目标型号。请使用与 RTT Viewer 一致的型号。';
+    if (/cannot connect to (the )?target|could not connect to target/i.test(error)) return '已找到 J-Link，连接芯片失败。请核对型号、供电、接线和速度。';
+    if (/cannot connect|no J-Link|failed to connect|USB.*FAILED/i.test(error)) return 'J-Link 无法打开探针。请关闭 RTT Viewer，检查 USB 和探针序列号。';
+    if (/RTT_STARTUP_TIMEOUT/.test(error)) return 'J-Link Commander 未就绪。请核对芯片型号，查看详情中的连接日志。';
+  }
+  if (/no J-Link device|J-Link device not found/i.test(error) ||
+      (backend() === 'jlink' && $('probe').value === 'jlink' && /device not found|failed to open device|LIBUSB_ERROR/i.test(error)))
+    return 'OpenOCD 未找到 J-Link。若官方 Viewer 可用，请关闭它，改选「J-Link USB · SEGGER」。';
   if (/no control block found|control block not available/i.test(error))
     return '未找到 RTT 控制块。请确认固件已初始化 RTT，核对芯片型号或改用指定地址。';
   if (/multiple devices found/i.test(error))
     return '检测到多个探针。请在「探针与端口选项」中填写探针序列号。';
-  if (/no J-Link device|J-Link.*(not found|failed)|failed to open device|unable to open.*(probe|J-Link)|LIBUSB_ERROR|unable to find.*CMSIS-DAP/i.test(error))
+  if (/J-Link.*(not found|failed)|failed to open device|unable to open.*(probe|J-Link)|LIBUSB_ERROR|unable to find.*CMSIS-DAP/i.test(error))
     return '无法打开探针。请检查 USB、驱动和探针序列号，关闭占用探针的调试工具。';
   if (/openocd.*(not found|no such file|cannot find)/i.test(error))
     return '未找到 OpenOCD。请安装并加入 PATH，或选择已有 RTT 服务。';
@@ -621,12 +649,14 @@ function singleEndpoint(value) {
 }
 const rttNumbers = {};
 const rttLabels = {
+  seggerDevice: '目标芯片型号',
   probeSerial: '探针序列号', searchAddress: '搜索起始地址', searchSize: '搜索长度', channel: 'RTT 通道',
   speedKhz: '探针速度', openocd: 'OpenOCD 程序', interface: '探针配置', target: '芯片配置',
 };
 function rttInputs(driver) {
   if (driver === 'socket') return [];
-  const specific = driver === 'jlink' ? ['speedKhz'] : ['openocd', 'interface', 'target'];
+  const specific = driver === 'segger' ? ['speedKhz', 'seggerDevice']
+    : driver === 'jlink' ? ['speedKhz'] : ['openocd', 'interface', 'target'];
   const mode = $('rttDetection').value;
   const search = mode === 'auto' ? [] : mode === 'address' ? ['searchAddress'] : ['searchAddress', 'searchSize'];
   return ['probeSerial', ...search, 'channel', ...specific];
@@ -671,8 +701,8 @@ function validEndpoint() {
     return false;
   }
   if (kind() !== 'rtt') return true;
-  if (backend() !== 'socket' && $('rttDetection').value === 'auto' && !$('rttDevice').value) {
-    report('请选择目标芯片，或手动指定控制块地址和搜索范围。');
+  if (backend() !== 'socket' && backend() !== 'segger' && $('rttDetection').value === 'auto' && !$('rttDevice').value) {
+    report('请选择目标芯片，或切换到「指定地址」或「搜索范围」。');
     return false;
   }
   for (const id of rttInputs(backend())) {
@@ -785,6 +815,7 @@ export function initConnections(startup) {
     if (!rttNumbers[id]) guardConnectionInput(id);
   }
   bundled = startup.bundled;
+  commander = !!startup.commander;
   on('timedCapture', 'change', captureHint);
   captureHint();
   document.addEventListener('settingschange', profiles);
@@ -794,8 +825,15 @@ export function initConnections(startup) {
       resetSendOptions();
   });
   const devices = startup.rttDevices || [];
-  for (const { name, kib } of devices)
+  for (const { name, kib } of devices) {
     $('rttDevice').add(new Option(`${name} · ${kib} KiB`, name));
+    $('seggerDevices').append(new Option(name, name));
+  }
+  if (commander) $('rttBackend').value = 'segger';
+  if (prefs.lastRTTDevice) {
+    $('seggerDevice').value = prefs.lastRTTDevice;
+    if (devices.some(d => d.name === prefs.lastRTTDevice)) $('rttDevice').value = prefs.lastRTTDevice;
+  }
   for (const el of document.querySelectorAll('[data-kind]')) {
     el.onclick = () => {
       const next = el.dataset.kind === 'tcp-client' ? $('tcpMode').value : el.dataset.kind;
@@ -810,10 +848,12 @@ export function initConnections(startup) {
   });
   on('kind', 'change', fields);
   on('rttBackend', 'change', fields);
+  on('probe', 'change', rttFields);
   on('rttDetection', 'change', () => {
     // Seed a new range from the chosen model, never overwrite an edited or saved draft.
     if (!rangeEdited && $('rttDetection').value === 'range') {
-      const device = devices.find(d => d.name === $('rttDevice').value);
+      const name = backend() === 'segger' ? $('seggerDevice').value.trim() : $('rttDevice').value;
+      const device = devices.find(d => d.name === name);
       if (device) rttNumbers.searchSize.load(device.kib * 1024);
     }
     rttFields();
@@ -914,6 +954,7 @@ export function initConnections(startup) {
       if (canResume()) await call('ResumeSerial', request, current.at);
       else await call('Connect', request);
       revision.submitted = true;
+      if (request.rtt?.device) revision.device = request.rtt.device;
       document.dispatchEvent(new Event('connected-request'));
     } finally {
       formRevision = revision;
@@ -1027,8 +1068,8 @@ export function emptyState() {
     {
       serial: '选择串口和波特率，或将日志文件拖到这里。',
       rtt: backend() === 'socket' ? '请先启动 RTT 服务，再点击连接。'
-        : backend() === 'jlink' && $('rttDetection').value === 'auto'
-          ? '接好 USB 探针，确认芯片型号后点击连接。'
+        : backend() === 'segger' || (backend() === 'jlink' && $('rttDetection').value === 'auto')
+          ? '接好 USB 探针，首次连接请选择或输入目标芯片型号。'
           : '确认固件已初始化 RTT，核对左侧参数后点击连接。',
       'tcp-client': '输入远端地址，或将日志文件拖到这里。',
       'tcp-server': '输入监听地址，等待客户端接入。',

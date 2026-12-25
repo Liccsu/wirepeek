@@ -53,6 +53,9 @@ func TestSplitProbeDiagnostics(t *testing.T) {
 // The test executable acts as an OpenOCD process, including its raw socket and
 // diagnostic stream. This verifies lifecycle handling without a physical probe.
 func TestMain(m *testing.M) {
+	if mode := os.Getenv("WIREPEEK_COMMANDER_HELPER"); mode != "" {
+		os.Exit(runFakeCommander(mode))
+	}
 	if os.Getenv("WIREPEEK_RTT_HELPER") == "1" {
 		match := regexp.MustCompile(`rtt server start ([0-9]+) ([0-9]+)`).FindStringSubmatch(strings.Join(os.Args, " "))
 		if len(match) != 3 {

@@ -19,6 +19,8 @@ import (
 )
 
 const (
+	// RTTBackendSEGGER uses the installed J-Link Commander and its USB driver.
+	RTTBackendSEGGER = "segger"
 	// RTTBackendJLink runs the bundled OpenOCD with a generated config, so the
 	// user never installs OpenOCD or writes interface/target .cfg files.
 	RTTBackendJLink = "jlink"
@@ -31,7 +33,7 @@ const (
 type RTTConfig struct {
 	Backend string `json:"backend"`
 
-	// Bundled backend: these replace interface/target .cfg files.
+	// Direct USB backends.
 	Probe     string `json:"probe"`
 	Transport string `json:"transport"`
 	SpeedKHz  int    `json:"speedKhz"`
@@ -41,17 +43,16 @@ type RTTConfig struct {
 	Interface  string `json:"interface"`
 	Target     string `json:"target"`
 
-	// Shared by both process backends.
+	// Shared by the process backends.
 	ProbeSerial   string `json:"probeSerial"`
-	Device        string `json:"device,omitempty"` // Search this device's SRAM.
+	Device        string `json:"device,omitempty"` // SEGGER target or OpenOCD RAM preset.
 	ExactAddress  bool   `json:"exactAddress,omitempty"`
 	SearchAddress string `json:"searchAddress"`
 	SearchSize    int    `json:"searchSize"`
 	Channel       int    `json:"channel"`
 }
 
-// RTTDevice describes a single contiguous SRAM bank. Keep this list ordered:
-// the first model is the desktop default. Never guess RAM for unknown devices.
+// RTTDevice describes an OpenOCD SRAM preset. No model is implicitly selected.
 type RTTDevice struct {
 	Name string `json:"name"`
 	KiB  int    `json:"kib"`
@@ -69,6 +70,14 @@ const rttID = "SEGGER RTT"
 
 // An old profile has neither device nor exactAddress and keeps its explicit range.
 func (r RTTConfig) searchRange() (string, int, error) {
+	if r.Backend == RTTBackendSEGGER {
+		// Commander needs the device even for a manual address. Its own
+		// device database handles detection without an OpenOCD RAM preset.
+		if r.SearchAddress == "" && !r.ExactAddress && r.SearchSize == 0 {
+			return "", 0, nil
+		}
+		r.Device = ""
+	}
 	if r.Device != "" {
 		if r.ExactAddress || r.SearchAddress != "" || r.SearchSize != 0 {
 			return "", 0, fmt.Errorf("RTT device detection cannot be combined with a manual address or size")
@@ -112,9 +121,9 @@ func (r RTTConfig) validate(host string) error {
 	switch r.Backend {
 	case RTTBackendSocket:
 		return nil
-	case RTTBackendJLink:
+	case RTTBackendJLink, RTTBackendSEGGER:
 		if host != "127.0.0.1" {
-			return fmt.Errorf("bundled RTT backend listens on 127.0.0.1")
+			return fmt.Errorf("USB RTT backend listens on 127.0.0.1")
 		}
 		if _, ok := probeDrivers[r.Probe]; !ok {
 			return fmt.Errorf("probe must be jlink, stlink or cmsis-dap")
@@ -124,6 +133,17 @@ func (r RTTConfig) validate(host string) error {
 		}
 		if r.SpeedKHz < 100 || r.SpeedKHz > 100000 {
 			return fmt.Errorf("adapter speed must be 100..100000 kHz")
+		}
+		if r.Backend == RTTBackendSEGGER {
+			if r.Probe != "jlink" || r.Executable != "" || r.Interface != "" || r.Target != "" {
+				return fmt.Errorf("SEGGER requires a J-Link probe and an installed Commander")
+			}
+			if !ValidJLinkDevice(r.Device) {
+				return fmt.Errorf("请填写 J-Link 支持的目标芯片型号")
+			}
+			if r.ProbeSerial != "" && !jlinkSerial.MatchString(r.ProbeSerial) {
+				return fmt.Errorf("J-Link 探针序列号只能包含十进制数字")
+			}
 		}
 	case RTTBackendOpenOCD:
 		if host != "127.0.0.1" {
@@ -249,14 +269,22 @@ type rttReport struct {
 	written uint64
 }
 type backendProcess struct {
-	done     chan struct{}
-	err      error
-	killSent bool // written by Cmd.Cancel, read only after Cmd.Wait
+	done      chan struct{}
+	commander bool
+	err       error
+	killSent  bool // written by Cmd.Cancel, read only after Cmd.Wait
+}
+
+func (p *backendProcess) name() string {
+	if p.commander {
+		return "J-Link Commander"
+	}
+	return "OpenOCD"
 }
 
 func (p *backendProcess) failure() error {
 	if p.err != nil && !p.stopped() {
-		return fmt.Errorf("OpenOCD exited: %w", p.err)
+		return fmt.Errorf("%s exited: %w", p.name(), p.err)
 	}
 	return nil
 }
@@ -350,11 +378,17 @@ func openRTT(ctx context.Context, c Config, report func(Status)) (Link, error) {
 	if c.RTT.Backend == RTTBackendSocket {
 		return dial(ctx, c)
 	}
-	var explicit string
-	if c.RTT.Backend == RTTBackendOpenOCD {
-		explicit = c.RTT.Executable
+	var executable string
+	var err error
+	commander := c.RTT.Backend == RTTBackendSEGGER
+	switch c.RTT.Backend {
+	case RTTBackendSEGGER:
+		executable, err = findCommander()
+	case RTTBackendOpenOCD:
+		executable, err = findOpenOCD(c.RTT.Executable)
+	default:
+		executable, err = findOpenOCD("")
 	}
-	executable, err := findOpenOCD(explicit)
 	if err != nil {
 		return nil, err
 	}
@@ -375,9 +409,21 @@ func openRTT(ctx context.Context, c Config, report func(Status)) (Link, error) {
 	// link is live, Close owns process termination, including manual stops.
 	// This keeps an intentional kill distinct from a backend crash.
 	procCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	cmd := exec.CommandContext(procCtx, executable, RTTArgs(c)...)
+	buildArgs := RTTArgs
+	if commander {
+		buildArgs = commanderArgs
+	}
+	cmd := exec.CommandContext(procCtx, executable, buildArgs(c)...)
+	if commander {
+		// Commander is interactive. Keep stdin open until Wait closes the
+		// pipe, otherwise it sees EOF and immediately drops the USB session.
+		if _, err = cmd.StdinPipe(); err != nil {
+			cancel()
+			return nil, err
+		}
+	}
 	cmd.WaitDelay = 2 * time.Second
-	process := &backendProcess{done: make(chan struct{})}
+	process := &backendProcess{done: make(chan struct{}), commander: commander}
 	kill := cmd.Cancel
 	cmd.Cancel = func() error {
 		err := kill()
@@ -406,18 +452,39 @@ func openRTT(ctx context.Context, c Config, report func(Status)) (Link, error) {
 			return nil, ctx.Err()
 		case <-process.done:
 			cancel()
-			return nil, fmt.Errorf("OpenOCD exited (%v): %s", process.err, diag.text())
+			return nil, fmt.Errorf("%s exited (%v): %s", process.name(), process.err, diag.text())
 		case <-timer.C:
 			cancel()
 			<-process.done
-			return nil, errors.Join(fmt.Errorf("RTT_STARTUP_TIMEOUT after 10s: %s", diag.text()), last)
+			return nil, errors.Join(fmt.Errorf("RTT_STARTUP_TIMEOUT after 10s: %s: %s", process.name(), diag.text()), last)
 		case <-tick.C:
+			if commander {
+				// A Telnet listener alone does not prove target attachment.
+				output := diag.text()
+				if commanderFailed.MatchString(output) {
+					cancel()
+					<-process.done
+					return nil, fmt.Errorf("J-Link Commander: %s", diag.text())
+				}
+				if !commanderReady.MatchString(output) {
+					continue
+				}
+			}
+			started := time.Now()
 			tryCtx, stop := context.WithTimeout(ctx, 250*time.Millisecond)
 			link, err := dial(tryCtx, c)
 			stop()
 			if err != nil {
 				last = err
 				continue
+			}
+			if commander {
+				if err := configureCommander(link.(*tcpLink).Conn, c.RTT, started); err != nil {
+					link.Close()
+					cancel()
+					<-process.done
+					return nil, err
+				}
 			}
 			r := &rttLink{Link: link, cancel: cancel, process: process, diag: diag}
 			// A backend exit closes its socket; Read then reports the retained diagnostics.

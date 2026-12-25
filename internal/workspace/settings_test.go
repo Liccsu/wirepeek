@@ -11,6 +11,26 @@ import (
 	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
+func TestRememberedRTTDevice(t *testing.T) {
+	settings := Default()
+	if settings.LastRTTDevice != "" {
+		t.Fatal("defaulted to a particular target")
+	}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	settings.LastRTTDevice = "STM32H743ZI"
+	if err := Save(path, settings); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Load(path)
+	if err != nil || saved.LastRTTDevice != settings.LastRTTDevice {
+		t.Fatalf("last chip: %q %v", saved.LastRTTDevice, err)
+	}
+	settings.LastRTTDevice = "STM32\nH743ZI"
+	if settings.Validate() == nil {
+		t.Fatal("multiline target accepted")
+	}
+}
+
 func TestWorkspaceRoundTripAndRejectedUpdates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app", "workspace.json")
 	s, err := Load(path)
