@@ -272,13 +272,17 @@ CFSR 线索中的 `cortexM4` 仅按 [ST PM0214 的 CFSR 定义](https://www.st.c
 | TCP 客户端 | `{"kind":"tcp-client","address":"127.0.0.1:9000","keepAliveSeconds":15,"idleTimeoutSeconds":0}` |
 | TCP 服务端 | `{"kind":"tcp-server","address":"127.0.0.1:9000","reconnectMs":1500}` |
 | 已有 RTT 服务 | `{"kind":"rtt","address":"127.0.0.1:19021","rtt":{"backend":"socket"}}` |
-| 托管 RTT 自动检测 | `{"kind":"rtt","rtt":{"backend":"jlink","probe":"jlink","transport":"swd","speedKhz":4000,"device":"GD32F307ZG"}}` |
+| J-Link Commander 自动检测 | `{"kind":"rtt","rtt":{"backend":"segger","probe":"jlink","transport":"swd","speedKhz":4000,"device":"STM32H743ZI"}}` |
+| OpenOCD 自动检测 | `{"kind":"rtt","rtt":{"backend":"jlink","probe":"jlink","transport":"swd","speedKhz":4000,"device":"GD32F307ZG"}}` |
 | 托管 RTT 指定地址 | `{"kind":"rtt","rtt":{"backend":"jlink","probe":"jlink","transport":"swd","speedKhz":4000,"exactAddress":true,"searchAddress":"0x20012000"}}` |
 | 托管 RTT 搜索范围 | `{"kind":"rtt","address":"127.0.0.1:19021","rtt":{"backend":"jlink","probe":"jlink","transport":"swd","speedKhz":4000,"searchAddress":"0x20000000","searchSize":65536,"channel":0}}` |
 
 Linux 上，桌面刷新串口和 MCP `list_ports` 只读取 `/dev` 的目录信息，不试开串口。候选列表可能包含未接设备的系统端口，也可能遗漏自定义别名。列表无法确认设备身份、访问权限或占用状态。自定义路径可手动输入。
 
-串口省略帧格式时使用 8N1。托管 RTT 省略 `address` 时自动分配本机回环端口，省略 `channel` 时使用通道 0。使用 [芯片预设](../README.md#segger-rtt) 时仅传 `device` 选择搜索范围。已知控制块地址时传 `exactAddress: true` 和 `searchAddress`，自定义 RAM 范围时传 `searchAddress` 和 `searchSize`。三种方式互斥。探针支持 `jlink`、`stlink`、`cmsis-dap`，可选 `probeSerial`。自定义 OpenOCD 路径、探针脚本和芯片脚本只能通过已配置的可信方案使用。
+串口省略帧格式时使用 8N1。托管 RTT 省略 `address` 时自动分配本机回环端口，省略 `channel` 时使用通道 0。已知控制块地址时传 `exactAddress: true` 和 `searchAddress`，自定义 RAM 范围时传 `searchAddress` 和 `searchSize`。
+
+- `backend=segger` 只调用已安装的 J-Link Commander。使用 `probe=jlink`，三种模式都要传入 Commander 支持的 `device` 型号。只传型号并省略地址和长度时自动检测。可选十进制 `probeSerial`。
+- `backend=jlink` 沿用 OpenOCD。自动检测时传入 [芯片预设](../README.md#segger-rtt) 中的 `device`，手动配置时省略它。探针支持 `jlink`、`stlink`、`cmsis-dap`。自定义 OpenOCD 路径、探针脚本和芯片脚本只能通过已配置的可信方案使用。
 
 ### 等待与恢复
 

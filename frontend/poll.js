@@ -42,7 +42,7 @@ export function createPoll(throughput) {
         throw Error('连接已变化，正在重新同步。');
       }
       const conflict = guard?.check();
-      connectionStatus(status, recording, changed, connectionId, sessionId, result.liveReconnect, policyRevision);
+      connectionStatus(status, recording, changed, connectionId, sessionId, result.liveReconnect, policyRevision, result.localSession);
       sendStatus(status.state === 'CONNECTED', connectionId);
       syncClearTarget(result, request);
       updateRecorder(result, request);

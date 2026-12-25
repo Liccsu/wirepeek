@@ -75,7 +75,7 @@ func (c Config) Validate() error {
 	}
 	switch c.Kind {
 	case "tcp-client", "tcp-server", "rtt":
-		if c.Kind == "rtt" && c.Address == "" && (c.RTT.Backend == RTTBackendJLink || c.RTT.Backend == RTTBackendOpenOCD) {
+		if c.Kind == "rtt" && c.Address == "" && c.RTT.Backend != RTTBackendSocket {
 			return c.RTT.validate("127.0.0.1")
 		}
 		host, port, err := net.SplitHostPort(c.Address)
@@ -123,15 +123,20 @@ func (c Config) Metadata() map[string]string {
 		}
 		m["channel"] = strconv.Itoa(c.RTT.Channel)
 		address, size, _ := c.RTT.searchRange()
-		m["search_address"] = address
-		m["search_size"] = strconv.Itoa(size)
+		if address != "" {
+			m["search_address"] = address
+			if c.RTT.Backend != RTTBackendSEGGER || !c.RTT.ExactAddress {
+				m["search_size"] = strconv.Itoa(size)
+			}
+		}
 		if c.RTT.Device != "" {
 			m["device"] = c.RTT.Device
 		}
 		if c.RTT.ExactAddress {
 			m["exact_address"] = "true"
 		}
-		if c.RTT.Backend == RTTBackendJLink {
+		direct := c.RTT.Backend == RTTBackendJLink || c.RTT.Backend == RTTBackendSEGGER
+		if direct {
 			m["probe"] = c.RTT.Probe
 			m["debug_interface"] = c.RTT.Transport
 			m["adapter_speed_khz"] = strconv.Itoa(c.RTT.SpeedKHz)
@@ -142,7 +147,7 @@ func (c Config) Metadata() map[string]string {
 		m["probe_serial"] = c.RTT.ProbeSerial
 		if c.Address == "" {
 			m["endpoint"] = "OpenOCD"
-			if c.RTT.Backend == RTTBackendJLink {
+			if direct {
 				label := map[string]string{"jlink": "J-Link", "stlink": "ST-Link", "cmsis-dap": "CMSIS-DAP"}[c.RTT.Probe]
 				m["endpoint"] = label + " · " + strings.ToUpper(c.RTT.Transport)
 			}

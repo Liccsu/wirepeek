@@ -103,7 +103,8 @@
             </fieldset>
             <fieldset id="rttSelector" hidden disabled>
               <label>连接方式<select id="rttBackend">
-                <option value="jlink">USB 直连</option>
+                <option value="jlink">OpenOCD</option>
+                <option value="segger">J-Link USB · SEGGER</option>
                 <option value="openocd">外部 OpenOCD 配置</option>
                 <option value="socket">已有 RTT TCP 服务</option>
               </select></label>
@@ -132,7 +133,11 @@
               </fieldset>
               <fieldset id="probeFields">
                 <fieldset id="deviceFields">
-                  <label>目标芯片<select id="rttDevice" required></select></label>
+                  <label>目标芯片<select id="rttDevice" required><option value="" disabled selected>请选择芯片型号</option></select></label>
+                </fieldset>
+                <fieldset id="seggerFields" hidden disabled>
+                  <label>目标芯片<input id="seggerDevice" list="seggerDevices" placeholder="输入 RTT Viewer 中的型号" autocomplete="off" spellcheck="false" required></label>
+                  <datalist id="seggerDevices"></datalist>
                 </fieldset>
                 <label>RTT 控制块<select id="rttDetection">
                   <option value="auto">自动检测</option>

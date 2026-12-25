@@ -19,6 +19,7 @@ type Startup struct {
 	Settings   workspace.Settings    `json:"settings"`
 	Defaults   []stream.Rule         `json:"defaults"`
 	Bundled    bool                  `json:"bundled"`
+	Commander  bool                  `json:"commander"`
 	RTTDevices []transport.RTTDevice `json:"rttDevices"`
 	OS         string                `json:"os"`
 	Warning    string                `json:"warning"`
@@ -32,6 +33,7 @@ func (t *Terminal) Startup() Startup {
 		Version: version, Arch: runtime.GOARCH,
 		Defaults: stream.DefaultRules, OS: runtime.GOOS,
 		RTTDevices: transport.RTTDevices(),
+		Commander:  transport.HasCommander(),
 		Bundled:    runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && os.Getenv("WIREPEEK_OPENOCD") == "",
 	}
 	if t.loadErr != nil {

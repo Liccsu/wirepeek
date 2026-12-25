@@ -29,6 +29,10 @@ func TestRTTInlineDetection(t *testing.T) {
 	if c, err := in.config(); err != nil || !c.RTT.ExactAddress || c.RTT.SearchAddress != "0x20012000" {
 		t.Fatalf("%+v: %v", c, err)
 	}
+	in.RTT.Backend, in.RTT.Device = "segger", "STM32H743ZI"
+	if c, err := in.config(); err != nil || c.RTT.Device != in.RTT.Device || !c.RTT.ExactAddress {
+		t.Fatalf("%+v: %v", c, err)
+	}
 }
 
 func listen(t *testing.T) *net.TCPListener {

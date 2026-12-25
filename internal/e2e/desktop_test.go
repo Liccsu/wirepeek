@@ -272,11 +272,18 @@ func TestDesktop(t *testing.T) {
 	wait(`el('kind').value==='rtt' && document.querySelector('[data-kind=rtt]').tabIndex===0`)
 	settle()
 	captureScreen("rtt")
-	wait(`el('rttBackend').value==='jlink' && el('probe').value==='jlink' &&
-		el('rttDevice').value==='GD32F307ZG' && el('rttDetection').value==='auto' &&
+	wait(`el('rttBackend').value===((await window.mygo.call('Terminal.Startup')).commander?'segger':'jlink') &&
+		!el('rttDevice').value && !el('seggerDevice').value && el('rttDetection').value==='auto' &&
 		el('rttTransport').value==='swd' && el('speedKhz').value==='4000' && el('channel').value==='0' &&
 		!el('rttOptions').open && !el('address').willValidate && !el('searchAddress').willValidate &&
-		!el('searchSize').willValidate && el('connectionForm').checkValidity()`)
+		!el('searchSize').willValidate && !el('connectionForm').checkValidity()`)
+	act(`changeField('rttBackend','segger');changeField('seggerDevice','STM32H743ZI')`)
+	wait(`el('seggerDevice').willValidate && !el('rttDevice').willValidate && el('usbFields').hidden &&
+		el('connectionForm').checkValidity() && !el('address').willValidate`)
+	act(`changeField('rttBackend','jlink')`)
+	wait(`el('rttDevice').willValidate && !el('seggerDevice').willValidate && !el('connectionForm').checkValidity()`)
+	act(`changeField('rttDevice','GD32F307ZG')`)
+	wait(`el('connectionForm').checkValidity()`)
 	act(`changeField('rttDetection','address')`)
 	wait(`el('searchAddress').willValidate && !el('searchSize').willValidate && !el('rttDevice').willValidate`)
 	act(`changeField('rttDetection','range')`)
