@@ -15,6 +15,27 @@ import (
 	"github.com/Liccsu/wirepeek/internal/transport"
 )
 
+func TestNativeRTTInline(t *testing.T) {
+	in := LinkOptions{Kind: "rtt", RTT: &probe{Backend: "native", Probe: "jlink", Transport: "swd", SpeedKHz: 4000, Device: "STM32F103C8"}}
+	if c, err := in.config(); err != nil || c.Address != "" || c.KeepAliveSeconds != 0 || c.Metadata()["search_address"] != "" {
+		t.Fatalf("%+v: %v", c, err)
+	}
+	in.RTT.ExactAddress, in.RTT.SearchAddress = true, "0x20000400"
+	if c, err := in.config(); err != nil || !c.RTT.ExactAddress || c.RTT.Device != "STM32F103C8" {
+		t.Fatalf("%+v: %v", c, err)
+	}
+	keepalive := 15
+	in.KeepAliveSeconds = &keepalive
+	if _, err := in.config(); err == nil {
+		t.Fatal("accepted TCP keepalive")
+	}
+	in.KeepAliveSeconds = nil
+	in.RTT.Device = ""
+	if _, err := in.config(); err == nil {
+		t.Fatal("accepted manual mode without target")
+	}
+}
+
 func TestRTTInlineDetection(t *testing.T) {
 	in := LinkOptions{Kind: "rtt", RTT: &probe{Backend: "jlink", Probe: "jlink", Transport: "swd", SpeedKHz: 4000, Device: "GD32F307ZG"}}
 	c, err := in.config()

@@ -19,6 +19,8 @@ import (
 )
 
 const (
+	// Native uses the installed J-Link communication DLL. No RTT server or TCP port.
+	RTTBackendNative = "native"
 	// RTTBackendJLink runs the bundled OpenOCD with a generated config, so the
 	// user never installs OpenOCD or writes interface/target .cfg files.
 	RTTBackendJLink = "jlink"
@@ -77,6 +79,17 @@ func LookupRTTDevice(name string) (RTTDevice, bool) {
 
 // An old profile has neither device nor exactAddress and keeps its explicit range.
 func (r RTTConfig) searchRange() (string, int, error) {
+	if r.Backend == RTTBackendNative {
+		// The loaded device database owns automatic detection. An optional
+		// manual range does not replace the device used for target attach.
+		if _, known := LookupRTTDevice(r.Device); !known {
+			return "", 0, fmt.Errorf("请选择受支持的 J-Link 目标型号")
+		}
+		if !r.ExactAddress && r.SearchAddress == "" && r.SearchSize == 0 {
+			return "", 0, nil
+		}
+		r.Device = ""
+	}
 	if r.Device != "" {
 		if r.ExactAddress || r.SearchAddress != "" || r.SearchSize != 0 {
 			return "", 0, fmt.Errorf("RTT device detection cannot be combined with a manual address or size")
@@ -116,6 +129,21 @@ func (r RTTConfig) validate(host string) error {
 		return fmt.Errorf("RTT channel must be 0..255")
 	}
 	switch r.Backend {
+	case RTTBackendNative:
+		if r.Probe != "jlink" || r.Executable != "" || r.Interface != "" || r.Target != "" {
+			return errors.New("J-Link 直连仅接受 J-Link 探针，不能指定外部程序或脚本")
+		}
+		if r.Transport != "swd" && r.Transport != "jtag" {
+			return errors.New("请选择 SWD 或 JTAG")
+		}
+		if r.SpeedKHz < 100 || r.SpeedKHz > 50000 {
+			return errors.New("J-Link 速度应为 100–50000 kHz")
+		}
+		if r.ProbeSerial != "" {
+			if sn, err := strconv.ParseUint(r.ProbeSerial, 10, 32); err != nil || sn == 0 || len(r.ProbeSerial) > 10 {
+				return errors.New("J-Link 序列号应为 1–4294967295 的十进制整数")
+			}
+		}
 	case "segger":
 		return fmt.Errorf("旧版 RTT 连接方式已停用，请核对芯片型号后另存 USB 直连方案")
 	case RTTBackendSocket:
@@ -362,6 +390,9 @@ func findOpenOCD(explicit string) (string, error) {
 }
 
 func openRTT(ctx context.Context, c Config, report func(Status)) (Link, error) {
+	if c.RTT.Backend == RTTBackendNative {
+		return openNative(ctx, c)
+	}
 	if c.RTT.Backend == RTTBackendSocket {
 		return dial(ctx, c)
 	}

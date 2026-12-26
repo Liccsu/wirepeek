@@ -28,6 +28,7 @@ const addresses = new Map();
 const fixedListeners = new Set();
 let rangeEdited = false;
 let devices = [], windowsUSB = false, checkingUSB = false, usbRevision = 0;
+let runtime, checkingRuntime = false;
 let addressKey = '',
   customBaud,
   bundled = false,
@@ -45,6 +46,9 @@ let detected = null,
   scannedAt = 0;
 const kind = () => $('kind').value;
 const backend = () => $('rttBackend').value;
+const nativeRTT = () => kind() === 'rtt' && backend() === 'native';
+const connectBlocked = () => busy || submitting || checkingUSB ||
+  (nativeRTT() && (checkingRuntime || !runtime?.name));
 const group = (id, visible) => {
   $(id).hidden = !visible;
   $(id).disabled = !visible;
@@ -144,24 +148,24 @@ let linkTimers;
 function readTimers(useDefaultInterval = false) {
   return {
     reconnectMs: useDefaultInterval ? 1500 : timers.reconnectMs.read(),
-    keepAliveSeconds: kind() === 'serial' ? 0 : timers.keepalive.read(),
+    keepAliveSeconds: kind() === 'serial' || nativeRTT() ? 0 : timers.keepalive.read(),
     idleTimeoutSeconds: timers.idleTimeout.read(),
   };
 }
 function policyFields(live = current.state === 'CONNECTED') {
   const server = kind() === 'tcp-server',
-    serial = kind() === 'serial';
+    noTCP = kind() === 'serial' || nativeRTT();
   $('autoRetry').hidden = server;
   $('intervalLabel').hidden = !server && !$('reconnect').checked;
   $('reconnectMs').disabled = live || $('intervalLabel').hidden;
-  $('keepAliveLabel').hidden = serial;
-  $('keepalive').disabled = live || serial;
+  $('keepAliveLabel').hidden = noTCP;
+  $('keepalive').disabled = live || noTCP;
   $('idleTimeout').disabled = live;
   text(
     'policyHint',
     server
       ? '对端正常退出后立即重新监听，异常断开按重连间隔等待。保活和超时设为 0 可关闭。'
-      : serial
+      : noTCP
         ? '空闲超时设为 0 时持续等待读取。'
         : '保活和超时设为 0 可关闭。'
   );
@@ -180,7 +184,6 @@ async function checkUSB(open) {
   $('deviceManager').hidden = $('usbEvidence').hidden = true;
   $('usbEvidence').open = false;
   $('usbGuide').hidden = true;
-  $('usbGuide').open = false;
   text('usbAdvice', open ? '正在测试 USB 访问…' : '正在读取 Windows 驱动信息…');
   text('usbDetails', '');
   text('usbBinding', '');
@@ -199,7 +202,36 @@ async function checkUSB(open) {
     if (revision === usbRevision) text('usbAdvice', 'USB 检测失败。' + (err.message || err));
   } finally {
     checkingUSB = $('checkUSB').disabled = false;
-    $('connect').disabled = busy || submitting;
+    $('connect').disabled = connectBlocked();
+  }
+}
+
+function runtimeFields() {
+  const native = nativeRTT();
+  group('runtimeFields', native);
+  $('connect').disabled = connectBlocked();
+  if (!native) return;
+  // Keep the picker in advanced options unless a missing library needs attention.
+  const slot = $(runtime?.name ? 'rttOptions' : 'runtimeSlot');
+  if ($('runtimeFields').parentElement !== slot) slot.append($('runtimeFields'));
+  text('runtimeMessage', checkingRuntime ? '正在检测 J-Link 驱动库…'
+    : runtime?.name || (runtime?.error || '未检测到 J-Link 驱动库。') + ' 请选择 JLink_x64.dll 或 JLinkARM.dll。');
+  $('chooseRuntime').disabled = $('refreshRuntime').disabled = checkingRuntime;
+}
+
+async function checkRuntime(choose) {
+  if (!windowsUSB || !nativeRTT() || checkingRuntime || busy || submitting) return;
+  checkingRuntime = true;
+  runtimeFields();
+  try {
+    // The native picker keeps the file path out of profiles and the web view.
+    runtime = await call(choose ? 'ChooseJLinkRuntime' : 'JLinkRuntime');
+  } finally {
+    checkingRuntime = false;
+    if (nativeRTT()) {
+      runtimeFields();
+      document.dispatchEvent(new Event('transport'));
+    }
   }
 }
 
@@ -207,11 +239,11 @@ function rttFields() {
   const rtt = kind() === 'rtt', socket = backend() === 'socket';
   const managed = rtt && !socket;
   const mode = $('rttDetection').value;
-  group('deviceFields', managed && mode === 'auto');
+  group('deviceFields', managed && (nativeRTT() || mode === 'auto'));
   group('searchFields', managed && mode !== 'auto');
   group('sizeFields', managed && mode === 'range');
   text('searchLabel', mode === 'address' ? '控制块地址' : '搜索起始地址');
-  group('networkFields', kind().startsWith('tcp-') || (rtt && (socket || $('rttFixed').checked)));
+  group('networkFields', kind().startsWith('tcp-') || (rtt && !nativeRTT() && (socket || $('rttFixed').checked)));
   const showUSB = windowsUSB && rtt && backend() === 'jlink' && $('probe').value === 'jlink';
   group('usbCheck', showUSB);
   if (!showUSB) hideUSBReport();
@@ -221,6 +253,7 @@ function rttFields() {
     ? '连接已有的 RTT 服务，默认使用本机 19021 端口。'
     : mode === 'address' ? '填写固件中 _SEGGER_RTT 的实际地址。'
     : mode === 'range' ? '从起始地址查找控制块，长度请勿超出芯片的 RAM。'
+    : nativeRTT() ? '使用现有 J-Link 驱动自动查找控制块。若 Keil 调试会话已开放 RTT 端口，可选择「已有 RTT TCP 服务」。'
     : backend() === 'jlink' ? `${driver} 会搜索所选芯片的 SRAM。列表中没有你的型号时，可改用「搜索范围」或「指定地址」。`
     : '请确认所选芯片与目标配置一致，在芯片的 SRAM 中自动查找控制块。');
 }
@@ -230,7 +263,7 @@ function fields() {
     serial = k === 'serial',
     rtt = k === 'rtt',
     tcp = k.startsWith('tcp-');
-  const direct = backend() === 'jlink',
+  const direct = backend() === 'jlink', native = nativeRTT(),
     socket = backend() === 'socket';
   selectSegment(document.querySelector(`[data-kind="${tcp ? 'tcp-client' : k}"]`));
   if (tcp) $('tcpMode').value = k;
@@ -240,17 +273,21 @@ function fields() {
   group('usbFields', rtt && direct);
   $('rttSelector').classList.toggle('pair', direct);
   group('rttFields', rtt);
-  group('builtinFields', rtt && direct);
-  group('managedFields', rtt && !direct && !socket);
+  group('builtinFields', rtt && (direct || native));
+  group('managedFields', rtt && backend() === 'openocd');
   group('probeFields', rtt && !socket);
   $('signals').hidden = !serial;
   if (addressKey) addresses.set(addressKey, $('address').value.trim());
   addressKey = rtt ? `rtt-${backend()}` : k;
   resetConnectionInput.get('address')?.();
   const managed = rtt && !socket;
-  $('rttFixed').checked = fixedListeners.has(backend());
+  $('rttFixedLabel').hidden = $('rttFixed').disabled = native;
+  $('rttFixed').checked = !native && fixedListeners.has(backend());
+  text('rttOptionsLabel', native ? '探针与驱动库' : '探针与端口选项');
+  $('speedKhz').title = native ? '100–50000 kHz' : '100–100000 kHz';
+  $('probeSerial').placeholder = native ? '可选，十进制' : '可选';
   $(managed ? 'rttNetworkSlot' : 'networkSlot').append($('networkFields'));
-  $('address').value = addresses.get(addressKey) ?? (rtt ? '127.0.0.1:19021' : '');
+  $('address').value = native ? '' : addresses.get(addressKey) ?? (rtt ? '127.0.0.1:19021' : '');
   $('address').placeholder =
     rtt && !socket ? '127.0.0.1:19021' : k === 'tcp-server' ? 'bind_addr:port' : 'host:port';
   text(
@@ -258,6 +295,7 @@ function fields() {
     k === 'tcp-server' ? '监听地址' : rtt ? (socket ? 'RTT 服务地址' : '本机 RTT 监听地址') : '远端地址'
   );
   rttFields();
+  runtimeFields();
   connectLabel();
   policyFields();
   if (serial) refreshPorts().catch(report);
@@ -296,8 +334,8 @@ function config(live = current.state === 'CONNECTED') {
   c.rtt = { backend: backend() };
   if (backend() === 'socket') return c;
   const mode = $('rttDetection').value;
-  if (mode === 'auto') c.rtt.device = $('rttDevice').value;
-  else {
+  if (mode === 'auto' || nativeRTT()) c.rtt.device = $('rttDevice').value;
+  if (mode !== 'auto') {
     c.rtt.searchAddress = $('searchAddress').value.trim();
     if (mode === 'address') c.rtt.exactAddress = true;
     else c.rtt.searchSize = rttNumbers.searchSize.read();
@@ -306,9 +344,9 @@ function config(live = current.state === 'CONNECTED') {
     channel: rttNumbers.channel.read(),
     probeSerial: $('probeSerial').value.trim(),
   });
-  if (backend() === 'jlink') {
+  if (backend() === 'jlink' || nativeRTT()) {
     Object.assign(c.rtt, {
-      probe: $('probe').value,
+      probe: nativeRTT() ? 'jlink' : $('probe').value,
       transport: $('rttTransport').value,
       speedKhz: rttNumbers.speedKhz.read(),
     });
@@ -326,7 +364,8 @@ function describe(c) {
   const endpoint = c.kind === 'serial'
     ? `${c.port} · ${c.baud} ${c.dataBits}${c.parity[0].toUpperCase()}${c.stopBits}`
     : c.kind === 'rtt' && c.rtt.backend !== 'socket'
-      ? ['RTT', c.rtt.probe || 'OpenOCD', c.rtt.device || c.rtt.searchAddress, c.address].filter(Boolean).join(' · ')
+      ? ['RTT', c.rtt.backend === 'native' ? 'J-Link 直连' : c.rtt.probe || 'OpenOCD',
+        c.rtt.device, c.rtt.searchAddress, c.address].filter(Boolean).join(' · ')
       : `${names[c.kind]} · ${c.address}`;
   return [endpoint, c.serialBinding && '已绑定身份', c.receiveEncoding && c.receiveEncoding !== 'utf-8' && c.receiveEncoding.toUpperCase(), c.timedCapture && '按时长捕获'].filter(Boolean).join(' · ');
 }
@@ -347,12 +386,14 @@ export function applyConfig(c) {
     const r = c.rtt;
     $('rttBackend').value = r.backend;
     if (r.backend !== 'socket') {
-      if (c.address) fixedListeners.add(r.backend);
+      const native = r.backend === 'native';
+      if (c.address && !native) fixedListeners.add(r.backend);
       else fixedListeners.delete(r.backend);
-      $('rttDetection').value = r.device ? 'auto' : r.exactAddress ? 'address' : 'range';
-      if (r.device) $('rttDevice').value = r.device;
-      else rangeEdited = true;
-      $('rttOptions').open = !!(c.address || r.probeSerial || r.channel);
+      const range = r.searchAddress || (!native && !r.device);
+      $('rttDetection').value = r.exactAddress ? 'address' : range ? 'range' : 'auto';
+      if (r.device || native) $('rttDevice').value = r.device || '';
+      if ($('rttDetection').value !== 'auto') rangeEdited = true;
+      $('rttOptions').open = !!((!native && c.address) || r.probeSerial || r.channel);
     }
   }
   fields();
@@ -369,7 +410,7 @@ export function applyConfig(c) {
     baudFields();
   } else {
     if (!$('networkFields').disabled) $('address').value = singleEndpoint(c.address ?? '');
-    timers.keepalive.load(c.keepAliveSeconds);
+    if (!nativeRTT()) timers.keepalive.load(c.keepAliveSeconds);
     if (c.kind === 'rtt' && c.rtt.backend !== 'socket') {
       const r = c.rtt;
       for (const id of rttInputs(r.backend)) {
@@ -382,8 +423,8 @@ export function applyConfig(c) {
           if (id === 'probeSerial') $(id).setCustomValidity('');
         }
       }
-      if (r.backend === 'jlink') {
-        $('probe').value = r.probe;
+      if (r.backend === 'jlink' || r.backend === 'native') {
+        if (r.backend === 'jlink') $('probe').value = r.probe;
         $('rttTransport').value = r.transport;
         rttFields();
       }
@@ -408,6 +449,10 @@ export function applyPolicy(c, revision = reconnectRevision) {
 }
 function restore(profile) {
   let c = profile.config;
+  if (c.kind === 'rtt' && c.rtt.backend === 'native' && !windowsUSB) {
+    report('此方案使用 J-Link 直连，仅适用于 Windows x64。');
+    return;
+  }
   const retired = c.kind === 'rtt' && c.rtt.backend === 'segger';
   if (retired) {
     // Only prepare a draft. Never silently rebind saved commands to a new backend.
@@ -420,7 +465,7 @@ function restore(profile) {
   resetSendOptions(retired ? undefined : profile.name);
   $('connect').focus();
   if (retired) {
-    report('旧方案的连接方式已停用。请核对 USB 直连参数和芯片型号后另存方案。');
+    report('旧方案的连接方式已停用。请核对 OpenOCD 参数和芯片型号后另存方案。');
     return;
   }
   notify(`已载入“${profile.name}”`);
@@ -601,7 +646,7 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
     }
   }
   $('dtr').disabled = $('rts').disabled = active && !live;
-  $('connect').disabled = submitting || active || checkingUSB;
+  $('connect').disabled = connectBlocked();
   if (!active || !Number.isSafeInteger(sessionId) || sessionId <= 0) {
     clearDisconnectTarget();
   } else {
@@ -664,6 +709,7 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
 }
 
 function rttError(error) {
+  if (nativeRTT()) return;
   if (/no control block found|control block not available/i.test(error))
     return '未找到 RTT 控制块。请确认固件已初始化 RTT，核对芯片型号或改用指定地址。';
   if (/multiple devices found/i.test(error))
@@ -692,7 +738,7 @@ const rttLabels = {
 };
 function rttInputs(driver) {
   if (driver === 'socket') return [];
-  const specific = driver === 'jlink' ? ['speedKhz'] : ['openocd', 'interface', 'target'];
+  const specific = driver === 'jlink' || driver === 'native' ? ['speedKhz'] : ['openocd', 'interface', 'target'];
   const mode = $('rttDetection').value;
   const search = mode === 'auto' ? [] : mode === 'address' ? ['searchAddress'] : ['searchAddress', 'searchSize'];
   return ['probeSerial', ...search, 'channel', ...specific];
@@ -737,14 +783,20 @@ function validEndpoint() {
     return false;
   }
   if (kind() !== 'rtt') return true;
-  if (backend() !== 'socket' && $('rttDetection').value === 'auto' && !devices.some(d => d.name === $('rttDevice').value)) {
-    report('请选择列表中的芯片型号，或切换到「指定地址」或「搜索范围」。');
+  if (backend() !== 'socket' && (nativeRTT() || $('rttDetection').value === 'auto') &&
+      !devices.some(d => d.name === $('rttDevice').value)) {
+    report(nativeRTT() ? 'J-Link 直连需要选择列表中的芯片型号。' : '请选择列表中的芯片型号，或切换到「指定地址」或「搜索范围」。');
     return false;
   }
   for (const id of rttInputs(backend())) {
     const input = $(id);
     if (rttNumbers[id]) {
-      if (rttNumbers[id].read() !== null) continue;
+      const n = rttNumbers[id].read();
+      if (id === 'speedKhz' && nativeRTT() && n > 50000) {
+        report('J-Link 直连的探针速度须为 100–50000 kHz。');
+        return false;
+      }
+      if (n !== null) continue;
       report(input.validationMessage);
       return false;
     }
@@ -754,6 +806,12 @@ function validEndpoint() {
       return false;
     }
     if (id === 'probeSerial' && !input.value) continue;
+    if (id === 'probeSerial' && nativeRTT() &&
+        (!/^[0-9]{1,10}$/.test(input.value) || +input.value < 1 || +input.value > 4294967295)) {
+      $('rttOptions').open = true;
+      report('请填写 1–4294967295 的十进制 J-Link 序列号，或留空。');
+      return false;
+    }
     if (!input.value.trim()) {
       report(rttLabels[id] + '不能为空白，请重新输入。');
       return false;
@@ -852,6 +910,13 @@ export function initConnections(startup) {
   }
   bundled = startup.bundled;
   windowsUSB = startup.os === 'windows' && startup.arch === 'amd64';
+  if (windowsUSB) {
+    runtime = startup.jlinkRuntime;
+    $('rttBackend').prepend(new Option('J-Link 直连', 'native'));
+    $('rttBackend').value = 'native';
+  }
+  click('chooseRuntime', () => checkRuntime(true));
+  click('refreshRuntime', () => checkRuntime(false));
   click('checkUSB', () => checkUSB(true));
   click('deviceManager', async () => {
     const button = $('deviceManager');
@@ -863,7 +928,12 @@ export function initConnections(startup) {
       button.disabled = false;
     }
   });
-  click('zadigSite', () => call('OpenProjectLink', 'usb-driver'));
+  click('useNative', () => {
+    if (!windowsUSB || busy || submitting || checkingUSB || $('usbReport').hidden || $('usbGuide').hidden) return;
+    resetSendOptions();
+    $('rttBackend').value = 'native';
+    fields();
+  });
   on('timedCapture', 'change', captureHint);
   captureHint();
   document.addEventListener('settingschange', profiles);
@@ -975,7 +1045,7 @@ export function initConnections(startup) {
   );
   on('connectionForm', 'submit', async (e) => {
     e.preventDefault();
-    if (busy || submitting || checkingUSB || !validEndpoint()) return;
+    if (connectBlocked() || !validEndpoint()) return;
     if (kind() === 'serial' && serialBinding && serialBinding !== selectedBinding())
       throw new Error('未匹配绑定身份，请选择原设备后再连接。');
     if (kind() === 'serial' && $('ports').value !== '@manual') {
@@ -1037,7 +1107,8 @@ export function initConnections(startup) {
   });
   click('emptyAction', () => {
     panel('left', true);
-    const field = kind() === 'serial' ? ($('port').hidden ? $('ports') : $('port')) : $('address');
+    const field = kind() === 'serial' ? ($('port').hidden ? $('ports') : $('port'))
+      : nativeRTT() ? $(runtime?.name ? 'rttDevice' : 'chooseRuntime') : $('address');
     field.focus();
     if (field.tagName === 'INPUT') field.select();
   });
@@ -1110,7 +1181,8 @@ export function emptyState() {
     {
       serial: '选择串口和波特率，或将日志文件拖到这里。',
       rtt: backend() === 'socket' ? '请先启动 RTT 服务，再点击连接。'
-        : backend() === 'jlink' && $('rttDetection').value === 'auto'
+        : nativeRTT() && !runtime?.name ? '请先选择 J-Link 驱动库，再连接探针。'
+        : nativeRTT() || (backend() === 'jlink' && $('rttDetection').value === 'auto')
           ? '接好 USB 探针，确认芯片型号后点击连接。'
           : '确认固件已初始化 RTT，核对左侧参数后点击连接。',
       'tcp-client': '输入远端地址，或将日志文件拖到这里。',

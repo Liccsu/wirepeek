@@ -18,7 +18,8 @@ test('JLinkCDC, jlink and usbccgp identify only MI_02 as the debug interface', (
   assert.match(failed.details, /LIBUSB_ERROR_NOT_FOUND/);
   assert.equal(failed.guide, true);
   assert.equal(failed.target, 'USB\\VID_1366&PID_0105&MI_02（Interface 2）');
-  assert.match(failed.advice, /MI_02.*jlink.*无法打开.*WinUSB/);
+  assert.match(failed.advice, /MI_02.*jlink.*无法打开.*J-Link 直连.*无需更换驱动/);
+  assert.doesNotMatch(failed.advice, /WinUSB|Zadig/);
   assert.doesNotMatch(failed.advice, /MI_00|可能/);
   const otherUSB = { ...serial, service: 'WinUSB' };
   const mixed = diagnostic({ interfaces: [parent, debug, otherUSB], devices: [device(0)] }, true);

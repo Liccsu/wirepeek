@@ -34,7 +34,7 @@ function describeInterface(i) {
 
 // SetupAPI describes interfaces, while libusb_open addresses a whole device.
 // A PID alone cannot identify one of several identical probes. Only show
-// binding instructions for a single, unambiguous, vendor-specific interface.
+// the switch to native J-Link for a single, unambiguous, vendor-specific interface.
 export function diagnostic(result, open) {
   const { enumerationError, accessError } = result;
   const all = result.interfaces || [], devices = result.devices || [];
@@ -87,10 +87,10 @@ export function diagnostic(result, open) {
     return message('未能确认独立的调试接口，请保留驱动并检查复合设备。');
   if (device?.code === 0)
     return message('USB 设备可打开，但' + port + ' 使用专用驱动。请点击「连接」验证实际访问。');
-  const reason = device ? '内置 OpenOCD 无法打开，请核对 WinUSB 绑定。' : '内置 OpenOCD 可能无法访问，请核对 WinUSB 绑定。';
+  const reason = device ? 'OpenOCD 无法打开。' : 'OpenOCD 可能无法访问。';
   const label = mi ? '（Interface ' + parseInt(mi, 16) + '）' : '';
   return {
-    advice: port + ' 使用 ' + debug.service + ' 专用驱动。' + reason,
+    advice: port + ' 使用 ' + debug.service + ' 专用驱动。' + reason + '请切换到「J-Link 直连」，无需更换驱动。',
     details, guide: true, target: 'USB\\' + debug.id + label,
   };
 }

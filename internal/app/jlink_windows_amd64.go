@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/Liccsu/wirepeek/internal/transport"
+	"github.com/egoist/mygo"
 	"golang.org/x/sys/windows"
 )
 
@@ -63,4 +65,22 @@ func deviceManagerError(err error) error {
 	default:
 		return fmt.Errorf("无法打开设备管理器，可按 Win+X 手动打开。%w", err)
 	}
+}
+
+func (t *Terminal) JLinkRuntime() transport.JLinkRuntimeInfo {
+	return transport.JLinkInfo()
+}
+
+func (t *Terminal) ChooseJLinkRuntime(ctx context.Context) (transport.JLinkRuntimeInfo, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent: mygo.CallerWindow(ctx), Title: "选择可信的本机 J-Link 通信库",
+		Filters: []mygo.FileFilter{{Name: "JLink_x64.dll 或 JLinkARM.dll", Extensions: []string{"dll"}}},
+	})
+	if err != nil {
+		return transport.JLinkRuntimeInfo{}, err
+	}
+	if len(paths) == 0 {
+		return transport.JLinkInfo(), nil
+	}
+	return transport.SelectJLinkLibrary(paths[0])
 }

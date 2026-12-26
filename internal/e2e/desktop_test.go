@@ -272,6 +272,23 @@ func TestDesktop(t *testing.T) {
 	wait(`el('kind').value==='rtt' && document.querySelector('[data-kind=rtt]').tabIndex===0`)
 	settle()
 	captureScreen("rtt")
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		// The machine may have no J-Link library or probe. Check the form
+		// without opening a device, then explicitly exercise OpenOCD below.
+		wait(`el('rttBackend').value==='native' && el('rttBackend').selectedIndex===0 &&
+			el('usbFields').hidden && el('usbCheck').hidden && el('managedFields').hidden &&
+			!el('runtimeFields').hidden && el('runtimeMessage').textContent.length>0 &&
+			el('rttFixed').disabled && el('networkFields').disabled && !el('address').value &&
+			!el('keepalive').willValidate && !el('rttDevice').value && el('rttDetection').value==='auto' &&
+			el('rttTransport').value==='swd' && el('speedKhz').value==='4000' && el('channel').value==='0' &&
+			!el('rttOptions').open && !el('connectionForm').checkValidity()`)
+		act(`changeField('rttDetection','address')`)
+		wait(`el('rttDevice').willValidate && el('searchAddress').willValidate &&
+			!el('searchSize').willValidate && !el('connectionForm').checkValidity()`)
+		act(`changeField('rttDetection','auto');changeField('rttBackend','jlink')`)
+	} else {
+		wait(`!el('rttBackend').querySelector('option[value=native]')`)
+	}
 	wait(`el('rttBackend').value==='jlink' && el('probe').value==='jlink' &&
 		!el('rttDevice').value && el('rttDetection').value==='auto' &&
 		el('rttTransport').value==='swd' && el('speedKhz').value==='4000' && el('channel').value==='0' &&

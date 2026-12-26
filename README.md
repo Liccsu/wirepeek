@@ -174,39 +174,41 @@ go run ./cmd/faultdiff lookup -report group.json -context 30 -- 1 a.json a.elf 3
 
 ## SEGGER RTT
 
-**首次连接**　给目标板上电，确保固件已初始化 RTT。接好 USB 探针和 SWD，关闭占用探针的调试会话。选择「RTT → USB 直连」和探针，从列表中选择目标芯片，保留「自动检测」并点击「连接」。默认使用 SWD、4000 kHz、通道 0，本机端口自动分配。首次使用不预选芯片，桌面连接成功后才记住型号。
+**Windows x64 的 J-Link**　接好探针，给目标板上电，确保固件正在运行且已经初始化 RTT。选择「RTT → J-Link 直连」，从列表中选择实际芯片，保留「自动检测」，点击「连接」。默认使用 SWD、4000 kHz、通道 0。首次不预选芯片，连接成功后记住型号。直连不使用监听地址，无需 OpenOCD、RTT Viewer 或 Commander，无需替换 USB 驱动。
 
-Windows x64 随包提供 OpenOCD 和 libusb。直连无需安装其他 RTT 软件，也无需提供其路径。自动检测只接受内置型号，界面和连接后端都会核对。芯片没有列出时请使用固件提供的地址或实际 RAM 范围。旧版停用的方案保留原参数和收藏命令，载入后请核对并另存 USB 直连方案。
+WirePeek 查找本机安装的 J-Link 通信库，包括 Keil MDK 登记的库。只装了 USB 驱动时可能缺少该库。未检测到时可选择本机可信的 `JLink_x64.dll` 或 `JLinkARM.dll`。Windows x64 发布包自带 WirePeek 的 32 位通信进程，不分发厂商 DLL。手动选择只在本机生效，文件变更后需要重新选择。「探针与驱动库」可指定十进制序列号、通道或其他通信库。接入多支探针时需指定序列号。
+
+**与 Keil 配合**　保留当前驱动和调试配置。直接连接前请结束占用同一探针的调试会话。若正在调试且会话已开放 [RTT TCP 通道](https://kb.segger.com/J-Link_RTT_TELNET_Channel)，选择「已有 RTT TCP 服务」复用它。WirePeek 不会自动抢占探针或切换连接方式。
+
+J-Link 直连的三种模式都要求从列表中选择目标型号，连接时再由通信库核对。确认上行通道可用后才显示已连接。发送还需要固件配置对应的下行通道。芯片未列出时，可在兼容探针上选择 OpenOCD 手动指定地址或搜索范围。已有 OpenOCD 方案仍按原方式打开。
 
 | RTT 控制块 | 使用方法 |
 | --- | --- |
-| 自动检测 | OpenOCD 按所选型号从 `0x20000000` 起搜索片上 SRAM，预设包括 [GD32F307ZG](https://www.gd32mcu.com/data/documents/datasheet/GD32F307xx%20Datasheet%20Rev3.0.pdf)、[STM32F103C8 / CB](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf) 和 [STM32F103VE / ZE](https://www.st.com/resource/en/datasheet/stm32f103ve.pdf)。 |
+| 自动检测 | J-Link 直连使用通信库的芯片数据库。OpenOCD 按所选型号从 `0x20000000` 起搜索片上 SRAM，预设包括 [GD32F307ZG](https://www.gd32mcu.com/data/documents/datasheet/GD32F307xx%20Datasheet%20Rev3.0.pdf)、[STM32F103C8 / CB](https://www.st.com/resource/en/datasheet/stm32f103c8.pdf) 和 [STM32F103VE / ZE](https://www.st.com/resource/en/datasheet/stm32f103ve.pdf)。 |
 | 指定地址 | 已从固件的 map 文件查到 `_SEGGER_RTT` 时，只填该符号的地址。 |
 | 搜索范围 | 芯片不在列表中或控制块位于另一段内存时，按链接脚本填写 RAM 起始地址和字节数。 |
 
-「探针与端口选项」可以指定序列号、RTT 通道和固定的本机监听地址。
+OpenOCD 的「探针与端口选项」可以指定序列号、RTT 通道和固定的本机监听地址。
 
-- **USB 直连**　支持 Cortex-M，探针可选 J-Link、ST-Link 或 CMSIS-DAP / DAPLink，接口可选 SWD 或 JTAG。Windows x64 随附 [xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6)，首次使用提取到用户缓存目录。程序依次查找 `WIREPEEK_OPENOCD`、内置副本、程序同目录和 `PATH`。其他平台需提供 OpenOCD。
+- **OpenOCD**　支持 Cortex-M，探针可选 J-Link、ST-Link 或 CMSIS-DAP / DAPLink，接口可选 SWD 或 JTAG。Windows x64 随附 [xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-6)，首次使用提取到用户缓存目录。程序依次查找 `WIREPEEK_OPENOCD`、内置副本、程序同目录和 `PATH`。其他平台需提供 OpenOCD。
 - **外部 OpenOCD 配置**　指定程序及探针、芯片的 `.cfg` 文件。两种托管方式均只使用回环地址，启动等待上限 10 秒。
 - **已有 RTT TCP 服务**　直接连接已有服务，默认地址为 `127.0.0.1:19021`。服务端负责探针、芯片和通道配置。
 
-### Windows 上的 J-Link USB 检测
+### Windows 上的 OpenOCD USB 检测
 
-在「USB 直连 → J-Link」下点击「检测 USB」，无需选择芯片。WirePeek 读取 Windows 当前的设备和驱动服务，用随包的 libusb 试开 VID 为 `1366` 且 PID 在内置 J-Link 列表中的候选设备并立即关闭。检测不会连接芯片、复位目标、占用调试接口或更换驱动。连接失败时可展开查看原始日志。USB 打开失败时会自动刷新系统驱动信息。
+在「OpenOCD → J-Link」下点击「检测 USB」，无需选择芯片。WirePeek 读取 Windows 当前的设备和驱动服务，用随包的 libusb 试开 VID 为 `1366` 且 PID 在内置 J-Link 列表中的候选设备并立即关闭。检测不会连接芯片、复位目标、占用调试接口或更换驱动。连接失败时可展开查看原始日志。USB 打开失败时会自动刷新系统驱动信息。
 
 | 检测结果 | 下一步 |
 | --- | --- |
 | Windows 未枚举到设备 | 检查 USB 数据线、接口和探针供电，重新插拔后再检测。 |
-| `Failed to open device: LIBUSB_ERROR_NOT_FOUND`，随后 `No J-Link device found` | USB 打开失败，尚未进入芯片连接。展开错误码，核对调试接口绑定的驱动。 |
+| `Failed to open device: LIBUSB_ERROR_NOT_FOUND`，随后 `No J-Link device found` | USB 打开失败，尚未进入芯片连接。展开错误码，若调试接口使用 jlink 专用驱动，请选择「J-Link 直连」。 |
 | `LIBUSB_ERROR_ACCESS` 或 `LIBUSB_ERROR_BUSY` | 检查设备权限，退出占用探针的其他调试会话后重试。 |
 | libusb 打开成功 | 点击「连接」继续验证探针、目标和 RTT。若指定过探针序列号，检查是否一致。 |
 | 找不到控制块 | 检查固件是否已执行 RTT 初始化，核对芯片型号、控制块地址或搜索范围。 |
 
 Windows 能枚举设备时，[专用驱动仍可能与 OpenOCD 不兼容](https://kb.segger.com/OpenOCD)。若调试接口使用 `jlink` 而 libusb 打开失败，提高 WirePeek 的运行权限无法解决驱动不兼容。「设备管理器」按钮通过 Windows 系统打开管理控制台，系统可能请求授权。也可以按 Win+X 打开设备管理器。
 
-只接入一支探针。展开检测详情可查看系统提供的驱动服务、供应商、版本和 INF 文件名。以 `JLinkCDC` 在 `MI_00`、`jlink` 在 `MI_02` 的复合设备为例，调试接口是 Interface 2。接口号以实际检测结果为准。请在「属性 → 详细信息 → 硬件 ID」核对 VID、PID 和 MI。**不要替换复合父设备、串口或存储接口的驱动。**
-
-若需要保留现有 Keil 调试环境，建议保持当前驱动，可改用另一支兼容探针。已绑定 WinUSB 时先排查占用和接口匹配。若确认调试接口需要 WinUSB，请先记录原驱动和恢复方式。确认可接受对其他软件的影响后，可在 [Zadig](https://zadig.akeo.ie/) 的 Options → List All Devices 中核对该接口和当前驱动，仅为目标调试接口选择 WinUSB，再重新插拔并检测。无法确认接口时保留现状。
+若检测到复合设备的 `MI_00` 为 `JLinkCDC`，`MI_02` 为 `jlink`，且 libusb 无法打开，请直接切换「J-Link 直连」。保留调试接口、串口和复合父设备的驱动。
 
 `CONNECTED` 表示数据链路已建立。托管进程的诊断单独显示。`Target halted` 保留当前窗口，明确的复位诊断结束旧窗口。纯 TCP 字节流不提供探针状态。
 
@@ -267,6 +269,7 @@ macOS 可用 `⌘` 代替 `Ctrl`。系统占用组合键时可用工具栏按钮
 | --- | --- |
 | `internal/app/` | 桌面窗口、终端操作、设置、文件对话框和 MCP 启动参数 |
 | `internal/engine/`、`internal/stream/` | 会话、收发、录制、分帧、搜索和触发捕获 |
+| `internal/jlink/` | Windows J-Link 通信库发现、原生 RTT 和通信进程协议 |
 | `internal/transport/` | 串口、RTT、TCP 和随程序分发的 OpenOCD |
 | `internal/timeline/` | 多通道联合记录的 JSON 格式与回读校验 |
 | `internal/harness/` | MCP 工具、权限和本地代理 |
