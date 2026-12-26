@@ -197,12 +197,16 @@ Windows x64 随包提供 OpenOCD 和 libusb。直连无需安装其他 RTT 软�
 | 检测结果 | 下一步 |
 | --- | --- |
 | Windows 未枚举到设备 | 检查 USB 数据线、接口和探针供电，重新插拔后再检测。 |
-| `Failed to open device: LIBUSB_ERROR_NOT_FOUND`，随后 `No J-Link device found` | USB 打开失败，尚未进入芯片连接。查看调试候选接口绑定的驱动。 |
+| `Failed to open device: LIBUSB_ERROR_NOT_FOUND`，随后 `No J-Link device found` | USB 打开失败，尚未进入芯片连接。展开错误码，核对调试接口绑定的驱动。 |
 | `LIBUSB_ERROR_ACCESS` 或 `LIBUSB_ERROR_BUSY` | 检查设备权限，退出占用探针的其他调试会话后重试。 |
 | libusb 打开成功 | 点击「连接」继续验证探针、目标和 RTT。若指定过探针序列号，检查是否一致。 |
 | 找不到控制块 | 检查固件是否已执行 RTT 初始化，核对芯片型号、控制块地址或搜索范围。 |
 
-Windows 系统能枚举设备时，[专用驱动仍可能与 OpenOCD 不兼容](https://kb.segger.com/OpenOCD)。只接入一支探针，在设备管理器的「属性 → 详细信息 → 硬件 ID」核对 VID、PID 和接口编号 MI。标记为调试候选的接口只匹配 USB 类和子类。**不要替换整个复合设备、串口或存储接口的驱动。** 已绑定 WinUSB 时先排查占用和接口匹配。若确认调试接口需要 WinUSB，请先记录原驱动和恢复方式。更换可能影响其他调试软件。确认可以接受后可用 [Zadig](https://zadig.akeo.ie/) 为该接口选择 WinUSB，再重新插拔并检测。无法确认接口时保留现状。
+Windows 能枚举设备时，[专用驱动仍可能与 OpenOCD 不兼容](https://kb.segger.com/OpenOCD)。若调试接口使用 `jlink` 而 libusb 打开失败，提高 WirePeek 的运行权限无法解决驱动不兼容。「设备管理器」按钮通过 Windows 系统打开管理控制台，系统可能请求授权。也可以按 Win+X 打开设备管理器。
+
+只接入一支探针。展开检测详情可查看系统提供的驱动服务、供应商、版本和 INF 文件名。以 `JLinkCDC` 在 `MI_00`、`jlink` 在 `MI_02` 的复合设备为例，调试接口是 Interface 2。接口号以实际检测结果为准。请在「属性 → 详细信息 → 硬件 ID」核对 VID、PID 和 MI。**不要替换复合父设备、串口或存储接口的驱动。**
+
+若需要保留现有 Keil 调试环境，建议保持当前驱动，可改用另一支兼容探针。已绑定 WinUSB 时先排查占用和接口匹配。若确认调试接口需要 WinUSB，请先记录原驱动和恢复方式。确认可接受对其他软件的影响后，可在 [Zadig](https://zadig.akeo.ie/) 的 Options → List All Devices 中核对该接口和当前驱动，仅为目标调试接口选择 WinUSB，再重新插拔并检测。无法确认接口时保留现状。
 
 `CONNECTED` 表示数据链路已建立。托管进程的诊断单独显示。`Target halted` 保留当前窗口，明确的复位诊断结束旧窗口。纯 TCP 字节流不提供探针状态。
 

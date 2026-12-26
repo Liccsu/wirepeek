@@ -26,6 +26,9 @@ type USBInterface struct {
 	ID              string `json:"id"`
 	Service         string `json:"service"`
 	VendorInterface bool   `json:"vendorInterface"`
+	Provider        string `json:"provider,omitempty"`
+	Version         string `json:"version,omitempty"`
+	INF             string `json:"inf,omitempty"`
 }
 
 // The supported PID set in the pinned Windows xPack 0.12.0-6 libjaylink.
@@ -85,6 +88,25 @@ func vendorInterface(ids []string) bool {
 	return false
 }
 
+// devpkey.h: DEVPKEY_Device_DriverVersion, DriverInfPath and DriverProvider.
+// These are optional display fields, never commands or input to driver selection.
+func driverDetails(set windows.DevInfo, dev *windows.DevInfoData, iface *USBInterface) {
+	key := windows.DEVPROPKEY{FmtID: windows.DEVPROPGUID{
+		Data1: 0xa8b865dd, Data2: 0x2e3d, Data3: 0x4094,
+		Data4: [8]byte{0xad, 0x97, 0xe5, 0x93, 0xa7, 0x0c, 0x75, 0xd6},
+	}}
+	read := func(id windows.DEVPROPID) string {
+		key.PID = id
+		v, _ := windows.SetupDiGetDeviceProperty(set, dev, &key)
+		s, _ := v.(string)
+		return s
+	}
+	iface.Version, iface.Provider = read(3), read(9)
+	if inf := read(5); inf != "" {
+		iface.INF = filepath.Base(inf)
+	}
+}
+
 func enumerateUSB(r *USBReport) error {
 	set, err := windows.SetupDiGetClassDevsEx(nil, "USB", 0, windows.DIGCF_PRESENT|windows.DIGCF_ALLCLASSES, 0, "")
 	if err != nil {
@@ -110,6 +132,9 @@ func enumerateUSB(r *USBReport) error {
 			compatible, _ := set.DeviceRegistryProperty(dev, windows.SPDRP_COMPATIBLEIDS)
 			ids, _ := compatible.([]string)
 			iface.VendorInterface = vendorInterface(ids)
+			if iface.VendorInterface && !iface.Unsupported {
+				driverDetails(set, dev, &iface)
+			}
 			r.Interfaces = append(r.Interfaces, iface)
 		}
 	}

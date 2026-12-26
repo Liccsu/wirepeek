@@ -177,16 +177,22 @@ async function checkUSB(open) {
   checkingUSB = $('checkUSB').disabled = true;
   $('connect').disabled = true;
   $('usbReport').hidden = false;
+  $('deviceManager').hidden = $('usbEvidence').hidden = true;
+  $('usbEvidence').open = false;
   $('usbGuide').hidden = true;
   $('usbGuide').open = false;
   text('usbAdvice', open ? '正在测试 USB 访问…' : '正在读取 Windows 驱动信息…');
   text('usbDetails', '');
+  text('usbBinding', '');
   try {
     const result = await call('CheckJLinkUSB', open);
     if (revision !== usbRevision) return;
-    const { advice, details, guide } = diagnostic(result, open);
+    const { advice, details, guide, target } = diagnostic(result, open);
     text('usbAdvice', advice);
     text('usbDetails', details);
+    text('usbEvidenceTitle', details.match(/LIBUSB_ERROR_[A-Z_]+/)?.[0] || '接口与驱动详情');
+    $('usbEvidence').hidden = !details;
+    text('usbBinding', target || '');
     $('usbGuide').hidden = !guide;
     $('deviceManager').hidden = false;
   } catch (err) {
@@ -847,7 +853,16 @@ export function initConnections(startup) {
   bundled = startup.bundled;
   windowsUSB = startup.os === 'windows' && startup.arch === 'amd64';
   click('checkUSB', () => checkUSB(true));
-  click('deviceManager', () => call('OpenDeviceManager'));
+  click('deviceManager', async () => {
+    const button = $('deviceManager');
+    if (button.hidden || button.disabled) return;
+    button.disabled = true;
+    try {
+      await call('OpenDeviceManager');
+    } finally {
+      button.disabled = false;
+    }
+  });
   click('zadigSite', () => call('OpenProjectLink', 'usb-driver'));
   on('timedCapture', 'change', captureHint);
   captureHint();
