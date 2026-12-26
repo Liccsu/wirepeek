@@ -2145,11 +2145,20 @@ test('USB detection works before selecting a chip and failed opens refresh PnP w
     window.mygo.call = async (method, open) => {
       assert.equal(method, 'Terminal.CheckJLinkUSB');
       calls.push(open);
-      return { interfaces: [{ id: 'VID_1366&PID_0105&MI_00', service: 'JLink' }],
+      return { interfaces: [
+        { id: 'VID_1366&PID_0105&MI_00', service: 'JLinkCDC' },
+        { id: 'VID_1366&PID_0105&MI_02', service: 'jlink', vendorInterface: true },
+        { id: 'VID_1366&PID_0105', service: 'usbccgp' },
+      ],
         devices: open ? [{ pid: '0105', code: -5 }] : [] };
     };
     await get('checkUSB').events.click();
     assert.match(get('usbDetails').textContent, /LIBUSB_ERROR_NOT_FOUND/);
+    assert.equal(get('usbEvidenceTitle').textContent, 'LIBUSB_ERROR_NOT_FOUND');
+    assert.equal(get('usbEvidence').open, false);
+    assert.match(get('usbAdvice').textContent, /MI_02.*无法打开/);
+    assert.match(get('usbBinding').textContent, /MI_02（Interface 2）/);
+    assert.equal(get('usbGuide').hidden, false);
     const error = 'Warn : Failed to open device: LIBUSB_ERROR_NOT_FOUND\nError: No J-Link device found';
     connectionStatus({ state: 'DISCONNECTED', error }, {}, true);
     await new Promise(setImmediate);
@@ -2157,6 +2166,20 @@ test('USB detection works before selecting a chip and failed opens refresh PnP w
     assert.equal(get('transportError').textContent, error);
     assert.match(get('usbDetails').textContent, /MI_00/);
     assert.doesNotMatch(get('usbDetails').textContent, /LIBUSB/);
+    assert.equal(get('usbEvidenceTitle').textContent, '接口与驱动详情');
+    const launches = [];
+    window.mygo.call = async (...args) => { launches.push(args); };
+    await Promise.all([get('deviceManager').events.click(), get('deviceManager').events.click()]);
+    assert.deepEqual(launches, [['Terminal.OpenDeviceManager']]);
+    assert.equal(get('deviceManager').disabled, false);
+    window.mygo.call = async () => ({
+      interfaces: [{ id: 'VID_1366&PID_0105&MI_02', service: 'WinUSB', vendorInterface: true }],
+      devices: [{ pid: '0105', code: 0 }],
+    });
+    await get('checkUSB').events.click();
+    assert.equal(get('usbGuide').hidden, true);
+    assert.equal(get('usbBinding').textContent, '');
+    assert.match(get('usbAdvice').textContent, /继续验证/);
     get('probe').value = 'stlink';
     await get('probe').events.change();
     assert.equal(get('usbCheck').hidden, true);

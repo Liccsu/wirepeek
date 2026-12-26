@@ -143,11 +143,14 @@ fieldset > label, fieldset .pair, .port-field, #port, #baud, #options label { ma
 #rttSelector.pair { margin-bottom: 0 }
 #rttHint { margin-bottom: 12px }
 #usbCheck { margin: -6px 0 10px }
-#usbCheck .between { flex-wrap: wrap; margin-inline: -6px }
+#usbCheck .between { flex-wrap: wrap; margin-inline-start: -6px }
 #usbCheck button { color: var(--accent); font-size: .8125rem }
+#deviceManager { margin-inline-start: auto; padding-inline: 4px }
 #usbAdvice { color: var(--secondary); margin: 3px 0 6px }
-#usbDetails { font: .75rem/1.55 var(--mono); user-select: text; white-space: pre-wrap }
-#usbGuide summary { margin-top: 6px; font-size: .8125rem }
+#usbDetails, #usbBinding { font: .75rem/1.55 var(--mono); user-select: text; white-space: pre-wrap }
+#usbBinding { color: var(--text); margin-block: 6px; font-weight: 600 }
+#usbReport summary { font-size: .8125rem }
+#usbEvidenceTitle { min-width: 0; overflow-wrap: anywhere }
 #usbGuide p { margin-top: 6px }
 .connect-actions {
   position: sticky;

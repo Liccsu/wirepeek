@@ -18,14 +18,28 @@ const errors = new Map([
   [-11, 'NO_MEM'], [-12, 'NOT_SUPPORTED'], [-99, 'OTHER'],
 ]);
 
-// Windows reports interfaces, libusb opens whole devices. Never infer a
-// one-to-one mapping from a PID, especially with several identical probes.
+const compatible = /^(winusb|libusbk|libusb0)$/i;
+const dedicated = /^(?:usb)?j-?link(?:arm|x64|usb)?$|^(?:segger|usbbulk)/i;
+const serial = /^(?:jlinkcdc|usbser|usbcdc)/i;
+const other = /^(?:usbccgp|usbstor|uaspstor|hidusb)$/i;
+
+function describeInterface(i) {
+  const role = i.unsupported ? '未支持' : serial.test(i.service) ? '串口，保留'
+    : /^usbccgp$/i.test(i.service) ? '复合父设备，保留' : other.test(i.service) ? '其他接口，保留'
+    : i.vendorInterface ? '调试候选' : '';
+  const driver = [i.provider, i.version, i.inf].filter(Boolean).join(' · ');
+  return i.id + ' · ' + (i.service || '未读到驱动服务') + (role ? '（' + role + '）' : '') +
+    (driver ? '\n' + driver : '');
+}
+
+// SetupAPI describes interfaces, while libusb_open addresses a whole device.
+// A PID alone cannot identify one of several identical probes. Only show
+// binding instructions for a single, unambiguous, vendor-specific interface.
 export function diagnostic(result, open) {
   const { enumerationError, accessError } = result;
   const all = result.interfaces || [], devices = result.devices || [];
   const interfaces = all.filter(i => !i.unsupported);
-  const lines = all.map(i => i.id + ' · ' + (i.service || '未读到驱动服务') +
-    (i.unsupported ? '（未支持）' : i.vendorInterface ? '（调试候选）' : ''));
+  const lines = all.map(describeInterface);
   if (enumerationError) lines.push('Windows · ' + enumerationError);
   if (accessError) lines.push('libusb · ' + accessError);
   for (const d of devices) {
@@ -33,35 +47,50 @@ export function diagnostic(result, open) {
     const status = d.code === 0 ? '打开成功' : error ? 'LIBUSB_ERROR_' + error : '错误 ' + d.code;
     lines.push('libusb · PID_' + d.pid + ' · ' + status);
   }
-  const accessible = devices.filter(d => d.code === 0).length;
-  const candidates = interfaces.filter(i => i.vendorInterface);
-  const drivers = candidates.length ? candidates : interfaces;
-  const winusb = drivers.some(i => /^(winusb|libusbk|libusb0)$/i.test(i.service));
-  const legacy = drivers.some(i => /^(jlink|j-link|segger|usbbulk)/i.test(i.service));
-  const binding = '请在设备管理器中按硬件 ID 核对 J-Link 调试接口的 WinUSB 驱动。切勿改动复合父设备、串口或存储接口。更换驱动可能影响其他调试软件。';
   const details = lines.join('\n');
-  const guide = message => ({ advice: message + binding, details, guide: true });
-  let advice;
-  if (enumerationError || accessError) advice = '检测未完成，请查看下方错误后重试。';
-  else if (all.length && !interfaces.length && !devices.length)
-    advice = '内置 OpenOCD 的 J-Link 列表不含此 PID。请保留当前驱动，核对探针型号。';
-  else if (!interfaces.length && !devices.length)
-    advice = 'Windows 未枚举到 VID_1366 设备。请检查 USB 数据线、接口和探针供电后重新检测。';
-  else if (devices.length > 1)
-    advice = '检测到多个 USB 候选设备。请单独接入目标探针再检测，避免混淆接口。';
-  else if (accessible && candidates.length && !winusb)
-    return guide('USB 设备可打开，但调试候选接口未识别到兼容驱动。');
-  else if (accessible)
-    advice = '内置 libusb 可以打开设备。请点击「连接」继续验证探针、芯片和 RTT。';
-  else if (open && devices[0]?.code === -6) advice = 'USB 接口被占用，请关闭其他调试会话再检测。';
-  else if (open && devices[0]?.code === -3) advice = 'USB 访问被拒绝，请检查设备权限和占用情况。';
-  else if (open && devices[0]?.code === -4) advice = '检测期间设备已断开，请重新插拔后重试。';
-  else if (open && devices.length && ![-5, -12].includes(devices[0].code))
-    advice = '内置 libusb 打开设备失败，请核对下方错误。';
-  else if (winusb)
-    advice = 'Windows 已识别兼容驱动。请核对它是否绑定到调试接口，关闭占用探针的程序后重试。';
-  else if (interfaces.length)
-    return guide(legacy ? '检测到专用驱动，OpenOCD 可能无法访问。' : '未识别到兼容驱动。');
-  else advice = '系统枚举结果发生变化，请重新检测。';
-  return { advice, details, guide: false };
+  const message = advice => ({ advice, details, guide: false });
+  if (enumerationError || accessError) return message('检测未完成，请查看下方错误后重试。');
+  if (all.length && !interfaces.length && !devices.length)
+    return message('内置 OpenOCD 的 J-Link 列表不含此 PID。请保留当前驱动，核对探针型号。');
+  if (!interfaces.length && !devices.length)
+    return message('Windows 未枚举到 VID_1366 设备。请检查 USB 数据线、接口和探针供电后重新检测。');
+
+  const candidates = interfaces.filter(i => i.vendorInterface && !serial.test(i.service) && !other.test(i.service));
+  const bases = interfaces.map(i => i.id.split('&MI_')[0]);
+  const parents = interfaces.filter(i => !i.id.includes('&MI_'));
+  if (devices.length > 1 || candidates.length > 1 || parents.length > 1 || new Set(bases).size > 1)
+    return message('检测到多个 USB 候选设备或接口。请单独接入目标探针再检测，避免混淆接口。');
+  const device = devices[0];
+  if (!interfaces.length || (device && bases[0] !== 'VID_1366&PID_' + device.pid))
+    return message('系统枚举结果发生变化，请重新检测。');
+  if (open && !device)
+    return message('Windows 检测到了探针，但内置 libusb 没有枚举到匹配设备。请重新插拔后检测。');
+  if (device?.code === -6) return message('USB 接口被占用，请关闭其他调试会话再检测。');
+  if (device?.code === -3) return message('USB 访问被拒绝，请检查设备权限和占用情况。');
+  if (device?.code === -4) return message('检测期间设备已断开，请重新插拔后重试。');
+  if (device && ![0, -5, -12].includes(device.code))
+    return message('内置 libusb 打开设备失败，请核对下方错误。');
+
+  const debug = candidates[0];
+  if (!debug)
+    return message('未能确认 J-Link 调试接口。请保留当前驱动，检查接口列表后重新检测。');
+  const mi = debug.id.match(/&MI_([0-9A-F]{2})$/)?.[1];
+  const port = mi ? '调试接口 MI_' + mi : 'J-Link 调试接口';
+  if (compatible.test(debug.service)) {
+    if (device?.code === 0)
+      return message('内置 libusb 可以打开设备。请点击「连接」继续验证探针、芯片和 RTT。');
+    return message(port + ' 已绑定兼容驱动 ' + debug.service + '。请关闭占用探针的程序后重试。');
+  }
+  if (!dedicated.test(debug.service))
+    return message(port + ' 未识别到兼容驱动。请先核对设备和驱动信息。');
+  if (!mi && interfaces.length > 1)
+    return message('未能确认独立的调试接口，请保留驱动并检查复合设备。');
+  if (device?.code === 0)
+    return message('USB 设备可打开，但' + port + ' 使用专用驱动。请点击「连接」验证实际访问。');
+  const reason = device ? '内置 OpenOCD 无法打开，请核对 WinUSB 绑定。' : '内置 OpenOCD 可能无法访问，请核对 WinUSB 绑定。';
+  const label = mi ? '（Interface ' + parseInt(mi, 16) + '）' : '';
+  return {
+    advice: port + ' 使用 ' + debug.service + ' 专用驱动。' + reason,
+    details, guide: true, target: 'USB\\' + debug.id + label,
+  };
 }

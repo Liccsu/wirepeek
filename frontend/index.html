@@ -122,15 +122,21 @@
               <fieldset id="usbCheck" hidden disabled>
                 <div class="between">
                   <button type="button" class="subtle" id="checkUSB" data-icon="cable" title="用内置 libusb 测试能否打开 USB 设备，不连接目标芯片">检测 USB</button>
-                  <button type="button" class="subtle" id="deviceManager" hidden>设备管理器</button>
+                  <button type="button" class="subtle" id="deviceManager" title="打开 Windows 设备管理器，系统可能请求授权" hidden>设备管理器</button>
                 </div>
                 <div id="usbReport" class="hint" role="status" hidden>
                   <p id="usbAdvice"></p>
-                  <div id="usbDetails"></div>
+                  <details id="usbEvidence" hidden>
+                    <summary><i data-icon="chevron-right"></i><span id="usbEvidenceTitle">接口与驱动详情</span></summary>
+                    <div id="usbDetails"></div>
+                  </details>
                   <details id="usbGuide" hidden>
-                    <summary><i data-icon="chevron-right"></i>如何核对驱动</summary>
-                    <p>仅接入一支探针。在设备管理器中打开「属性 → 详细信息 → 硬件 ID」，逐项核对 VID、PID 和接口号 MI。无法确认调试接口时请保留原驱动。</p>
-                    <p>若调试接口使用不兼容的专用驱动，先记录原驱动和恢复方式。确认能接受对其他软件的影响后，可用 Zadig 为该接口选择 WinUSB，重新插拔并检测。</p>
+                    <summary><i data-icon="chevron-right"></i>如何核对 WinUSB 驱动</summary>
+                    <p>更换驱动可能影响 Keil 等调试软件。需要保留原有调试环境时，请保留现有驱动，可改用另一支兼容探针。</p>
+                    <p>仅接入一支探针。在设备管理器的「属性 → 详细信息 → 硬件 ID」中核对下方调试接口，先记录原驱动和恢复方式。</p>
+                    <div id="usbBinding"></div>
+                    <p>切勿改动串口、存储接口或复合父设备。无法确认接口时请停止。</p>
+                    <p>若决定更换，可在 Zadig 中选择 Options → List All Devices，核对上述接口及当前驱动，再为该接口选择 WinUSB。重新插拔后点击「检测 USB」。</p>
                     <button class="subtle" type="button" id="zadigSite">访问 Zadig 网站</button>
                   </details>
                 </div>
