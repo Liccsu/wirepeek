@@ -61,6 +61,23 @@ try {
     [IO.Directory]::CreateDirectory($outputPath) | Out-Null
     $destination = Join-Path $outputPath "wirepeek-$TargetOS-$TargetArch"
     if ($TargetOS -eq 'windows') {
+        if ($TargetArch -eq 'amd64') {
+            # The 64-bit desktop can also use an installed 32-bit J-Link library.
+            $env:GOOS = 'windows'
+            $env:GOARCH = '386'
+            if ($env:OS -eq 'Windows_NT') {
+                & go test ./internal/jlink
+                if ($LASTEXITCODE -ne 0) { throw '32-bit J-Link tests failed.' }
+            }
+            & go build -trimpath -ldflags '-s -w' -o ./internal/transport/jlinkhost/wirepeek-jlink-386.exe ./cmd/jlinkhost
+            if ($LASTEXITCODE -ne 0) { throw '32-bit J-Link worker build failed.' }
+            $env:GOOS = ''
+            $env:GOARCH = ''
+            if ($env:OS -eq 'Windows_NT') {
+                & go test -count=1 -run '^TestNativeLibraryWorker32$' ./internal/transport
+                if ($LASTEXITCODE -ne 0) { throw 'Embedded J-Link worker test failed.' }
+            }
+        }
         # Run the CLI on the host. MyGo embeds the icon, manifest and version.
         $version = & go list -m -f '{{.Version}}' github.com/egoist/mygo
         if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'MyGo version missing from go.mod.' }

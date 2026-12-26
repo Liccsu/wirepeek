@@ -13,15 +13,16 @@ import (
 )
 
 type Startup struct {
-	Version    string                `json:"version"`
-	Arch       string                `json:"arch"`
-	Revision   uint64                `json:"revision"`
-	Settings   workspace.Settings    `json:"settings"`
-	Defaults   []stream.Rule         `json:"defaults"`
-	Bundled    bool                  `json:"bundled"`
-	RTTDevices []transport.RTTDevice `json:"rttDevices"`
-	OS         string                `json:"os"`
-	Warning    string                `json:"warning"`
+	JLinkRuntime transport.JLinkRuntimeInfo `json:"jlinkRuntime"`
+	Version      string                     `json:"version"`
+	Arch         string                     `json:"arch"`
+	Revision     uint64                     `json:"revision"`
+	Settings     workspace.Settings         `json:"settings"`
+	Defaults     []stream.Rule              `json:"defaults"`
+	Bundled      bool                       `json:"bundled"`
+	RTTDevices   []transport.RTTDevice      `json:"rttDevices"`
+	OS           string                     `json:"os"`
+	Warning      string                     `json:"warning"`
 }
 
 func (t *Terminal) Startup() Startup {
@@ -29,7 +30,8 @@ func (t *Terminal) Startup() Startup {
 	defer t.prefsMu.Unlock()
 	version, _ := t.version()
 	data := Startup{
-		Version: version, Arch: runtime.GOARCH,
+		JLinkRuntime: transport.JLinkInfo(),
+		Version:      version, Arch: runtime.GOARCH,
 		Defaults: stream.DefaultRules, OS: runtime.GOOS,
 		RTTDevices: transport.RTTDevices(),
 		Bundled:    runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && os.Getenv("WIREPEEK_OPENOCD") == "",

@@ -29,6 +29,10 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a -s '-scr
 
 新代理用命令前的游标核对行号与 HEX。旧代理不能恢复访问，新代理的发送、发送并等待和停止录制请求均须被拒绝，且前后读取正常。桌面断开 TCP 后，对端须直接读到 EOF。录制保持到桌面主动停止，核对全部 25 字节和零丢失。`TestProxyReattach` 仍覆盖代理进程异常退出后重新接入控制模式。未操作真实桌面窗口或设备。
 
+### Windows J-Link 直连
+
+运行 `go test -count=1 ./internal/jlink ./internal/transport`。检查通信库发现和手动选择、芯片和地址校验、模拟探针连接、通道检测、收发和关闭。驱动调用用 cdecl 回调模拟，通信进程使用真实管道。Windows x64 打包时再运行 32 位测试，并验证内嵌进程能返回无效库的加载错误。实机验收需分别核对 32 位和 64 位 J-Link 通信库、目标板持续输出、下行发送、拔插、占用、断开后 Keil 重新连接。测试不替换驱动，不改 Keil 配置。
+
 ### 托管 RTT 进程退出与诊断
 
 Windows x64 运行 `go test -run 'TestJLinkUSB|TestOpenDeviceManager' ./internal/transport ./internal/app`，覆盖系统 USB 枚举、随包 libusb 的重复加载及释放、实例标识脱敏和设备管理器的启动参数、取消及拒绝授权分支。测试替身不会启动管理控制台。运行 `node --test scripts/usb.test.mjs scripts/ports.test.mjs` 验证复合接口、驱动、原始错误、无效型号、上次连接记录和重检。实机验收时应分别核对普通用户启动设备管理器、取消授权、无探针、专用驱动、WinUSB 调试接口和真实 RTT 收发，确认 WirePeek 未修改 USB 驱动。

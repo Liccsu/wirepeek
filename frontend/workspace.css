@@ -151,7 +151,11 @@ fieldset > label, fieldset .pair, .port-field, #port, #baud, #options label { ma
 #usbBinding { color: var(--text); margin-block: 6px; font-weight: 600 }
 #usbReport summary { font-size: .8125rem }
 #usbEvidenceTitle { min-width: 0; overflow-wrap: anywhere }
-#usbGuide p { margin-top: 6px }
+#runtimeFields .between { flex-wrap: wrap; margin-top: 6px }
+#runtimeFields button { font-size: .8125rem; color: var(--accent) }
+#runtimeMessage { overflow-wrap: anywhere }
+#runtimeSlot #runtimeFields { margin-bottom: 12px }
+#runtimeSlot #runtimeMessage { color: var(--text) }
 .connect-actions {
   position: sticky;
   bottom: 0;
