@@ -143,6 +143,7 @@
                     <button type="button" class="outlined" id="chooseRuntime">选择驱动库…</button>
                     <button type="button" class="subtle" id="refreshRuntime">重新检测</button>
                   </div>
+                  <button type="button" class="subtle" id="forgetJLinkRetry" hidden>撤销 J-Link 重试授权</button>
                 </fieldset>
               </div>
               <fieldset id="builtinFields">
@@ -556,9 +557,10 @@
       <div class="actions"><button type="button" data-close>取消</button><button class="primary" id="confirmProfile">保存</button></div>
     </form>
   </dialog>
-  <dialog id="confirmDialog" aria-labelledby="confirmHeading">
+  <dialog id="confirmDialog" aria-labelledby="confirmHeading" aria-describedby="confirmMessage">
     <h2 id="confirmHeading"></h2>
     <p class="hint" id="confirmMessage"></p>
+    <label class="check" id="jlinkRetryOption" hidden><input type="checkbox" id="rememberJLinkRetry" aria-describedby="confirmMessage">本次运行内记住，仅限相同配置的手动连接</label>
     <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button id="confirmAction" value="confirm" class="danger"></button></form>
   </dialog>
   <dialog id="crcDialog" aria-labelledby="crcHeading">

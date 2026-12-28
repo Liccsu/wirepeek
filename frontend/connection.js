@@ -28,7 +28,7 @@ const addresses = new Map();
 const fixedListeners = new Set();
 let rangeEdited = false;
 let devices = [], windowsUSB = false, checkingUSB = false, usbRevision = 0;
-let runtime, checkingRuntime = false;
+let runtime, checkingRuntime = false, forgettingRetry = false;
 let addressKey = '',
   customBaud,
   bundled = false,
@@ -48,7 +48,7 @@ const kind = () => $('kind').value;
 const backend = () => $('rttBackend').value;
 const nativeRTT = () => kind() === 'rtt' && backend() === 'native';
 const connectBlocked = () => busy || submitting || checkingUSB ||
-  (nativeRTT() && (checkingRuntime || !runtime?.name));
+  (nativeRTT() && (checkingRuntime || forgettingRetry || !runtime?.name));
 const group = (id, visible) => {
   $(id).hidden = !visible;
   $(id).disabled = !visible;
@@ -216,11 +216,28 @@ function runtimeFields() {
   if ($('runtimeFields').parentElement !== slot) slot.append($('runtimeFields'));
   text('runtimeMessage', checkingRuntime ? '正在检测 J-Link 驱动库…'
     : runtime?.name || (runtime?.error || '未检测到 J-Link 驱动库。') + ' 请选择 JLink_x64.dll 或 JLinkARM.dll。');
-  $('chooseRuntime').disabled = $('refreshRuntime').disabled = checkingRuntime;
+  $('chooseRuntime').disabled = $('refreshRuntime').disabled = $('forgetJLinkRetry').disabled = checkingRuntime || forgettingRetry;
+}
+
+async function forgetJLinkRetry() {
+  const button = $('forgetJLinkRetry');
+  if (!nativeRTT() || button.hidden || button.disabled || submitting) return;
+  forgettingRetry = true;
+  runtimeFields();
+  try {
+    await call('ForgetJLinkRetry');
+    // Ignore pre-revocation polls still carrying the old permission.
+    if (formRevision) formRevision = { ...formRevision };
+    button.hidden = true;
+    notify('已撤销 J-Link 重试授权');
+  } finally {
+    forgettingRetry = false;
+    runtimeFields();
+  }
 }
 
 async function checkRuntime(choose) {
-  if (!windowsUSB || !nativeRTT() || checkingRuntime || busy || submitting) return;
+  if (!windowsUSB || !nativeRTT() || checkingRuntime || forgettingRetry || busy || submitting) return;
   // A new library can have the same display name. Start with a protected open again.
   if (formRevision) delete formRevision.jlinkRequest;
   checkingRuntime = true;
@@ -573,12 +590,19 @@ export function clearDisconnectTarget() {
   disconnectTarget = undefined;
   $('disconnect').disabled = true;
 }
-export function connectionStatus(s, recording, changed, connectionId, sessionId, liveReconnect, revision = reconnectRevision, localSession = false) {
+export function connectionStatus(s, recording, changed, connectionId, sessionId, liveReconnect, revision = reconnectRevision, localSession = false, retryRemembered = false) {
   const retry = !!s.retryAt,
     active = s.state !== 'DISCONNECTED' || retry;
-  const confirmationChanged = current.jlinkRetryConfirmation !== s.jlinkRetryConfirmation;
+  const confirmationChanged = current.jlinkRetryConfirmation !== s.jlinkRetryConfirmation ||
+    current.jlinkRetryManual !== s.jlinkRetryManual;
   const importing = s.state === 'IMPORTING';
   const live = s.state === 'CONNECTED';
+  // Connected sessions hide the whole settings fieldset. Keep revocation
+  // available without requiring a disconnect.
+  const forget = $('forgetJLinkRetry');
+  const slot = $(live && nativeRTT() ? 'activeLink' : 'runtimeFields');
+  if (forget.parentElement !== slot) slot.append(forget);
+  if (!forgettingRetry && forget.hidden !== !retryRemembered) forget.hidden = !retryRemembered;
   if (current.peer && (s.peer !== current.peer || !live)) {
     if (kind() === 'tcp-server') resetSendOptions();
     else resetSendDraft();
@@ -689,7 +713,7 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
     $('errorBox').open = false;
     text('transportError', s.error);
     const cause = s.error.split(/\r?\n/).find((line) => /^Error:/i.test(line));
-    text('errorBrief', (kind() === 'rtt' && rttError(s.error, s.jlinkRetryConfirmation)) || cause || s.error);
+    text('errorBrief', (kind() === 'rtt' && rttError(s)) || cause || s.error);
     $('errorBrief').title = s.error;
     if (!s.error) hideUSBReport();
     else if (!active && !$('usbCheck').hidden && usbError(s.error)) void checkUSB(false);
@@ -711,10 +735,12 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
   }
 }
 
-function rttError(error, jlinkRetryConfirmation) {
+function rttError({ error, jlinkRetryConfirmation, jlinkRetryManual }) {
   if (nativeRTT()) {
+    if (jlinkRetryManual)
+      return '为避免复位目标板，已停止自动重连。请手动点击「连接」，相同配置可使用已记住的授权。';
     if (jlinkRetryConfirmation === true)
-      return 'J-Link 通信库无法关闭重试，连接失败时可能复位目标板。再次点击「连接」可确认仅本次允许重试。';
+      return 'J-Link 通信库无法关闭重试，连接失败时可能复位目标板。再次点击「连接」，可选择仅本次允许或在本次运行内记住。';
     if (/J-Link (DLL 缺少|LoadLibraryEx)/.test(error))
       return 'J-Link 通信库不可用。请在「探针与驱动库」中选择兼容的 DLL。';
     const command = error.match(/JLINKARM_ExecCommand\s+"(\w+)/)?.[1];
@@ -750,8 +776,27 @@ function rttError(error, jlinkRetryConfirmation) {
     return '无法连接目标芯片。请检查供电和调试接口接线，或将速度降至 1000 kHz 后重试。';
 }
 
-// The backend grants a single retry for one failed manual open. Never infer
-// eligibility from DLL text or persist consent in a profile or reconnect policy.
+const allowOnce = '仅本次允许并连接';
+
+async function confirmJLinkRetry({ device, probeSerial }) {
+  if ($('confirmDialog').open) return;
+  const option = $('jlinkRetryOption'), remember = $('rememberJLinkRetry');
+  const scope = probeSerial ? '探针序列号 ' + probeSerial + '。'
+    : '未指定序列号。若记住授权，更换探针后也会生效。';
+  option.hidden = false;
+  remember.checked = false;
+  try {
+    if (await confirmAction('允许 J-Link 重试连接？',
+      '连接 ' + device + ' 失败时，J-Link 通信库可能重试并复位目标板，中断正在运行的程序。授权不适用于自动重连。' + scope,
+      allowOnce)) return remember.checked ? 'RememberJLinkRetry' : 'ConfirmJLinkRetry';
+  } finally {
+    option.hidden = true;
+    remember.checked = false;
+  }
+}
+
+// Only the host can request confirmation or apply a remembered permission.
+// Neither operation adds fields to a saved profile or a reconnect policy.
 function jlinkRetryAt(request) {
   if (request.rtt?.backend === 'native' && current.state === 'DISCONNECTED' && !current.retryAt &&
       current.jlinkRetryConfirmation === true && typeof current.at === 'string' && current.at &&
@@ -950,6 +995,10 @@ export function initConnections(startup) {
   }
   click('chooseRuntime', () => checkRuntime(true));
   click('refreshRuntime', () => checkRuntime(false));
+  click('forgetJLinkRetry', forgetJLinkRetry);
+  on('rememberJLinkRetry', 'change', () => {
+    if (!$('jlinkRetryOption').hidden) text('confirmAction', $('rememberJLinkRetry').checked ? '记住并连接' : allowOnce);
+  });
   click('checkUSB', () => checkUSB(true));
   click('deviceManager', async () => {
     const button = $('deviceManager');
@@ -1087,13 +1136,13 @@ export function initConnections(startup) {
     }
     const request = config();
     const failedAt = jlinkRetryAt(request);
+    let retryMethod;
     if (failedAt) {
       // Keep polling while the dialog is open so a superseded failure cannot be confirmed.
       submitting = $('connect').disabled = true;
       try {
-        if (!(await confirmAction('允许 J-Link 本次重试？',
-          `连接 ${request.rtt.device} 失败时，J-Link 通信库可能重试并复位目标板，导致正在运行的程序中断。仅本次连接生效，不改变自动重连设置。`,
-          '仅本次允许并连接'))) return;
+        retryMethod = await confirmJLinkRetry(request.rtt);
+        if (!retryMethod) return;
       } finally {
         submitting = false;
         $('connect').disabled = connectBlocked();
@@ -1112,7 +1161,7 @@ export function initConnections(startup) {
       const { reconnectMs, keepAliveSeconds, idleTimeoutSeconds } = request;
       linkTimers = { reconnectMs, keepAliveSeconds, idleTimeoutSeconds };
       if (canResume()) await call('ResumeSerial', request, current.at);
-      else if (failedAt) await call('ConfirmJLinkRetry', request, failedAt);
+      else if (retryMethod) await call(retryMethod, request, failedAt);
       else await call('Connect', request);
       revision.submitted = true;
       if (request.rtt?.backend === 'native') {

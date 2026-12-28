@@ -44,7 +44,8 @@ type RTTConfig struct {
 	Target     string `json:"target"`
 
 	// Set for a single local open. Never read from a profile or an RPC.
-	AllowConnectRetries bool `json:"-"`
+	AllowConnectRetries bool   `json:"-"`
+	JLinkRetryLibrary   string `json:"-"`
 
 	// Shared by both process backends.
 	ProbeSerial   string `json:"probeSerial"`

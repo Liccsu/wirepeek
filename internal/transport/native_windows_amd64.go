@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Liccsu/wirepeek/internal/jlink"
+	"golang.org/x/sys/windows"
 )
 
 //go:embed jlinkhost
@@ -25,8 +26,9 @@ var workers embed.FS
 const host32 = "jlinkhost/wirepeek-jlink-386.exe"
 
 type library struct {
-	path string
-	bits int
+	path         string
+	bits         int
+	expectedHash string // empty for automatic discovery
 }
 
 func (l library) info() JLinkRuntimeInfo {
@@ -56,9 +58,9 @@ func inspectLibrary(path string) (library, error) {
 	}
 	switch binary.LittleEndian.Uint16(h[4:]) {
 	case pe.IMAGE_FILE_MACHINE_AMD64:
-		return library{path, 64}, nil
+		return library{path: path, bits: 64}, nil
 	case pe.IMAGE_FILE_MACHINE_I386:
-		return library{path, 32}, nil
+		return library{path: path, bits: 32}, nil
 	}
 	return library{}, fmt.Errorf("%s 仅支持 x86 或 x64 通信库。", filepath.Base(path))
 }
@@ -142,13 +144,10 @@ func resolveLibrary() (library, error) {
 		if e != nil {
 			return library{}, e
 		}
-		hash, e := libraryFingerprint(l.path)
-		if e != nil {
-			return library{}, e
+		if choice.Hash == "" {
+			return library{}, errors.New("J-Link 通信库设置已损坏，请重新选择。")
 		}
-		if hash != choice.Hash {
-			return library{}, errors.New("手动选择的 J-Link 通信库已变更，请重新确认来源并选择。")
-		}
+		l.expectedHash = choice.Hash
 		return l, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
@@ -170,8 +169,33 @@ func resolveLibrary() (library, error) {
 	return library{}, errors.New("未检测到 J-Link 通信库。")
 }
 
+func (l library) identity() (string, error) {
+	hash, err := libraryFingerprint(l.path)
+	if err != nil {
+		return "", err
+	}
+	if l.expectedHash != "" && hash != l.expectedHash {
+		return "", errors.New("手动选择的 J-Link 通信库已变更，请重新确认来源并选择。")
+	}
+	// A second installation of the same DLL has its own device database.
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(l.path+"\x00"+hash))), nil
+}
+
+// Hold a read-only, share-read handle from identity verification through
+// LoadLibraryEx in the worker. A path cannot be replaced between those steps.
+func (l library) pin() (windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString(l.path)
+	if err != nil {
+		return 0, err
+	}
+	return windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+}
+
 func JLinkInfo() JLinkRuntimeInfo {
 	l, err := resolveLibrary()
+	if err == nil && l.expectedHash != "" {
+		_, err = l.identity()
+	}
 	if err != nil {
 		return JLinkRuntimeInfo{Error: err.Error()}
 	}
@@ -210,6 +234,15 @@ func openNative(ctx context.Context, c Config) (Link, error) {
 	if err != nil {
 		return nil, err
 	}
+	h, err := l.pin()
+	if err != nil {
+		return nil, fmt.Errorf("无法打开 J-Link 通信库 %s: %w", filepath.Base(l.path), err)
+	}
+	defer windows.CloseHandle(h)
+	identity, err := l.identity()
+	if err != nil {
+		return nil, err
+	}
 	cmd, err := workerCommand(l.bits)
 	if err != nil {
 		return nil, err
@@ -217,10 +250,13 @@ func openNative(ctx context.Context, c Config) (Link, error) {
 	hideProcess(cmd)
 	r := c.RTT
 	session, err := jlink.Start(ctx, cmd, jlink.Config{
-		AllowConnectRetries: r.AllowConnectRetries,
+		AllowConnectRetries: r.AllowConnectRetries && r.JLinkRetryLibrary == identity,
 		DLL:                 l.path, Device: r.Device, Transport: r.Transport, SpeedKHz: r.SpeedKHz, ProbeSerial: r.ProbeSerial,
 		SearchAddress: r.SearchAddress, ExactAddress: r.ExactAddress, SearchSize: r.SearchSize, Channel: r.Channel,
 	}, time.Duration(c.IdleTimeoutSeconds)*time.Second)
+	if errors.Is(err, ErrJLinkRetryConfirmation) {
+		return nil, &JLinkRetryWarning{Err: err, Library: identity}
+	}
 	if err != nil {
 		return nil, err
 	}

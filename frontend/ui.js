@@ -261,6 +261,8 @@ export function notify(message) {
 }
 export function confirmAction(title, message, action) {
   const d = $('confirmDialog');
+  // A simultaneous drop or shortcut must not replace a pending question.
+  if (d.open) return Promise.resolve(false);
   text('confirmHeading', title);
   text('confirmMessage', message);
   text('confirmAction', action);

@@ -58,7 +58,9 @@ type Status struct {
 	IndexState      string `json:"indexState,omitempty"`
 
 	// Only set on a local open that stopped before attaching to the target.
-	JLinkRetryConfirmation bool `json:"jlinkRetryConfirmation,omitempty"`
+	JLinkRetryConfirmation bool   `json:"jlinkRetryConfirmation,omitempty"`
+	JLinkRetryLibrary      string `json:"-"`
+	JLinkRetryManual       bool   `json:"jlinkRetryManual,omitempty"`
 }
 type Link interface{ io.ReadWriteCloser }
 type OpenFunc func(context.Context, Config, func(Status)) (Link, error)
