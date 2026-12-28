@@ -133,6 +133,7 @@ export async function syncRemote(remote, guard, revision = reconnectPoll(), fram
   }
   // Only the first synchronized poll after a successful open can
   // claim its form. A reloaded window has no such submission.
+  if (form.submitted && next && frame.localSession) form.sessionId = next;
   form.submitted = false;
   session = next;
   return changed;

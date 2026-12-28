@@ -111,6 +111,10 @@ func (s *Session) roundTrip(op byte, b []byte) (int, error, error) {
 	}
 	n := int(binary.LittleEndian.Uint32(h[:]))
 	m := int(binary.LittleEndian.Uint32(h[4:]))
+	confirm := op == 'O' && n == openNeedsConfirmation && m > 0
+	if confirm {
+		n = 0
+	}
 	if n < 0 || n > len(b) || m < 0 || m > maxError || ((op == 'O' || op == 'C') && n != 0) {
 		return 0, nil, errors.New("J-Link 通信进程响应长度无效")
 	}
@@ -121,6 +125,9 @@ func (s *Session) roundTrip(op byte, b []byte) (int, error, error) {
 			return 0, nil, err
 		}
 		cause = errors.New(string(msg))
+		if confirm {
+			cause = errors.Join(ErrRetryConfirmation, cause)
+		}
 	}
 	if op == 'R' && n != 0 {
 		received, err := io.ReadFull(s.out, b[:n])

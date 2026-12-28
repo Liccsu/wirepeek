@@ -24,8 +24,13 @@ func TestJLinkWorkerProcess(t *testing.T) {
 		return
 	}
 	err := serve(os.Stdin, os.Stdout, func(cfg Config) (driver, error) {
-		if cfg != testConfig() {
+		want := testConfig()
+		want.AllowConnectRetries = args[1] == "accepted"
+		if cfg != want {
 			return nil, fmt.Errorf("unexpected configuration %+v", cfg)
+		}
+		if args[1] == "legacy" {
+			return nil, errors.Join(&retryConfirmation{errors.New("InhibitConnectRetries: unknown command")}, errors.New("JLinkARM.dll"))
 		}
 		if args[1] == "busy" {
 			return nil, errors.New("probe busy")
@@ -148,6 +153,22 @@ func TestSessionOpenFailure(t *testing.T) {
 	cmd = testWorker(t, "echo")
 	if _, err = Start(ctx, cmd, testConfig(), 0); !errors.Is(err, context.Canceled) || cmd.Process != nil {
 		t.Fatalf("canceled startup launched worker: %v", err)
+	}
+}
+
+func TestSessionRetryConfirmation(t *testing.T) {
+	cfg := testConfig()
+	s, err := Start(t.Context(), testWorker(t, "legacy"), cfg, 0)
+	if s != nil || !errors.Is(err, ErrRetryConfirmation) || !strings.Contains(err.Error(), "InhibitConnectRetries") || !strings.Contains(err.Error(), "JLinkARM.dll") {
+		t.Fatalf("confirmation lost in worker: %v %v", s, err)
+	}
+	cfg.AllowConnectRetries = true
+	s, err = Start(t.Context(), testWorker(t, "accepted"), cfg, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

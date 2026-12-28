@@ -1123,6 +1123,115 @@ test('native runtime picker stays local, blocks concurrent requests and never in
   } finally { window.mygo.call = original; }
 });
 
+test('native J-Link reports the failing stage and preserves DLL details without running USB diagnostics', async () => {
+  const { get, connectionStatus } = mock;
+  await rttDraft('native', { device: 'STM32F103C8', searchAddress: '' });
+  const original = window.mygo.call, calls = [];
+  try {
+    window.mygo.call = (...args) => calls.push(args);
+    for (const [detail, expected] of [
+      ['JLINKARM_ExecCommand "SuppressGUI = 1" (1) ERROR: Unknown command', /配置命令/],
+      ['JLINKARM_ExecCommand "DisableAutoUpdateFW" (1) ERROR: Unknown command', /固件/],
+      ['JLINKARM_ExecCommand "InhibitConnectRetries = 1" (1) ERROR: Unknown command', /停止连接/],
+      ['JLINKARM_ExecCommand "Device = STM32F103C8" (-1) device not found', /芯片/],
+      ['JLINKARM_DEVICE_GetIndex (-1)', /芯片/],
+      ['JLINKARM_ExecCommand "SetRTTAddr 0x20001000" (1)', /控制块地址/],
+      ['JLINKARM_ExecCommand "SetRTTSearchRanges 0x20000000 0x1000" (1)', /搜索范围/],
+      ['JLINKARM_OpenEx No J-Link device found', /打开 J-Link 探针/],
+      ['JLINKARM_EMU_GetList (0)', /探针/],
+      ['JLINKARM_Connect (-1)', /供电/],
+      ['JLINK_RTTERMINAL_Control GETNUMBUF (0)', /通道/],
+      ['J-Link DLL 缺少 JLINKARM_Connect', /通信库不可用/],
+    ]) {
+      const error = '直连失败 ' + detail + '\nJLinkARM.dll · 32 位';
+      connectionStatus({ state: 'DISCONNECTED', error }, {}, true);
+      assert.equal(get('transportError').textContent, error);
+      assert.match(get('errorBrief').textContent, expected, detail);
+      assert.doesNotMatch(get('errorBrief').textContent, /再次点击|OpenOCD|WinUSB|检测 USB/);
+      assert.equal(get('usbReport').hidden, true);
+    }
+    assert.deepEqual(calls, []);
+  } finally { window.mygo.call = original; }
+});
+
+test('native J-Link retry consent requires a matching failed open and an explicit second submit', async () => {
+  const { get, connectionStatus } = mock;
+  await rttDraft('native', { device: 'STM32F103C8', searchAddress: '' });
+  get('reconnect').checked = true;
+  const original = window.mygo.call, calls = [];
+  const at = '2026-12-20T01:02:03.1234567Z';
+  const error = 'JLINKARM_ExecCommand "InhibitConnectRetries = 1" (1) ERROR: Unknown command';
+  const poll = overrides => connectionStatus({
+    state: 'DISCONNECTED', error, at, jlinkRetryConfirmation: true, ...overrides,
+  }, {}, false);
+  const submit = () => get('connectionForm').events.submit({ preventDefault() {} });
+  const dialog = get('confirmDialog');
+  const answer = value => {
+    assert.equal(dialog.open, true);
+    dialog.returnValue = value;
+    dialog.close();
+    dialog.events.close();
+  };
+  try {
+    window.mygo.call = (...args) => calls.push(args);
+    await submit();
+    assert.equal(calls[0][0], 'Terminal.Connect');
+    const request = calls[0][1];
+    assert.equal(request.reconnect, true);
+    poll({ jlinkRetryConfirmation: false });
+    assert.doesNotMatch(get('errorBrief').textContent, /再次点击/);
+    poll();
+    poll();
+    assert.match(get('errorBrief').textContent, /复位目标板.*再次点击「连接」.*仅本次/);
+    assert.ok(!dialog.open);
+    const cancel = submit();
+    assert.match(get('confirmMessage').textContent, /STM32F103C8.*重试.*复位目标板/);
+    await submit(); // Duplicate shortcut while the dialog is open.
+    answer('cancel');
+    await cancel;
+    assert.equal(get('connect').disabled, false);
+    assert.equal(calls.length, 1);
+    const stale = submit();
+    poll({ at: '2026-12-20T01:02:04Z' });
+    answer('confirm');
+    await stale;
+    assert.equal(calls.length, 1);
+    poll();
+    const edited = submit();
+    get('rttDevice').value = 'GD32F307ZG';
+    answer('confirm');
+    await edited;
+    assert.equal(calls.length, 1);
+    get('rttDevice').value = 'STM32F103C8';
+    const accept = submit();
+    poll();
+    answer('confirm');
+    await accept;
+    assert.deepEqual(calls, [['Terminal.Connect', request], ['Terminal.ConfirmJLinkRetry', request, at]]);
+    assert.equal(get('reconnect').checked, true);
+    get('rttBackend').selectedOptions = [{ textContent: 'J-Link 直连' }];
+    connectionStatus({ state: 'CONNECTED', error: '', at: '2026-12-20T01:02:05Z' }, {}, true, 12, 7, true);
+    const later = '2026-12-20T01:02:06Z';
+    poll({ at: later }); // A later protected reconnect requires fresh permission.
+    const reconnect = submit();
+    answer('confirm');
+    await reconnect;
+    assert.deepEqual(calls.at(-1), ['Terminal.ConfirmJLinkRetry', request, later]);
+    poll({ at: later }); // The same stale status cannot reuse the authorization.
+    await submit();
+    assert.deepEqual(calls.at(-1), ['Terminal.Connect', request]);
+    poll({ at: '2026-12-20T01:02:07Z' });
+    get('rttDevice').value = 'GD32F307ZG';
+    await submit();
+    assert.equal(calls.at(-1)[0], 'Terminal.Connect');
+    assert.equal(calls.at(-1)[1].rtt.device, 'GD32F307ZG');
+    poll({ jlinkRetryConfirmation: false });
+    await submit();
+    assert.equal(calls.at(-1)[0], 'Terminal.Connect');
+    assert.equal(calls.length, 6);
+  } finally { window.mygo.call = original; }
+});
+
 test('native direct RTT requires an approved device in every detection mode and omits OpenOCD and TCP fields', async () => {
   const { get, configs } = mock;
   const base = {
@@ -1266,9 +1375,19 @@ test('only a successful local RTT connection remembers the selected model', asyn
   await new Promise(setImmediate);
   assert.equal(configs.length, start + 1);
   assert.equal(prefs.lastRTTDevice, undefined);
+  const { syncRemote } = await import('../frontend/mcp.js');
+  const remote = { mcp: { mode: 'off' }, link: 0, policy: 0, reset: 0 };
+  const pollLocal = async phase => {
+    const status = { state: phase, error: '', at: new Date().toISOString() };
+    const frame = { status, localSession: true, sessionId: 12, connectionId: 11 };
+    const changed = await syncRemote(remote, null, undefined, frame);
+    connectionStatus(status, {}, changed, 11, 12, false, undefined, true);
+  };
   await connect();
-  state('CONNECTED', true);
-  state('CONNECTED', true);
+  await pollLocal('CONNECTING');
+  assert.equal(prefs.lastRTTDevice, undefined);
+  await pollLocal('CONNECTED');
+  await pollLocal('CONNECTED');
   await new Promise(setImmediate);
   assert.equal(configs.length, start + 3);
   assert.equal(configs.at(-1).lastRTTDevice, 'STM32F103C8');

@@ -19,7 +19,8 @@ type fakeJLink struct {
 	commands                                              []string
 	serial, tif, speed                                    uintptr
 	probes, part, target, emu, upCount, downCount, stopRC int32
-	starts, stops, closes, writes                         int
+	connects, starts, stops, closes, writes               int
+	reject                                                map[string]string
 	unknown, failOpen                                     bool
 	readRC                                                int32
 	tx                                                    []byte
@@ -28,7 +29,7 @@ type fakeJLink struct {
 func testDriver() (*nativeDriver, *fakeJLink) {
 	f := &fakeJLink{probes: 1, part: 1, target: 1, emu: 1, upCount: 1, downCount: 1}
 	cb := syscall.NewCallbackCDecl
-	ok := cb(func() uintptr { return 0 })
+
 	openError := []byte("probe busy\x00")
 	api := map[string]uintptr{
 		"JLINKARM_EMU_GetList": cb(func(mask, a, b uintptr) uintptr {
@@ -47,7 +48,12 @@ func testDriver() (*nativeDriver, *fakeJLink) {
 		}),
 		"JLINKARM_Close": cb(func() uintptr { f.closes++; return 0 }),
 		"JLINKARM_ExecCommand": cb(func(in, out *byte, size uintptr) uintptr {
-			f.commands = append(f.commands, windows.BytePtrToString(in))
+			cmd := windows.BytePtrToString(in)
+			f.commands = append(f.commands, cmd)
+			if msg, rejected := f.reject[cmd]; rejected {
+				copy(unsafe.Slice(out, size), msg)
+				return 1
+			}
 			if size == 0 || *out != 0 {
 				f.unknown = true
 			}
@@ -61,7 +67,7 @@ func testDriver() (*nativeDriver, *fakeJLink) {
 		}),
 		"JLINKARM_TIF_Select":      cb(func(v uintptr) uintptr { f.tif = v; return 0 }),
 		"JLINKARM_SetSpeed":        cb(func(v uintptr) uintptr { f.speed = v; return 0 }),
-		"JLINKARM_Connect":         ok,
+		"JLINKARM_Connect":         cb(func() uintptr { f.connects++; return 0 }),
 		"JLINKARM_EMU_IsConnected": cb(func() uintptr { return uintptr(f.emu) }),
 		"JLINKARM_IsConnected":     cb(func() uintptr { return uintptr(f.target) }),
 		"JLINK_RTTERMINAL_Control": cb(func(op uintptr, data *uint32) uintptr {
@@ -177,6 +183,79 @@ func TestNativeJLinkInvalidLibrary(t *testing.T) {
 	}
 }
 
+const unknownCommandReply = "ERROR: Unknown command\r\n"
+
+func TestNativeJLinkLegacyGUI(t *testing.T) {
+	cfg := Config{Device: "GD32F307ZG", Transport: "swd", SpeedKHz: 4000}
+	d, f := testDriver()
+	defer d.Close()
+	f.reject = map[string]string{"SuppressGUI = 1": unknownCommandReply}
+	if err := d.attach(cfg); err != nil {
+		t.Fatal(err)
+	}
+	f.readRC = 2
+	if n, err := d.Read(make([]byte, 2)); err != nil || n != 2 || f.connects != 1 || f.starts != 1 || f.unknown ||
+		strings.Join(f.commands, ";") != "SuppressGUI = 1;DisableAutoUpdateFW;InhibitConnectRetries = 1;Device = GD32F307ZG" {
+		t.Fatalf("legacy read %d %v %+v", n, err, f)
+	}
+}
+
+func TestNativeJLinkLegacyErrors(t *testing.T) {
+	for _, tc := range []struct {
+		cmd, msg string
+		connects int
+	}{
+		{"SuppressGUI = 1", "ERROR: Unknown command\r\nERROR: busy", 0},
+		{"DisableAutoUpdateFW", unknownCommandReply, 0},
+		{"Device = GD32F307ZG", unknownCommandReply, 0},
+		{"SetRTTAddr 0x20000000", unknownCommandReply, 1},
+		{"SetRTTSearchRanges 0x20000000 0x1000", unknownCommandReply, 1},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			d, f := testDriver()
+			defer d.Close()
+			f.reject = map[string]string{"SuppressGUI = 1": unknownCommandReply}
+			f.reject[tc.cmd] = tc.msg
+			err := d.attach(Config{Device: "GD32F307ZG", Transport: "swd", SpeedKHz: 4000, SearchAddress: "0x20000000", SearchSize: 4096, ExactAddress: strings.HasPrefix(tc.cmd, "SetRTTAddr")})
+			if err == nil || !strings.Contains(err.Error(), tc.cmd) || !strings.Contains(err.Error(), "(1) "+strings.TrimSpace(tc.msg)) ||
+				f.starts != 0 || f.connects != tc.connects || (tc.cmd == "DisableAutoUpdateFW" && d.opened) {
+				t.Fatalf("command failure %v %+v", err, f)
+			}
+		})
+	}
+	d, f := testDriver()
+	f.reject = map[string]string{"SuppressGUI = 1": unknownCommandReply}
+	f.failOpen = true
+	if err := d.attach(Config{}); err == nil || !strings.Contains(err.Error(), "probe busy") || f.connects != 0 {
+		t.Fatalf("lost probe error %v %+v", err, f)
+	}
+	d.Close()
+}
+
+func TestNativeJLinkLegacyRetries(t *testing.T) {
+	for _, tc := range []struct {
+		msg                        string
+		accepted, confirm, connect bool
+	}{
+		{unknownCommandReply, false, true, false},
+		{unknownCommandReply, true, false, true},
+		{"ERROR: busy", true, false, false},
+		{"ERROR: Unknown command\r\nprobe busy", true, false, false},
+	} {
+		d, f := testDriver()
+		f.reject = map[string]string{"SuppressGUI = 1": unknownCommandReply, "InhibitConnectRetries = 1": tc.msg}
+		err := d.attach(Config{Device: "GD32F307ZG", Transport: "swd", SpeedKHz: 4000, AllowConnectRetries: tc.accepted})
+		_, confirm := errors.AsType[*retryConfirmation](err)
+		if confirm != tc.confirm || (err == nil) != tc.connect || (f.connects == 1) != tc.connect || (f.starts == 1) != tc.connect ||
+			err != nil && !strings.Contains(err.Error(), "InhibitConnectRetries") {
+			t.Fatalf("policy %+v: %v %+v", tc, err, f)
+		}
+		if err := d.Close(); err != nil || f.closes != 1 {
+			t.Fatalf("close %v %+v", err, f)
+		}
+	}
+}
+
 func TestNativeJLinkCommandError(t *testing.T) {
 	d, _ := testDriver()
 	d.api["JLINKARM_ExecCommand"] = syscall.NewCallbackCDecl(func(in, out *byte, size uintptr) uintptr {
@@ -186,6 +265,12 @@ func TestNativeJLinkCommandError(t *testing.T) {
 	err := d.attach(Config{})
 	if err == nil || !strings.Contains(err.Error(), "SuppressGUI") || !strings.Contains(err.Error(), "unsupported") || d.opened {
 		t.Fatal("ignored command error", err)
+	}
+	d.api["JLINKARM_ExecCommand"] = syscall.NewCallbackCDecl(func(in, out *byte, size uintptr) uintptr {
+		return ^uintptr(0)
+	})
+	if err := d.attach(Config{}); err == nil || !strings.Contains(err.Error(), "(-1)") || d.opened {
+		t.Fatal("ignored failure without detail", err)
 	}
 }
 

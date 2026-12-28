@@ -221,6 +221,8 @@ function runtimeFields() {
 
 async function checkRuntime(choose) {
   if (!windowsUSB || !nativeRTT() || checkingRuntime || busy || submitting) return;
+  // A new library can have the same display name. Start with a protected open again.
+  if (formRevision) delete formRevision.jlinkRequest;
   checkingRuntime = true;
   runtimeFields();
   try {
@@ -574,6 +576,7 @@ export function clearDisconnectTarget() {
 export function connectionStatus(s, recording, changed, connectionId, sessionId, liveReconnect, revision = reconnectRevision, localSession = false) {
   const retry = !!s.retryAt,
     active = s.state !== 'DISCONNECTED' || retry;
+  const confirmationChanged = current.jlinkRetryConfirmation !== s.jlinkRetryConfirmation;
   const importing = s.state === 'IMPORTING';
   const live = s.state === 'CONNECTED';
   if (current.peer && (s.peer !== current.peer || !live)) {
@@ -591,7 +594,7 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
       linkSummary(s);
       // A successful Connect request only starts the worker. Remember the
       // part after the corresponding local session actually connects.
-      if (localSession && formRevision?.submitted && formRevision.device) {
+      if (localSession && sessionId && formRevision?.sessionId === sessionId && formRevision.device) {
         const device = formRevision.device;
         delete formRevision.device;
         if (prefs.lastRTTDevice !== device) save({ lastRTTDevice: device }).catch(report);
@@ -682,14 +685,14 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
   $('status').parentElement.dataset.state = s.state;
   text('retry', retry ? `${Math.max(0, (s.retryAt - Date.now()) / 1000).toFixed(1)} s 后重试` : '');
   $('errorBox').hidden = !s.error;
-  if ($('transportError').textContent !== s.error) {
+  if ($('transportError').textContent !== s.error || confirmationChanged) {
     $('errorBox').open = false;
     text('transportError', s.error);
     const cause = s.error.split(/\r?\n/).find((line) => /^Error:/i.test(line));
-    text('errorBrief', (kind() === 'rtt' && rttError(s.error)) || cause || s.error);
+    text('errorBrief', (kind() === 'rtt' && rttError(s.error, s.jlinkRetryConfirmation)) || cause || s.error);
     $('errorBrief').title = s.error;
     if (!s.error) hideUSBReport();
-    else if (!active && kind() === 'rtt' && usbError(s.error)) void checkUSB(false);
+    else if (!active && !$('usbCheck').hidden && usbError(s.error)) void checkUSB(false);
   }
   $('targetState').hidden = !s.target;
   text('targetState', s.target);
@@ -708,8 +711,30 @@ export function connectionStatus(s, recording, changed, connectionId, sessionId,
   }
 }
 
-function rttError(error) {
-  if (nativeRTT()) return;
+function rttError(error, jlinkRetryConfirmation) {
+  if (nativeRTT()) {
+    if (jlinkRetryConfirmation === true)
+      return 'J-Link 通信库无法关闭重试，连接失败时可能复位目标板。再次点击「连接」可确认仅本次允许重试。';
+    if (/J-Link (DLL 缺少|LoadLibraryEx)/.test(error))
+      return 'J-Link 通信库不可用。请在「探针与驱动库」中选择兼容的 DLL。';
+    const command = error.match(/JLINKARM_ExecCommand\s+"(\w+)/)?.[1];
+    if (command === 'DisableAutoUpdateFW')
+      return '无法关闭探针固件自动更新，已停止连接。请在「探针与驱动库」中选择兼容的 DLL。';
+    if (command === 'InhibitConnectRetries')
+      return '无法关闭 J-Link 连接重试。为避免目标板复位，已停止连接。';
+    if (command === 'Device' || /JLINKARM_DEVICE_GetIndex/.test(error))
+      return 'J-Link 无法选择目标芯片。请核对芯片型号，确认当前通信库支持该型号。';
+    if (command === 'SetRTTAddr' || command === 'SetRTTSearchRanges')
+      return 'J-Link 无法设置 RTT 控制块' + (command === 'SetRTTAddr' ? '地址' : '搜索范围') + '。请核对参数或改用「自动检测」。';
+    if (command) return 'J-Link 通信库未能执行配置命令。请展开查看详情。';
+    if (/JLINKARM_(OpenEx|EMU_GetList|EMU_SelectByUSBSN|SelectUSB)\b/.test(error))
+      return '无法打开 J-Link 探针。请检查 USB 连接、探针序列号和其他调试会话的占用情况。';
+    if (/JLINKARM_(Connect|TIF_Select)\b/.test(error))
+      return 'J-Link 无法连接目标芯片。请检查供电、调试接口和接线，或降低探针速度。';
+    if (/JLINK_RTTERMINAL_Control (START|GETNUMBUF|GETDESC)/.test(error))
+      return 'RTT 通道不可用。请核对固件初始化、控制块位置和通道号。';
+    return;
+  }
   if (/no control block found|control block not available/i.test(error))
     return '未找到 RTT 控制块。请确认固件已初始化 RTT，核对芯片型号或改用指定地址。';
   if (/multiple devices found/i.test(error))
@@ -723,6 +748,14 @@ function rttError(error) {
   if (/EADDRINUSE/.test(error)) return '监听地址已被占用。请在「探针与端口选项」中关闭固定本机监听地址。';
   if (/RTT_STARTUP_TIMEOUT|unable to connect to the target|cannot read IDR/i.test(error))
     return '无法连接目标芯片。请检查供电和调试接口接线，或将速度降至 1000 kHz 后重试。';
+}
+
+// The backend grants a single retry for one failed manual open. Never infer
+// eligibility from DLL text or persist consent in a profile or reconnect policy.
+function jlinkRetryAt(request) {
+  if (request.rtt?.backend === 'native' && current.state === 'DISCONNECTED' && !current.retryAt &&
+      current.jlinkRetryConfirmation === true && typeof current.at === 'string' && current.at &&
+      formRevision?.jlinkRequest === JSON.stringify(request) && formRevision.confirmedAt !== current.at) return current.at;
 }
 
 const lineBreak = /[\r\n]/;
@@ -1052,6 +1085,22 @@ export function initConnections(startup) {
       if ($('refreshPorts').disabled) throw new Error('正在刷新串口，请稍后核对设备再连接。');
       if (scanFailed) throw new Error('请重新扫描串口，或手动输入并核对设备。');
     }
+    const request = config();
+    const failedAt = jlinkRetryAt(request);
+    if (failedAt) {
+      // Keep polling while the dialog is open so a superseded failure cannot be confirmed.
+      submitting = $('connect').disabled = true;
+      try {
+        if (!(await confirmAction('允许 J-Link 本次重试？',
+          `连接 ${request.rtt.device} 失败时，J-Link 通信库可能重试并复位目标板，导致正在运行的程序中断。仅本次连接生效，不改变自动重连设置。`,
+          '仅本次允许并连接'))) return;
+      } finally {
+        submitting = false;
+        $('connect').disabled = connectBlocked();
+      }
+      if (connectBlocked() || failedAt !== jlinkRetryAt(config()) || !validEndpoint())
+        throw new Error('连接状态或参数已变化，请核对后重新连接。');
+    }
     clearNotice();
     hideUSBReport();
     submitting = true;
@@ -1060,12 +1109,16 @@ export function initConnections(startup) {
     const revision = { submitted: false };
     formRevision = null;
     try {
-      const request = config();
       const { reconnectMs, keepAliveSeconds, idleTimeoutSeconds } = request;
       linkTimers = { reconnectMs, keepAliveSeconds, idleTimeoutSeconds };
       if (canResume()) await call('ResumeSerial', request, current.at);
+      else if (failedAt) await call('ConfirmJLinkRetry', request, failedAt);
       else await call('Connect', request);
       revision.submitted = true;
+      if (request.rtt?.backend === 'native') {
+        revision.jlinkRequest = JSON.stringify(request);
+        revision.confirmedAt = failedAt;
+      }
       if (request.rtt?.device) revision.device = request.rtt.device;
       document.dispatchEvent(new Event('connected-request'));
     } finally {

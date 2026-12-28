@@ -217,7 +217,8 @@ func openNative(ctx context.Context, c Config) (Link, error) {
 	hideProcess(cmd)
 	r := c.RTT
 	session, err := jlink.Start(ctx, cmd, jlink.Config{
-		DLL: l.path, Device: r.Device, Transport: r.Transport, SpeedKHz: r.SpeedKHz, ProbeSerial: r.ProbeSerial,
+		AllowConnectRetries: r.AllowConnectRetries,
+		DLL:                 l.path, Device: r.Device, Transport: r.Transport, SpeedKHz: r.SpeedKHz, ProbeSerial: r.ProbeSerial,
 		SearchAddress: r.SearchAddress, ExactAddress: r.ExactAddress, SearchSize: r.SearchSize, Channel: r.Channel,
 	}, time.Duration(c.IdleTimeoutSeconds)*time.Second)
 	if err != nil {

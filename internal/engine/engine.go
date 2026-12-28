@@ -300,6 +300,7 @@ func (e *Engine) OpenDesktop(c transport.Config) error {
 }
 
 func (e *Engine) openSession(c transport.Config, replace, local bool) error {
+	c.RTT.AllowConnectRetries = false
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -312,6 +313,20 @@ func (e *Engine) openSession(c transport.Config, replace, local bool) error {
 		return fmt.Errorf("LINK_BUSY: %s %s", s.State, s.Endpoint)
 	}
 	return e.startLocked(c, 0, local)
+}
+
+// ConfirmJLinkRetry binds a one-shot exception to the exact failed
+// desktop request. An intervening open invalidates the displayed warning.
+func (e *Engine) ConfirmJLinkRetry(c transport.Config, at string) error {
+	e.control.Lock()
+	defer e.control.Unlock()
+	s, prior := e.status.Load(), e.configured.Load()
+	if e.closed || !s.JLinkRetryConfirmation || s.At != at || s.State != "DISCONNECTED" || s.RetryAt != 0 ||
+		prior == nil || c != *prior || c.Kind != "rtt" || c.RTT.Backend != transport.RTTBackendNative {
+		return errors.New("连接状态或参数已变化，请核对后重新连接")
+	}
+	c.RTT.AllowConnectRetries = true
+	return e.startLocked(c, 0, true)
 }
 
 // ResumeSerial requires a specific successful release and the same USB
@@ -344,7 +359,9 @@ func (e *Engine) startLocked(c transport.Config, releasedAt int64, local bool) e
 		return err
 	}
 	e.stop()
-	e.configured.Store(&c)
+	saved := c
+	saved.RTT.AllowConnectRetries = false
+	e.configured.Store(&saved)
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	e.sessionDone = make(chan struct{})
@@ -484,6 +501,7 @@ func (e *Engine) session(ctx context.Context, c transport.Config, sessionID uint
 			}
 		}
 		raw, err := e.open(ctx, c, report)
+		c.RTT.AllowConnectRetries = false // Do not pass consent to a reconnect or a live link.
 		var link *connection
 		var gap uint64
 		var ended time.Time
@@ -559,6 +577,10 @@ func (e *Engine) session(ctx context.Context, c transport.Config, sessionID uint
 			message = "串口关闭失败，已停止重连：" + message
 		}
 		status := transport.Status{State: "DISCONNECTED", Endpoint: endpoint, Error: message}
+		if rtt && c.RTT.Backend == transport.RTTBackendNative && errors.Is(err, transport.ErrJLinkRetryConfirmation) {
+			retry = false
+			status.JLinkRetryConfirmation = e.status.Load().LocalSession
+		}
 		delay := time.Duration(c.ReconnectMS) * time.Millisecond
 		if retry {
 			status.RetryAt = time.Now().Add(delay).UnixMilli()

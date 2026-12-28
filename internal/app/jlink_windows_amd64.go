@@ -67,6 +67,10 @@ func deviceManagerError(err error) error {
 	}
 }
 
+func (t *Terminal) ConfirmJLinkRetry(c transport.Config, at string) error {
+	return t.core.ConfirmJLinkRetry(c, at)
+}
+
 func (t *Terminal) JLinkRuntime() transport.JLinkRuntimeInfo {
 	return transport.JLinkInfo()
 }
