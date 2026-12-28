@@ -97,6 +97,7 @@ async function mockConnections() {
     },
   } });
   get('kind').value = 'serial';
+  get('rttBackend').value = 'jlink';
   get('reconnectMs').value = '1500';
   get('keepalive').value = '15';
   get('idleTimeout').value = '0';
@@ -106,7 +107,9 @@ async function mockConnections() {
   const { initUI } = await import('../frontend/ui.js');
   const { initConnections, connectionStatus } = await import('../frontend/connection.js');
   initUI({ settings: { highlights: [], profiles: [] } });
-  initConnections({});
+  initConnections({os: 'windows', arch: 'amd64', bundled: true, jlinkRuntime: { name: 'JLinkARM.dll · 32 位' }, rttDevices: [
+    { name: 'GD32F307ZG', kib: 96 }, { name: 'STM32F103C8', kib: 20 },
+  ]});
   await new Promise(setImmediate);
   return { get, sent, configs, connectionStatus, setDevices(value) { devices = value; }, onRelease(fn) { release = fn; } };
 }
@@ -114,6 +117,11 @@ async function mockConnections() {
 const mock = await mockConnections();
 // The Go config always includes these numeric fields, even when zero.
 const defaultTimes = { reconnectMs: 1500, keepAliveSeconds: 15, idleTimeoutSeconds: 0 };
+test('Windows x64 defaults to native J-Link without selecting a specific chip', () => {
+  assert.equal(mock.get('rttBackend').value, 'native');
+  assert.equal(mock.get('rttDevice').value, '');
+});
+
 // No open has been submitted by this window yet. A desktop session
 // already in progress must load its configuration before enabling writes.
 test('desktop profile restores an existing local session on first poll', async () => {
@@ -1066,6 +1074,444 @@ async function rttDraft(driver, settings = {}) {
   applyConfig(rttConfig(driver, settings));
 }
 
+test('native runtime picker stays local, blocks concurrent requests and never initiates a connection', async () => {
+  const { get, connectionStatus } = mock;
+  const original = window.mygo.call, calls = [];
+  await rttDraft('native', { device: 'STM32F103C8', searchAddress: '', probeSerial: '' });
+  const pending = Promise.withResolvers();
+  try {
+    window.mygo.call = (...args) => {
+      calls.push(args);
+      return args[0] === 'Terminal.JLinkRuntime' ? { name: '', error: '库不可用' } : pending.promise;
+    };
+    assert.equal(get('runtimeFields').hidden, false);
+    assert.equal(get('runtimeMessage').textContent, 'JLinkARM.dll · 32 位');
+    assert.equal(get('connect').disabled, false);
+    const refreshing = get('refreshRuntime').events.click();
+    assert.equal(get('connect').disabled, true);
+    await refreshing;
+    assert.equal(get('runtimeSlot').lastChild, get('runtimeFields'));
+    assert.match(get('runtimeMessage').textContent, /JLink_x64\.dll.*JLinkARM\.dll/);
+    assert.equal(get('connect').disabled, true);
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    assert.match(get('runtimeMessage').textContent, /库不可用/);
+    const choosing = get('chooseRuntime').events.click();
+    await get('refreshRuntime').events.click();
+    await get('chooseRuntime').events.click();
+    connectionStatus({ state: 'DISCONNECTED', error: '' }, {}, true);
+    assert.equal(get('connect').disabled, true);
+    await get('connectionForm').events.submit({ preventDefault() {} });
+    get('rttBackend').value = 'socket';
+    await get('rttBackend').events.change();
+    assert.equal(get('connect').disabled, false);
+    pending.resolve({ name: 'JLink_x64.dll · 64 位' });
+    await choosing;
+    assert.equal(get('rttBackend').value, 'socket');
+    assert.equal(get('runtimeFields').hidden, true);
+    assert.equal(get('networkFields').disabled, false);
+    get('rttBackend').value = 'native';
+    await get('rttBackend').events.change();
+    assert.equal(get('rttOptions').lastChild, get('runtimeFields'));
+    assert.equal(get('runtimeMessage').textContent, 'JLink_x64.dll · 64 位');
+    assert.equal(get('connect').disabled, false);
+    assert.deepEqual(calls, [['Terminal.JLinkRuntime'], ['Terminal.ChooseJLinkRuntime']]);
+    window.mygo.call = () => { throw new Error('库选择失败'); };
+    await get('chooseRuntime').events.click();
+    assert.equal(get('noticeText').textContent, '库选择失败');
+    assert.equal(get('runtimeMessage').textContent, 'JLink_x64.dll · 64 位');
+    assert.equal(get('connect').disabled, false);
+  } finally { window.mygo.call = original; }
+});
+
+test('native J-Link reports the failing stage and preserves DLL details without running USB diagnostics', async () => {
+  const { get, connectionStatus } = mock;
+  await rttDraft('native', { device: 'STM32F103C8', searchAddress: '' });
+  const original = window.mygo.call, calls = [];
+  try {
+    window.mygo.call = (...args) => calls.push(args);
+    for (const [detail, expected] of [
+      ['JLINKARM_ExecCommand "SuppressGUI = 1" (1) ERROR: Unknown command', /配置命令/],
+      ['JLINKARM_ExecCommand "DisableAutoUpdateFW" (1) ERROR: Unknown command', /固件/],
+      ['JLINKARM_ExecCommand "InhibitConnectRetries = 1" (1) ERROR: Unknown command', /停止连接/],
+      ['JLINKARM_ExecCommand "Device = STM32F103C8" (-1) device not found', /芯片/],
+      ['JLINKARM_DEVICE_GetIndex (-1)', /芯片/],
+      ['JLINKARM_ExecCommand "SetRTTAddr 0x20001000" (1)', /控制块地址/],
+      ['JLINKARM_ExecCommand "SetRTTSearchRanges 0x20000000 0x1000" (1)', /搜索范围/],
+      ['JLINKARM_OpenEx No J-Link device found', /打开 J-Link 探针/],
+      ['JLINKARM_EMU_GetList (0)', /探针/],
+      ['JLINKARM_Connect (-1)', /供电/],
+      ['JLINK_RTTERMINAL_Control GETNUMBUF (0)', /通道/],
+      ['J-Link DLL 缺少 JLINKARM_Connect', /通信库不可用/],
+    ]) {
+      const error = '直连失败 ' + detail + '\nJLinkARM.dll · 32 位';
+      connectionStatus({ state: 'DISCONNECTED', error }, {}, true);
+      assert.equal(get('transportError').textContent, error);
+      assert.match(get('errorBrief').textContent, expected, detail);
+      assert.doesNotMatch(get('errorBrief').textContent, /再次点击|OpenOCD|WinUSB|检测 USB/);
+      assert.equal(get('usbReport').hidden, true);
+    }
+    assert.deepEqual(calls, []);
+  } finally { window.mygo.call = original; }
+});
+
+test('native J-Link retry consent requires a matching failed open and an explicit second submit', async () => {
+  const { get, connectionStatus } = mock;
+  await rttDraft('native', { device: 'STM32F103C8', searchAddress: '' });
+  get('reconnect').checked = true;
+  const original = window.mygo.call, calls = [];
+  const at = '2026-12-20T01:02:03.1234567Z';
+  const error = 'JLINKARM_ExecCommand "InhibitConnectRetries = 1" (1) ERROR: Unknown command';
+  const poll = overrides => connectionStatus({
+    state: 'DISCONNECTED', error, at, jlinkRetryConfirmation: true, ...overrides,
+  }, {}, false);
+  const submit = () => get('connectionForm').events.submit({ preventDefault() {} });
+  const dialog = get('confirmDialog');
+  const answer = value => {
+    assert.equal(dialog.open, true);
+    dialog.returnValue = value;
+    dialog.close();
+    dialog.events.close();
+  };
+  try {
+    window.mygo.call = (...args) => calls.push(args);
+    await submit();
+    assert.equal(calls[0][0], 'Terminal.Connect');
+    const request = calls[0][1];
+    assert.equal(request.reconnect, true);
+    poll({ jlinkRetryConfirmation: false });
+    assert.doesNotMatch(get('errorBrief').textContent, /再次点击/);
+    poll();
+    poll();
+    assert.match(get('errorBrief').textContent, /复位目标板.*再次点击「连接」.*仅本次/);
+    assert.ok(!dialog.open);
+    const cancel = submit();
+    assert.match(get('confirmMessage').textContent, /STM32F103C8.*重试.*复位目标板.*987654/);
+    const { confirmAction } = await import('../frontend/ui.js');
+    assert.equal(await confirmAction('打开本地日志', '确认打开？', '打开'), false);
+    assert.match(get('confirmHeading').textContent, /J-Link/);
+    const remember = get('rememberJLinkRetry');
+    assert.equal(get('jlinkRetryOption').hidden, false);
+    assert.equal(remember.checked, false);
+    assert.match(get('confirmAction').textContent, /仅本次/);
+    remember.checked = true;
+    await remember.events.change();
+    assert.match(get('confirmAction').textContent, /记住/);
+    await submit(); // Duplicate shortcut while the dialog is open.
+    answer('cancel');
+    await cancel;
+    assert.equal(get('jlinkRetryOption').hidden, true);
+    assert.equal(remember.checked, false);
+    assert.equal(get('connect').disabled, false);
+    assert.equal(calls.length, 1);
+    const ordinary = confirmAction('删除方案', '确认删除？', '删除');
+    assert.equal(get('jlinkRetryOption').hidden, true);
+    assert.equal(get('confirmAction').textContent, '删除');
+    answer('cancel');
+    assert.equal(await ordinary, false);
+    const stale = submit();
+    assert.equal(remember.checked, false);
+    remember.checked = true;
+    await remember.events.change();
+    poll({ at: '2026-12-20T01:02:04Z' });
+    answer('confirm');
+    await stale;
+    assert.equal(calls.length, 1);
+    poll();
+    const edited = submit();
+    get('rttDevice').value = 'GD32F307ZG';
+    answer('confirm');
+    await edited;
+    assert.equal(calls.length, 1);
+    get('rttDevice').value = 'STM32F103C8';
+    const accept = submit();
+    poll();
+    answer('confirm');
+    await accept;
+    assert.deepEqual(calls, [['Terminal.Connect', request], ['Terminal.ConfirmJLinkRetry', request, at]]);
+    assert.equal(get('reconnect').checked, true);
+    get('rttBackend').selectedOptions = [{ textContent: 'J-Link 直连' }];
+    connectionStatus({ state: 'CONNECTED', error: '', at: '2026-12-20T01:02:05Z' }, {}, true, 12, 7, true);
+    const later = '2026-12-20T01:02:06Z';
+    poll({ at: later }); // A later protected reconnect requires fresh permission.
+    const reconnect = submit();
+    answer('confirm');
+    await reconnect;
+    assert.deepEqual(calls.at(-1), ['Terminal.ConfirmJLinkRetry', request, later]);
+    poll({ at: later }); // The same stale status cannot reuse the authorization.
+    await submit();
+    assert.deepEqual(calls.at(-1), ['Terminal.Connect', request]);
+    poll({ at: '2026-12-20T01:02:07Z' });
+    get('rttDevice').value = 'GD32F307ZG';
+    await submit();
+    assert.equal(calls.at(-1)[0], 'Terminal.Connect');
+    assert.equal(calls.at(-1)[1].rtt.device, 'GD32F307ZG');
+    poll({ jlinkRetryConfirmation: false });
+    await submit();
+    assert.equal(calls.at(-1)[0], 'Terminal.Connect');
+    assert.equal(calls.length, 6);
+  } finally { window.mygo.call = original; }
+});
+
+test('retry permission is opt-in, scoped by the host, and can be revoked without starting another session', async t => {
+  const { get, connectionStatus } = mock;
+  await rttDraft('native', { device: 'GD32F307ZG', searchAddress: '', probeSerial: '' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [], dialog = get('confirmDialog'), remember = get('rememberJLinkRetry'), forget = get('forgetJLinkRetry');
+  const pending = Promise.withResolvers();
+  let revokeFails = true;
+  const failure = { state: 'DISCONNECTED', at: '2026-12-20T01:02:08Z', error: 'JLINKARM_ExecCommand "InhibitConnectRetries = 1" (1) ERROR: Unknown command' };
+  const poll = (state, remembered) => connectionStatus(state, {}, false, 0, 0, false, undefined, false, remembered);
+  const submit = () => get('connectionForm').events.submit({ preventDefault() {} });
+  t.mock.method(window.mygo, 'call', (...args) => {
+    calls.push(args);
+    if (args[0] === 'Terminal.ForgetJLinkRetry') {
+      if (revokeFails) throw new Error('撤销失败');
+      return pending.promise;
+    }
+    if (args[0] === 'Terminal.JLinkRuntime') return { name: 'JLink_x64.dll · 64 位' };
+  });
+  await submit();
+  const request = calls[0][1];
+  poll({ ...failure, jlinkRetryConfirmation: true }, false);
+  assert.equal(forget.hidden, true);
+  await forget.events.click();
+  const opening = submit();
+  assert.equal(dialog.open, true);
+  assert.match(get('confirmMessage').textContent, /未指定.*序列号.*更换.*探针/);
+  assert.equal(remember.checked, false);
+  remember.checked = true;
+  await remember.events.change();
+  assert.match(get('confirmAction').textContent, /记住.*连接/);
+  remember.checked = false;
+  await remember.events.change();
+  assert.match(get('confirmAction').textContent, /仅本次/);
+  remember.checked = true;
+  await remember.events.change();
+  dialog.returnValue = 'confirm';
+  dialog.close();
+  dialog.events.close();
+  await opening;
+  assert.deepEqual(calls, [['Terminal.Connect', request], ['Terminal.RememberJLinkRetry', request, failure.at]]);
+  assert.equal(get('jlinkRetryOption').hidden, true);
+  assert.equal(remember.checked, false);
+  assert.doesNotMatch(JSON.stringify(request), /allowConnectRetries|remember|consent/i);
+  poll({ ...failure, at: '2026-12-20T01:02:10Z', jlinkRetryManual: true }, true);
+  assert.match(get('errorBrief').textContent, /自动重连.*手动/);
+  assert.equal(forget.hidden, false);
+  await submit();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(calls.at(-1), ['Terminal.Connect', request]);
+  get('rttBackend').selectedOptions = [{ textContent: 'J-Link 直连' }];
+  poll({ state: 'CONNECTED', error: '', at: '2026-12-20T01:02:11Z' }, true);
+  assert.equal(get('activeLink').lastChild, forget);
+  await forget.events.click();
+  assert.equal(get('noticeText').textContent, '撤销失败');
+  assert.equal(forget.hidden, false);
+  assert.equal(forget.disabled, false);
+  assert.equal(get('disconnect').hidden, false);
+  revokeFails = false;
+  const revoking = forget.events.click();
+  poll({ state: 'DISCONNECTED', error: '' }, true);
+  assert.equal(get('runtimeFields').lastChild, forget);
+  assert.equal(get('connect').disabled, true);
+  await submit();
+  await forget.events.click();
+  await get('chooseRuntime').events.click();
+  assert.deepEqual(calls.slice(3), [['Terminal.ForgetJLinkRetry'], ['Terminal.ForgetJLinkRetry']]);
+  pending.resolve();
+  await revoking;
+  assert.equal(get('connect').disabled, false);
+  assert.equal(forget.hidden, true);
+  assert.match(get('toast').textContent, /已撤销/);
+  poll({ ...failure, at: '2026-12-20T01:02:11Z', jlinkRetryConfirmation: true }, false);
+  await get('refreshRuntime').events.click();
+  await submit();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(calls.slice(5), [['Terminal.JLinkRuntime'], ['Terminal.Connect', request]]);
+});
+
+test('native direct RTT requires an approved device in every detection mode and omits OpenOCD and TCP fields', async () => {
+  const { get, configs } = mock;
+  const base = {
+    backend: 'native', probe: 'jlink', transport: 'swd', speedKhz: 4000,
+    channel: 0, probeSerial: '', device: 'STM32F103C8',
+  };
+  for (const [mode, manual] of [
+    ['auto', {}], ['address', { searchAddress: '0x20001000', exactAddress: true }],
+    ['range', { searchAddress: '0x20000000', searchSize: 20480 }],
+  ]) {
+    get('probe').value = 'stlink';
+    await rttDraft('native', { ...base, searchAddress: '', ...manual });
+    assert.equal(get('rttDetection').value, mode);
+    assert.equal(get('deviceFields').disabled, false);
+    assert.equal(get('builtinFields').hidden, false);
+    for (const id of ['networkFields', 'usbCheck', 'usbFields', 'managedFields', 'rttFixedLabel', 'keepAliveLabel'])
+      assert.equal(get(id).hidden, true, id);
+    assert.equal(get('rttFixed').checked, false);
+    assert.equal(get('rttFixed').disabled, true);
+    for (const invalid of ['', 'STM32X']) {
+      get('rttDevice').value = invalid;
+      await expectBlockedRTT(mode + ' ' + invalid);
+    }
+    get('rttDevice').value = base.device;
+    const expected = { ...base, ...manual };
+    assert.deepEqual(await saveAndConnect('rtt'), [['Terminal.SaveSettings', expected], ['Terminal.Connect', expected]]);
+    for (const c of [configs.at(-2).profiles[0].config, configs.at(-1)]) {
+      assert.equal(c.address, '');
+      assert.equal(c.keepAliveSeconds, 0);
+      assert.doesNotMatch(JSON.stringify(c), /\.dll|openocd/i);
+    }
+  }
+});
+
+test('native direct RTT validates decimal J-Link serial and speed without narrowing OpenOCD options', async () => {
+  const settings = { device: 'STM32F103C8', searchAddress: '' };
+  for (const probeSerial of ['0', '-1', '1e2', '123.0', ' 5', 'SN123', '4294967296', '00000000001']) {
+    await rttDraft('native', { ...settings, probeSerial });
+    await expectBlockedRTT(probeSerial);
+  }
+  await rttDraft('native', { ...settings, speedKhz: 50001 });
+  await expectBlockedRTT('speed');
+  await rttDraft('native', { ...settings, speedKhz: 50000, probeSerial: '4294967295' });
+  assert.equal((await saveAndConnect('rtt')).length, 2);
+  await rttDraft('jlink', { ...settings, speedKhz: 100000, probeSerial: 'SN123' });
+  assert.equal(mock.get('rttBackend').value, 'jlink');
+  assert.equal(mock.get('rttFixed').checked, true);
+  assert.equal((await saveAndConnect('rtt')).length, 2);
+});
+
+test('RTT auto-detection omits hidden address drafts on both save and connect', async () => {
+  const { get, configs } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  await rttDraft('jlink');
+  const profile = { ...defaultTimes, kind: 'rtt', address: '', rtt: {
+    backend: 'jlink', device: 'GD32F307ZG', probe: 'jlink', speedKhz: 4000, transport: 'swd', channel: 0, probeSerial: '',
+  } };
+  applyConfig(profile);
+  assert.equal(get('rttDetection').value, 'auto');
+  assert.equal(get('rttOptions').open, false);
+  assert.equal(get('deviceFields').hidden, false);
+  for (const id of ['networkFields', 'searchFields', 'sizeFields']) assert.equal(get(id).disabled, true);
+  get('address').value = 'unusable';
+  get('searchAddress').value = '';
+  get('searchSize').value = '1e-400';
+  const calls = await saveAndConnect('rtt');
+  assert.deepEqual(calls, [['Terminal.SaveSettings', profile.rtt], ['Terminal.Connect', profile.rtt]]);
+  assert.equal(configs.at(-2).profiles[0].config.address, '');
+  assert.equal(configs.at(-1).address, '');
+  get('rttDetection').value = 'range';
+  await get('rttDetection').events.change();
+  assert.equal(get('sizeFields').disabled, false);
+  await expectBlockedRTT('invalid range should remain blocked after switching back');
+});
+
+test('RTT address mode ignores length, retains manual listeners and restores legacy ranges', async () => {
+  const { get, configs } = mock;
+  const { applyConfig } = await import('../frontend/connection.js');
+  await rttDraft('jlink');
+  assert.equal(get('rttDetection').value, 'range');
+  assert.equal(get('rttFixed').checked, true);
+  assert.equal(get('networkFields').disabled, false);
+  get('rttDetection').value = 'address';
+  await get('rttDetection').events.change();
+  assert.equal(get('deviceFields').disabled, true);
+  assert.equal(get('searchFields').disabled, false);
+  assert.equal(get('sizeFields').disabled, true);
+  get('searchSize').value = '';
+  get('searchAddress').value = '0x20015600';
+  get('address').value = '127.0.0.1:19023';
+  const calls = await saveAndConnect('rtt');
+  assert.equal(calls.length, 2);
+  for (const [, c] of calls) {
+    assert.equal(c.searchAddress, '0x20015600');
+    assert.equal(c.exactAddress, true);
+    assert.equal(c.searchSize, undefined);
+    assert.equal(c.device, undefined);
+  }
+  assert.equal(configs.at(-1).address, '127.0.0.1:19023');
+  applyConfig(configs.at(-1));
+  assert.equal(get('rttDetection').value, 'address');
+  get('rttFixed').checked = false;
+  await get('rttFixed').events.change();
+  assert.equal(get('networkFields').disabled, true);
+  for (const backend of ['socket', 'jlink']) {
+    get('rttBackend').value = backend;
+    await get('rttBackend').events.change();
+    assert.equal(get('networkFields').disabled, backend === 'jlink');
+  }
+  get('rttFixed').checked = true;
+  await get('rttFixed').events.change();
+  assert.equal(get('address').value, '127.0.0.1:19023');
+  get('address').value = '';
+  await expectBlockedRTT('an explicitly cleared fixed address is not automatic');
+});
+
+test('unknown automatic RTT parts cannot be saved or connected, even after DOM injection', async () => {
+  for (const driver of ['jlink', 'openocd']) {
+    await rttDraft(driver, { device: 'STM32F103C8', searchAddress: '', searchSize: 0 });
+    for (const invalid of ['', 'abc123', 'STM32F103C8\n', 'STM32F103C9']) {
+      mock.get('rttDevice').value = invalid;
+      await expectBlockedRTT('invalid model ' + invalid);
+    }
+  }
+});
+
+test('only a successful local RTT connection remembers the selected model', async () => {
+  const { get, configs, connectionStatus } = mock;
+  const { prefs } = await import('../frontend/ui.js');
+  await rttDraft('jlink', { device: 'STM32F103C8', searchAddress: '', searchSize: 0, probeSerial: '' });
+  get('rttBackend').selectedOptions = [{ textContent: 'OpenOCD' }];
+  const start = configs.length;
+  const connect = () => get('connectionForm').events.submit({ preventDefault() {} });
+  const state = (state, local) => connectionStatus({ state, error: '', at: new Date().toISOString() },
+    {}, true, 11, 12, false, undefined, local);
+  await connect();
+  state('CONNECTING', true);
+  state('DISCONNECTED', true);
+  state('CONNECTED', false);
+  state('DISCONNECTED', false);
+  await new Promise(setImmediate);
+  assert.equal(configs.length, start + 1);
+  assert.equal(prefs.lastRTTDevice, undefined);
+  const { syncRemote } = await import('../frontend/mcp.js');
+  const remote = { mcp: { mode: 'off' }, link: 0, policy: 0, reset: 0 };
+  const pollLocal = async phase => {
+    const status = { state: phase, error: '', at: new Date().toISOString() };
+    const frame = { status, localSession: true, sessionId: 12, connectionId: 11 };
+    const changed = await syncRemote(remote, null, undefined, frame);
+    connectionStatus(status, {}, changed, 11, 12, false, undefined, true);
+  };
+  await connect();
+  await pollLocal('CONNECTING');
+  assert.equal(prefs.lastRTTDevice, undefined);
+  await pollLocal('CONNECTED');
+  await pollLocal('CONNECTED');
+  await new Promise(setImmediate);
+  assert.equal(configs.length, start + 3);
+  assert.equal(configs.at(-1).lastRTTDevice, 'STM32F103C8');
+  state('DISCONNECTED', true);
+});
+
+test('RTT startup errors include a useful next step without replacing the raw diagnostic', async () => {
+  const { get, connectionStatus } = mock;
+  await rttDraft('jlink');
+  for (const [error, hint] of [
+    ['OpenOCD exited: Info : rtt: No control block found', /固件已初始化/],
+    ['Error: No J-Link device found.', /探针序列号/],
+    ['Warn : Failed to open device: LIBUSB_ERROR_NOT_FOUND\nError: No J-Link device found', /LIBUSB_ERROR_NOT_FOUND.*检测 USB/],
+    ['LIBUSB_ERROR_BUSY\nError: No J-Link device found', /占用/],
+    ['LIBUSB_ERROR_ACCESS', /拒绝/],
+    ['LIBUSB_ERROR_NO_DEVICE', /已断开/],
+    ['LIBUSB_ERROR_NOT_SUPPORTED', /不支持/],
+    ['Error: Multiple devices found, specify the desired device', /序列号/],
+    ['RTT_STARTUP_TIMEOUT after 10s', /接线/],
+  ]) {
+    connectionStatus({ state: 'DISCONNECTED', error }, {}, true);
+    assert.match(get('errorBrief').textContent, hint);
+    assert.equal(get('transportError').textContent, error);
+  }
+});
+
 test('RTT numbers cannot round to valid integers in a saved profile or connection', async () => {
   for (const [id, raw] of [['speedKhz', '4000.00000000000001'], ['searchSize', '65536.00000000000001'],
     ['channel', '2.0000000000000001'], ['channel', '1e-400']]) {
@@ -2006,4 +2452,105 @@ test('desktop profile follows new remote sessions before the link notice', async
     globalThis.setTimeout = timeout;
     window.mygo.call = original;
   }
+});
+
+test('desktop poll restores revocation and discards pending permission state after it is cleared', async t => {
+  globalThis.ResizeObserver = class { observe() {} };
+  const { get } = mock;
+  const { createPoll } = await import('../frontend/poll.js');
+  const { initSend } = await import('../frontend/send.js');
+  initSend();
+  await rttDraft('native', { device: 'STM32F103C8', searchAddress: '' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const saved = {
+    status: { state: 'DISCONNECTED', error: '' }, recording: {}, revision: 0,
+    remote: { mcp: { mode: 'off' }, link: 0, policy: 0, reset: 0 }, jlinkRetryRemembered: true,
+  };
+  let reply = saved;
+  const forget = get('forgetJLinkRetry');
+  get('empty').hidden = true;
+  t.mock.method(window.mygo, 'call', method => {
+    if (method === 'Terminal.Poll') return reply;
+    if (method === 'Terminal.Startup') return { revision: 0, settings: { profiles: [], highlights: [] } };
+    if (method === 'Terminal.LinkConfig') return {};
+    if (method !== 'Terminal.ForgetJLinkRetry') throw new Error(method);
+  });
+  const poll = createPoll(() => {});
+  await poll();
+  assert.equal(forget.hidden, false, get('noticeText').textContent);
+  const stale = Promise.withResolvers();
+  reply = stale.promise;
+  const earlier = poll();
+  await forget.events.click();
+  stale.resolve(saved);
+  await earlier;
+  assert.equal(forget.hidden, true);
+  reply = { ...saved, jlinkRetryRemembered: false };
+  await poll();
+  assert.equal(forget.hidden, true);
+});
+
+test('USB detection works before selecting a chip and failed opens refresh PnP without touching the probe', async () => {
+  const { get, connectionStatus } = mock;
+  const saved = window.mygo.call;
+  const calls = [];
+  try {
+    await rttDraft('jlink');
+    get('rttDetection').value = 'auto';
+    await get('rttDetection').events.change();
+    get('rttDevice').value = '';
+    assert.equal(get('usbCheck').hidden, false);
+    window.mygo.call = async (method, open) => {
+      assert.equal(method, 'Terminal.CheckJLinkUSB');
+      calls.push(open);
+      return { interfaces: [
+        { id: 'VID_1366&PID_0105&MI_00', service: 'JLinkCDC' },
+        { id: 'VID_1366&PID_0105&MI_02', service: 'jlink', vendorInterface: true },
+        { id: 'VID_1366&PID_0105', service: 'usbccgp' },
+      ],
+        devices: open ? [{ pid: '0105', code: -5 }] : [] };
+    };
+    await get('checkUSB').events.click();
+    assert.match(get('usbDetails').textContent, /LIBUSB_ERROR_NOT_FOUND/);
+    assert.equal(get('usbEvidenceTitle').textContent, 'LIBUSB_ERROR_NOT_FOUND');
+    assert.equal(get('usbEvidence').open, false);
+    assert.match(get('usbAdvice').textContent, /MI_02.*无法打开/);
+    assert.match(get('usbBinding').textContent, /MI_02（Interface 2）/);
+    assert.equal(get('usbGuide').hidden, false);
+    const error = 'Warn : Failed to open device: LIBUSB_ERROR_NOT_FOUND\nError: No J-Link device found';
+    connectionStatus({ state: 'DISCONNECTED', error }, {}, true);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, [true, false]);
+    assert.equal(get('transportError').textContent, error);
+    assert.match(get('usbDetails').textContent, /MI_00/);
+    assert.doesNotMatch(get('usbDetails').textContent, /LIBUSB/);
+    assert.equal(get('usbEvidenceTitle').textContent, '接口与驱动详情');
+    const launches = [];
+    window.mygo.call = async (...args) => { launches.push(args); };
+    await Promise.all([get('deviceManager').events.click(), get('deviceManager').events.click()]);
+    assert.deepEqual(launches, [['Terminal.OpenDeviceManager']]);
+    assert.equal(get('deviceManager').disabled, false);
+    await get('useNative').events.click();
+    assert.equal(get('rttBackend').value, 'native');
+    assert.equal(get('usbReport').hidden, true);
+    assert.equal(get('networkFields').hidden, true);
+    assert.equal(get('rttDevice').value, '');
+    assert.deepEqual(launches, [['Terminal.OpenDeviceManager']]);
+    get('rttBackend').value = 'jlink';
+    await get('rttBackend').events.change();
+    assert.equal(get('rttFixed').checked, true);
+    assert.equal(get('address').value, '127.0.0.1:19021');
+    window.mygo.call = async () => ({
+      interfaces: [{ id: 'VID_1366&PID_0105&MI_02', service: 'WinUSB', vendorInterface: true }],
+      devices: [{ pid: '0105', code: 0 }],
+    });
+    await get('checkUSB').events.click();
+    assert.equal(get('usbGuide').hidden, true);
+    assert.equal(get('usbBinding').textContent, '');
+    assert.match(get('usbAdvice').textContent, /继续验证/);
+    get('probe').value = 'stlink';
+    await get('probe').events.change();
+    assert.equal(get('usbCheck').hidden, true);
+    assert.equal(get('usbReport').hidden, true);
+  } finally { window.mygo.call = saved; }
 });

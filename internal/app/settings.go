@@ -13,14 +13,16 @@ import (
 )
 
 type Startup struct {
-	Version  string             `json:"version"`
-	Arch     string             `json:"arch"`
-	Revision uint64             `json:"revision"`
-	Settings workspace.Settings `json:"settings"`
-	Defaults []stream.Rule      `json:"defaults"`
-	Bundled  bool               `json:"bundled"`
-	OS       string             `json:"os"`
-	Warning  string             `json:"warning"`
+	JLinkRuntime transport.JLinkRuntimeInfo `json:"jlinkRuntime"`
+	Version      string                     `json:"version"`
+	Arch         string                     `json:"arch"`
+	Revision     uint64                     `json:"revision"`
+	Settings     workspace.Settings         `json:"settings"`
+	Defaults     []stream.Rule              `json:"defaults"`
+	Bundled      bool                       `json:"bundled"`
+	RTTDevices   []transport.RTTDevice      `json:"rttDevices"`
+	OS           string                     `json:"os"`
+	Warning      string                     `json:"warning"`
 }
 
 func (t *Terminal) Startup() Startup {
@@ -28,9 +30,11 @@ func (t *Terminal) Startup() Startup {
 	defer t.prefsMu.Unlock()
 	version, _ := t.version()
 	data := Startup{
-		Version: version, Arch: runtime.GOARCH,
+		JLinkRuntime: transport.JLinkInfo(),
+		Version:      version, Arch: runtime.GOARCH,
 		Defaults: stream.DefaultRules, OS: runtime.GOOS,
-		Bundled: runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && os.Getenv("WIREPEEK_OPENOCD") == "",
+		RTTDevices: transport.RTTDevices(),
+		Bundled:    runtime.GOOS == "windows" && runtime.GOARCH == "amd64" && os.Getenv("WIREPEEK_OPENOCD") == "",
 	}
 	if t.loadErr != nil {
 		data.Warning = t.loadErr.Error()
@@ -89,6 +93,9 @@ func checkProfileBindings(old, next []workspace.Profile, scan func() ([]transpor
 			if prev.SerialBinding != "" && prev.SerialBinding != c.SerialBinding {
 				return transport.ErrSerialIdentity
 			}
+		}
+		if !unchanged && c.Kind == "rtt" && c.RTT.Backend == "segger" {
+			return fmt.Errorf("旧版 RTT 方案已停用，请改用 USB 直连")
 		}
 		if c.SerialBinding == "" || unchanged {
 			continue

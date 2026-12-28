@@ -15,11 +15,13 @@ import (
 // External OpenOCD programs and Tcl scripts can only originate in a
 // preconfigured workspace profile, never in an MCP request.
 type probe struct {
-	Backend       string `json:"backend" jsonschema:"jlink for Cortex-M or socket for a running raw RTT service"`
+	Backend       string `json:"backend" jsonschema:"native for direct J-Link on Windows x64, jlink for OpenOCD USB or socket for an existing RTT service"`
 	Probe         string `json:"probe,omitempty" jsonschema:"jlink, stlink or cmsis-dap"`
 	Transport     string `json:"transport,omitempty" jsonschema:"swd or jtag"`
 	SpeedKHz      int    `json:"speedKhz,omitempty"`
 	ProbeSerial   string `json:"probeSerial,omitempty"`
+	Device        string `json:"device,omitempty" jsonschema:"GD32F307ZG, STM32F103C8, STM32F103CB, STM32F103VE or STM32F103ZE. Required for native, including manual ranges. For OpenOCD omit device for manual ranges."`
+	ExactAddress  bool   `json:"exactAddress,omitempty" jsonschema:"Use searchAddress as the control block address, omit searchSize."`
 	SearchAddress string `json:"searchAddress,omitempty" jsonschema:"RAM start covering the SEGGER RTT control block"`
 	SearchSize    int    `json:"searchSize,omitempty"`
 	Channel       int    `json:"channel,omitempty"`
@@ -29,7 +31,7 @@ type LinkOptions struct {
 	ReceiveEncoding    string `json:"receiveEncoding,omitempty" jsonschema:"Receive text only: utf-8 (default), gbk, gb18030"`
 	TimedCapture       *bool  `json:"timedCapture,omitempty" jsonschema:"Capture by host receive time (2 s before and 1 s after) instead of line count. Live links only."`
 	Kind               string `json:"kind,omitempty" jsonschema:"serial, tcp-client, tcp-server or rtt"`
-	Address            string `json:"address,omitempty" jsonschema:"Explicit host:port or bind_addr:port for TCP and RTT"`
+	Address            string `json:"address,omitempty" jsonschema:"Required host:port for TCP and socket RTT. Omit for native J-Link or automatic OpenOCD port."`
 	Port               string `json:"port,omitempty" jsonschema:"Serial port name or /dev device path"`
 	Baud               int    `json:"baud,omitempty" jsonschema:"Required for serial, 1..12000000"`
 	DataBits           int    `json:"dataBits,omitempty" jsonschema:"Serial 5..8, default 8"`
@@ -76,13 +78,21 @@ func (in LinkOptions) config() (transport.Config, error) {
 		if c.Kind != "rtt" {
 			return c, fmt.Errorf("rtt options require kind=rtt")
 		}
+		if r.Backend == transport.RTTBackendNative {
+			if in.KeepAliveSeconds != nil && *in.KeepAliveSeconds != 0 {
+				return c, fmt.Errorf("native J-Link does not use TCP keepalive")
+			}
+			c.KeepAliveSeconds = 0
+		}
 		if r.Backend == transport.RTTBackendOpenOCD {
 			return c, fmt.Errorf("use an existing OpenOCD profile")
 		}
 		if r.Backend == transport.RTTBackendSocket && *r != (probe{Backend: transport.RTTBackendSocket}) {
 			return c, fmt.Errorf("socket mode uses probe and channel configured by the external RTT service")
 		}
-		c.RTT = transport.RTTConfig{Backend: r.Backend, Probe: r.Probe, Transport: r.Transport, SpeedKHz: r.SpeedKHz, ProbeSerial: r.ProbeSerial, SearchAddress: r.SearchAddress, SearchSize: r.SearchSize, Channel: r.Channel}
+		c.RTT = transport.RTTConfig{Backend: r.Backend, Probe: r.Probe, Transport: r.Transport, SpeedKHz: r.SpeedKHz,
+			ProbeSerial: r.ProbeSerial, Device: r.Device, ExactAddress: r.ExactAddress,
+			SearchAddress: r.SearchAddress, SearchSize: r.SearchSize, Channel: r.Channel}
 	}
 	return c, c.Validate()
 }

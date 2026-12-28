@@ -177,6 +177,7 @@ type Engine struct {
 	frame           atomic.Pointer[Frame]
 	status          atomic.Pointer[transport.Status]
 	configured      atomic.Pointer[transport.Config]
+	jlinkRetry      atomic.Pointer[jlinkRetryPermission]
 	record          atomic.Pointer[recorder]
 	lastSessionID   uint64 // protected by control
 	lastRecordingID uint64 // protected by control
@@ -300,6 +301,8 @@ func (e *Engine) OpenDesktop(c transport.Config) error {
 }
 
 func (e *Engine) openSession(c transport.Config, replace, local bool) error {
+	c.RTT.AllowConnectRetries = false
+	c.RTT.JLinkRetryLibrary = ""
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -311,7 +314,73 @@ func (e *Engine) openSession(c transport.Config, replace, local bool) error {
 	if s := e.status.Load(); !replace && (s.State != "DISCONNECTED" || s.RetryAt != 0) {
 		return fmt.Errorf("LINK_BUSY: %s %s", s.State, s.Endpoint)
 	}
+	if local && c.Kind == "rtt" && c.RTT.Backend == transport.RTTBackendNative {
+		if p := e.jlinkRetry.Load(); p != nil && c == p.config {
+			c.RTT.AllowConnectRetries = true
+			c.RTT.JLinkRetryLibrary = p.library
+		}
+	}
 	return e.startLocked(c, 0, local)
+}
+
+type jlinkRetryPermission struct {
+	config  transport.Config
+	library string
+}
+
+// ConfirmJLinkRetry binds a one-shot exception to the exact failed
+// desktop request. An intervening open invalidates the displayed warning.
+func (e *Engine) ConfirmJLinkRetry(c transport.Config, at string) error {
+	return e.acceptJLinkRetry(c, at, false)
+}
+
+func (e *Engine) RememberJLinkRetry(c transport.Config, at string) error {
+	return e.acceptJLinkRetry(c, at, true)
+}
+
+func (e *Engine) acceptJLinkRetry(c transport.Config, at string, remember bool) error {
+	e.control.Lock()
+	defer e.control.Unlock()
+	s, prior := e.status.Load(), e.configured.Load()
+	if e.closed || !s.JLinkRetryConfirmation || s.At != at || s.State != "DISCONNECTED" || s.RetryAt != 0 ||
+		prior == nil || c != *prior || c.Kind != "rtt" || c.RTT.Backend != transport.RTTBackendNative {
+		return errors.New("连接状态或参数已变化，请核对后重新连接")
+	}
+	if remember && s.JLinkRetryLibrary == "" {
+		return errors.New("无法核对 J-Link 通信库，不能记住重试授权")
+	}
+	c.RTT.AllowConnectRetries = true
+	c.RTT.JLinkRetryLibrary = s.JLinkRetryLibrary
+	if err := e.startLocked(c, 0, true); err != nil {
+		return err
+	}
+	if remember {
+		e.jlinkRetry.Store(&jlinkRetryPermission{config: *prior, library: s.JLinkRetryLibrary})
+	}
+	return nil
+}
+
+// Revocation affects future manual opens and does not stop the current session.
+func (e *Engine) ForgetJLinkRetry() {
+	e.control.Lock()
+	defer e.control.Unlock()
+	e.jlinkRetry.Store(nil)
+}
+
+// The automatic reconnect stopped without permission. A remembered local
+// target can use the normal Connect button. Revocation restores the prompt.
+func (e *Engine) DesktopJLinkRetry(s *transport.Status) bool {
+	p := e.jlinkRetry.Load()
+	if p == nil {
+		return false
+	}
+	if s.JLinkRetryConfirmation && s.JLinkRetryLibrary == p.library {
+		if cfg := e.configured.Load(); cfg != nil && *cfg == p.config {
+			s.JLinkRetryManual = true
+			s.JLinkRetryConfirmation = false
+		}
+	}
+	return true
 }
 
 // ResumeSerial requires a specific successful release and the same USB
@@ -344,7 +413,10 @@ func (e *Engine) startLocked(c transport.Config, releasedAt int64, local bool) e
 		return err
 	}
 	e.stop()
-	e.configured.Store(&c)
+	saved := c
+	saved.RTT.AllowConnectRetries = false
+	saved.RTT.JLinkRetryLibrary = ""
+	e.configured.Store(&saved)
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	e.sessionDone = make(chan struct{})
@@ -454,6 +526,7 @@ func (e *Engine) Close() {
 		return
 	}
 	e.closed = true
+	e.jlinkRetry.Store(nil)
 	e.stop()
 	if r := e.record.Load(); r != nil {
 		r.close()
@@ -484,6 +557,8 @@ func (e *Engine) session(ctx context.Context, c transport.Config, sessionID uint
 			}
 		}
 		raw, err := e.open(ctx, c, report)
+		c.RTT.AllowConnectRetries = false // Do not pass consent to a reconnect or a live link.
+		c.RTT.JLinkRetryLibrary = ""
 		var link *connection
 		var gap uint64
 		var ended time.Time
@@ -559,6 +634,13 @@ func (e *Engine) session(ctx context.Context, c transport.Config, sessionID uint
 			message = "串口关闭失败，已停止重连：" + message
 		}
 		status := transport.Status{State: "DISCONNECTED", Endpoint: endpoint, Error: message}
+		if rtt && c.RTT.Backend == transport.RTTBackendNative && errors.Is(err, transport.ErrJLinkRetryConfirmation) {
+			retry = false
+			status.JLinkRetryConfirmation = e.status.Load().LocalSession
+			if warning, ok := errors.AsType[*transport.JLinkRetryWarning](err); ok && status.JLinkRetryConfirmation {
+				status.JLinkRetryLibrary = warning.Library
+			}
+		}
 		delay := time.Duration(c.ReconnectMS) * time.Millisecond
 		if retry {
 			status.RetryAt = time.Now().Add(delay).UnixMilli()

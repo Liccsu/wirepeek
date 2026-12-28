@@ -36,14 +36,15 @@ type Profile struct {
 }
 
 type Settings struct {
-	UpdateMode string        `json:"updateMode,omitempty"` // empty is offline, including older workspaces
-	Theme      string        `json:"theme"`
-	FontSize   int           `json:"fontSize"`
-	Timestamps bool          `json:"timestamps"`
-	Wrap       bool          `json:"wrap"`
-	Profiles   []Profile     `json:"profiles"`
-	Rules      []stream.Rule `json:"rules"`
-	Highlights []string      `json:"highlights"`
+	LastRTTDevice string        `json:"lastRTTDevice,omitempty"`
+	UpdateMode    string        `json:"updateMode,omitempty"` // empty is offline, including older workspaces
+	Theme         string        `json:"theme"`
+	FontSize      int           `json:"fontSize"`
+	Timestamps    bool          `json:"timestamps"`
+	Wrap          bool          `json:"wrap"`
+	Profiles      []Profile     `json:"profiles"`
+	Rules         []stream.Rule `json:"rules"`
+	Highlights    []string      `json:"highlights"`
 
 	// Zero means fit the default to the current display. Older workspaces
 	// have no panel widths and retain that behavior.
@@ -69,6 +70,9 @@ func (s Settings) Patterns() []string {
 }
 
 func (s Settings) Validate() error {
+	if _, ok := transport.LookupRTTDevice(s.LastRTTDevice); s.LastRTTDevice != "" && !ok {
+		return fmt.Errorf("无效的 RTT 芯片型号")
+	}
 	if s.UpdateMode != "" && s.UpdateMode != "check" && s.UpdateMode != "auto" {
 		return fmt.Errorf("无效的更新方式")
 	}
@@ -95,7 +99,7 @@ func (s Settings) Validate() error {
 		}
 		seen[p.Name] = true
 		if p.Plot != nil && !p.Plot.valid() {
-			return fmt.Errorf("方案 %s 的绘图字段、单位或阈值无效", p.Name)
+			return fmt.Errorf("方案 %s 的绘图设置无效，请检查字段、单位、阈值、滤波和插值参数", p.Name)
 		}
 		if len(p.Commands) > 32 {
 			return fmt.Errorf("每个方案最多收藏 32 条命令")
@@ -118,7 +122,7 @@ func (s Settings) Validate() error {
 				}
 			}
 		}
-		if err := p.Config.Validate(); err != nil {
+		if err := validateStoredConfig(p.Config); err != nil {
 			return fmt.Errorf("%s: %w", p.Name, err)
 		}
 		if !stream.ValidSendMode(p.Mode) || (p.Ending != "raw" && p.Ending != "lf" && p.Ending != "crlf") {
@@ -142,6 +146,25 @@ func (s Settings) Validate() error {
 	return nil
 }
 
+// Retain old profiles (including commands and plots) without turning a saved
+// endpoint into a different executable connection. Transport rejects these.
+var legacyPart = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,95}$`)
+
+func validateStoredConfig(c transport.Config) error {
+	r := &c.RTT
+	if c.Kind == "rtt" && r.Backend == "segger" {
+		if r.Probe != "jlink" || r.Executable != "" || r.Interface != "" || r.Target != "" || !legacyPart.MatchString(r.Device) {
+			return fmt.Errorf("旧版 RTT 方案无效")
+		}
+		// Validate shared fields on a copy. No old part name may select RAM.
+		r.Backend, r.Device = transport.RTTBackendJLink, ""
+		if !r.ExactAddress && r.SearchAddress == "" && r.SearchSize == 0 {
+			r.ExactAddress, r.SearchAddress = true, "0"
+		}
+	}
+	return c.Validate()
+}
+
 func Load(path string) (Settings, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -160,6 +183,10 @@ func Load(path string) (Settings, error) {
 	var s Settings
 	if err := json.Unmarshal(data, &s); err != nil {
 		return Settings{}, err
+	}
+	// Legacy free-form history must not make unrelated settings unreadable.
+	if _, ok := transport.LookupRTTDevice(s.LastRTTDevice); !ok && legacyPart.MatchString(s.LastRTTDevice) {
+		s.LastRTTDevice = ""
 	}
 	if err := s.Validate(); err != nil {
 		return Settings{}, err

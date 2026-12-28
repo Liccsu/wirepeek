@@ -135,3 +135,32 @@ test('automatic unit handling does not draw a segment between mV and V', () => {
   const { points } = plotSeries(lines, [], 'v', null);
   assert.deepEqual(points.map(p => [p.value,p.unit,p.join]), [[200,'mV',false],[.2,'V',false],[.3,'V',true]]);
 });
+
+test('temperature readings separated by blank and unrelated rows retain the original coordinates', () => {
+  const rows = Array.from({length:400}, (_,i) => ({
+    id:1673+i, text:!i ? '' : i%2 ? (i%4===1 ? 'temp2=33°C' : '') :
+      'temp1=' + [22.6,23.9,25.2,26.3,27.2,27.8,28.3][Math.floor((i/2+8)/32)] + '°C',
+  }));
+  rows[27].trigger = 1;
+  const s = plotSeries(rows, [], 'temp1', null);
+  assert.equal(s.points.length,199);
+  assert.equal(s.points.filter(p=>p.join).length,198);
+  assert.deepEqual([s.min,s.max,s.points.at(-1).index,s.points.at(-1).id],[22.6,28.3,398,2071]);
+  assert.deepEqual(s.faults,[27]);
+});
+
+test('intervening invalid samples and stream boundaries break only the affected segment', () => {
+  const sample = {text:'temp1=30°C'};
+  for (const bad of [
+    {gap:7}, {session:'new link'}, {clockBreak:true}, {id:15}, {continued:true}, {fragment:true},
+    {text:'temp1=NaN'}, {text:'temp1= '}, {text:'temp1=25°C temp1=26°C'}, {text:'temp1=33°F'},
+  ]) {
+    const rows = [sample, bad, {}, sample, sample].map((entry,i)=>({id:i+1,text:'other=0',...entry}));
+    const s = plotSeries(rows, [], 'temp1', null, false, '°C');
+    assert.deepEqual(s.points.map(p=>p.join),[false,false,true],JSON.stringify(bad));
+  }
+  const rows = [sample,{text:''},sample,sample].map((e,i)=>({id:i+1,...e}));
+  const time = '15:04:01.100';
+  assert.deepEqual(plotSeries(rows,[time,'',time,time],'temp1',null).points.map(p=>p.join),[false,false,true]);
+  assert.deepEqual(plotSeries(rows,[],'temp1',null,true).points.map(p=>p.join),[false,false,false]);
+});

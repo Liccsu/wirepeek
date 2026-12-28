@@ -10,6 +10,7 @@
 | Linux amd64 | Ubuntu 24.04.5 LTS 桌面运行，GTK / WebKitGTK，真实 MyGo 窗口、竞态、PTY 收发和挂断 | 物理 USB 串口 |
 | macOS arm64 | 交叉构建 | 原生桌面运行、签名与公证 |
 | Windows 串口 | DCB 参数、错误码、内核管道异步双向 I/O，读写同时挂起后取消，竞态检测重复 50 次 | USB 拔插、驱动兼容性、控制线电平 |
+| J-Link 直连 | Windows x64 和 x86 模拟底层接口，独立进程收发及错误传递 | 真实 J-Link 通信库、探针、目标板和 Keil 调试占用 |
 | SEGGER RTT | 真实 OpenOCD 加载、缓存修复、探针缺失错误，三类探针 × SWD / JTAG 配置解析。子进程和回环模拟暂停、复位、异常退出 | J-Link、ST-Link、CMSIS-DAP 与目标板实测 |
 | MCP | Python 标准库与 Go SDK 客户端，独立 stdio、Windows 命名管道、Linux Unix 套接字、权限撤销 | 云端 AI 服务和实际板卡 |
 

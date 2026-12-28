@@ -56,6 +56,11 @@ type Status struct {
 	FileSize        int64  `json:"fileSize,omitempty"`
 	FileRead        int64  `json:"fileRead,omitempty"`
 	IndexState      string `json:"indexState,omitempty"`
+
+	// Only set on a local open that stopped before attaching to the target.
+	JLinkRetryConfirmation bool   `json:"jlinkRetryConfirmation,omitempty"`
+	JLinkRetryLibrary      string `json:"-"`
+	JLinkRetryManual       bool   `json:"jlinkRetryManual,omitempty"`
 }
 type Link interface{ io.ReadWriteCloser }
 type OpenFunc func(context.Context, Config, func(Status)) (Link, error)
@@ -75,6 +80,12 @@ func (c Config) Validate() error {
 	}
 	switch c.Kind {
 	case "tcp-client", "tcp-server", "rtt":
+		if c.Kind == "rtt" && c.RTT.Backend == RTTBackendNative && (c.Address != "" || c.KeepAliveSeconds != 0) {
+			return fmt.Errorf("J-Link 直连不使用监听地址或 TCP 保活")
+		}
+		if c.Kind == "rtt" && c.Address == "" && c.RTT.Backend != RTTBackendSocket {
+			return c.RTT.validate("127.0.0.1")
+		}
 		host, port, err := net.SplitHostPort(c.Address)
 		if err != nil {
 			return fmt.Errorf("host:port required: %w", err)
@@ -119,9 +130,18 @@ func (c Config) Metadata() map[string]string {
 			return m
 		}
 		m["channel"] = strconv.Itoa(c.RTT.Channel)
-		m["search_address"] = c.RTT.SearchAddress
-		m["search_size"] = strconv.Itoa(c.RTT.SearchSize)
-		if c.RTT.Backend == RTTBackendJLink {
+		address, size, _ := c.RTT.searchRange()
+		if address != "" {
+			m["search_address"] = address
+			m["search_size"] = strconv.Itoa(size)
+		}
+		if c.RTT.Device != "" {
+			m["device"] = c.RTT.Device
+		}
+		if c.RTT.ExactAddress {
+			m["exact_address"] = "true"
+		}
+		if c.RTT.Backend == RTTBackendJLink || c.RTT.Backend == RTTBackendNative {
 			m["probe"] = c.RTT.Probe
 			m["debug_interface"] = c.RTT.Transport
 			m["adapter_speed_khz"] = strconv.Itoa(c.RTT.SpeedKHz)
@@ -130,6 +150,16 @@ func (c Config) Metadata() map[string]string {
 			m["probe"] = c.RTT.Interface
 		}
 		m["probe_serial"] = c.RTT.ProbeSerial
+		if c.Address == "" {
+			m["endpoint"] = "OpenOCD"
+			if c.RTT.Backend == RTTBackendJLink || c.RTT.Backend == RTTBackendNative {
+				label := map[string]string{"jlink": "J-Link", "stlink": "ST-Link", "cmsis-dap": "CMSIS-DAP"}[c.RTT.Probe]
+				m["endpoint"] = label + " · " + strings.ToUpper(c.RTT.Transport)
+			}
+			if c.RTT.Device != "" {
+				m["endpoint"] += " · " + c.RTT.Device
+			}
+		}
 	}
 	return m
 }

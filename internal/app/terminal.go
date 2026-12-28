@@ -57,6 +57,7 @@ func (t *Terminal) Reconnect(id uint64, enabled bool) error {
 }
 func (t *Terminal) Poll(version, cursor, epoch uint64, paused bool) DesktopFrame {
 	f := DesktopFrame{View: t.core.Update(version, cursor, epoch, paused), Revision: t.revision.Load()}
+	f.JLinkRetryRemembered = t.core.DesktopJLinkRetry(&f.Status)
 	f.LocalSession = f.Status.LocalSession
 	f.SourceID = f.Status.SourceID
 	f.SessionID, f.ConnectionID = f.Status.SessionID, f.Status.ConnectionID

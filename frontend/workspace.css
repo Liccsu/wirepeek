@@ -137,8 +137,25 @@ fieldset > label, fieldset .pair, .port-field, #port, #baud, #options label { ma
 .signals { gap: 24px; min-height: 32px; margin-block: 8px 0 }
 .signals button { margin-left: auto; color: var(--accent) }
 #policy { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px }
-#options summary { font-size: .8125rem; margin-left: -4px }
-#options[open] summary { margin-bottom: 12px }
+#options summary, #rttOptions summary { font-size: .8125rem; margin-left: -4px }
+#options[open] summary, #rttOptions[open] summary { margin-bottom: 12px }
+#rttOptions, #rttOptions > label { margin-bottom: 12px }
+#rttSelector.pair { margin-bottom: 0 }
+#rttHint { margin-bottom: 12px }
+#usbCheck { margin: -6px 0 10px }
+#usbCheck .between { flex-wrap: wrap; margin-inline-start: -6px }
+#usbCheck button { color: var(--accent); font-size: .8125rem }
+#deviceManager { margin-inline-start: auto; padding-inline: 4px }
+#usbAdvice { color: var(--secondary); margin: 3px 0 6px }
+#usbDetails, #usbBinding { font: .75rem/1.55 var(--mono); user-select: text; white-space: pre-wrap }
+#usbBinding { color: var(--text); margin-block: 6px; font-weight: 600 }
+#usbReport summary { font-size: .8125rem }
+#usbEvidenceTitle { min-width: 0; overflow-wrap: anywhere }
+#runtimeFields .between { flex-wrap: wrap; margin-top: 6px }
+#runtimeFields button { font-size: .8125rem; color: var(--accent) }
+#runtimeMessage { overflow-wrap: anywhere }
+#runtimeSlot #runtimeFields { margin-bottom: 12px }
+#runtimeSlot #runtimeMessage { color: var(--text) }
 .connect-actions {
   position: sticky;
   bottom: 0;
@@ -234,6 +251,7 @@ h1 .glyph { color: var(--muted); width: 18px; height: 18px; stroke-width: 2 }
 #pausedLines { flex: none; margin-left: auto; font-variant-numeric: tabular-nums }
 #resume { flex: none; color: inherit; font-weight: 600 }
 #errorBox summary { color: inherit }
+#errorBrief { white-space: pre-wrap }
 #errorBox i:last-child { margin-left: auto }
 #errorBox pre { margin: 4px 0 6px }
 .reading-surface { position: relative; min-height: 0; flex: 1 }
@@ -528,15 +546,41 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #plotDialog { width: min(900px, 96vw); max-height: 96vh }
 .plot-fields { display: grid; grid-template-columns: 1.3fr 1.5fr .7fr 1fr auto; gap: 9px; align-items: end; margin-block: 14px }
 .plot-fields label { min-width: 0 }
-#plotGraph { width: 100%; display: block; border-radius: var(--radius); background: var(--canvas); margin-block: 12px; fill: none; stroke: var(--accent); stroke-width: 2 }
+.plot-options, .plot-options label, .plot-legend, .plot-legend span { display: flex; align-items: center }
+.plot-options, .plot-legend { flex-wrap: wrap; gap: 6px 12px }
+.plot-options label { gap: 7px; margin: 0; white-space: nowrap }
+.plot-options :is(input,select) { margin-top: 0 }
+.plot-options input[type=number] { width: 5.8em; font-family: var(--mono) }
+#plotFilter { width: 11.5em }
+#plotInterpolation { width: 7.8em }
+.plot-surface { --raw-line: var(--signal); background: var(--canvas); border-radius: var(--radius); margin-block: 10px; border: 1px solid var(--border) }
+.plot-legend { padding: 10px 14px 0; color: var(--secondary); font-size: .75rem }
+.plot-legend span { gap: 6px; overflow-wrap: anywhere }
+.plot-legend span:not(:where(#plotAxis))::before { content: ""; width: 17px; flex: none; border-top: 2px solid var(--accent) }
+#plotKey { font-weight: 600; color: var(--text) }
+#plotKey:empty::before { display: none }
+#plotRawLegend::before { border-color: var(--raw-line) }
+#plotFaultLegend::before, #plotLimitLegend::before { border-color: var(--error) }
+#plotLimitLegend::before { border-top-style: dashed }
+#plotAxis { margin-inline-start: auto; color: var(--muted) }
+#plotGraph { width: 100%; height: clamp(212px, 31vh, 290px); display: block; fill: none; stroke: var(--accent); stroke-width: 2; cursor: crosshair }
 #plotGrid { stroke: var(--border); stroke-width: 1 }
-#plotDots { stroke-linecap: round; stroke-width: 5 }
+#plotTicks { stroke: var(--edge); stroke-width: 1 }
+#plotLabels { stroke: none; fill: var(--secondary); font: 12px var(--mono); font-variant-numeric: tabular-nums; user-select: none }
+#plotTrace, #plotRaw, #plotDots { stroke-linejoin: round; stroke-linecap: round }
+#plotRaw { stroke: var(--raw-line); stroke-width: 1.5; opacity: .65 }
+#plotDots { stroke-width: 4.5 }
+#plotPoint { fill: var(--accent); stroke: var(--canvas); stroke-width: 2 }
+@media (max-width: 680px) {
+  .plot-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto }
+  .plot-fields label:nth-of-type(2) { grid-column: span 2 }
+}
 #plotLimit, #plotFaults { stroke: var(--error) }
 #plotLimit { stroke-dasharray: 8 5 }
-#plotHere { stroke: currentColor; stroke-dasharray: 3 5; stroke-width: 1.5 }
+#plotHere { stroke: var(--secondary); stroke-dasharray: 3 4; stroke-width: 1 }
 #plotCursor { accent-color: var(--accent); width: 100% }
 #plotStatus, #plotReading { font: .8125rem/1.6 var(--mono); overflow-wrap: anywhere; user-select: text; margin-top: 8px }
-#plotGraph { cursor: crosshair }
+#plotStatus { color: var(--secondary) }
 #plotJump { flex: none }
 #offlineRows [aria-current=true], #timelineRows mark { color: var(--on-fill); background: var(--fill); border-radius: 3px }
 #plotProfile { flex-wrap: wrap; margin-top: 10px; gap: 8px; overflow-wrap: anywhere }

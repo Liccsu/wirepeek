@@ -714,7 +714,7 @@ function plotPage() {
   const selected = plotSelection && source.some(l => l.id === plotSelection.id) ? plotSelection.measurement : null;
   const fragments = new Set(page?.fragmentIds);
   const data = source.map(l => {
-    if (fragments.has(l.id)) return { ...l, text:'' };
+    if (fragments.has(l.id)) return { ...l, fragment:true };
     return l.time && !l.hasDelta ? { ...l, clockBreak:true } : l;
   });
   openPlot([{ name:'终端 · 当前页', lines:data, clocks:data.map(l=>l.time),
