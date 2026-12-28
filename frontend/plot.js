@@ -1,4 +1,5 @@
 import { receiveAxis, valueAxis, horizontalAxis } from './plot-axis.js';
+import { tracePath } from './plot-curve.js';
 import { filterValues, normalizeFilter } from './plot-filter.js';
 import { activeProfile } from './send.js';
 import { $, click, on, prefs, save, text } from './ui.js';
@@ -66,7 +67,7 @@ export function openLivePlot(currentRows, locate) {
       $('plotUnit').value = target.plot.unit;
       $('plotThreshold').value = target.plot.threshold;
       $('plotSuffix').checked = !!target.plot.suffix;
-      resetFilter(target.plot.filter);
+      resetPlotOptions(target.plot);
       candidates();
       draw();
     }
@@ -88,6 +89,7 @@ async function savePreference(remove) {
     if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,47}$/.test(field) || (threshold && numeric(threshold) === null))
       return text('plotMessage','请检查字段名称和阈值');
     next.plot = { field, unit, threshold };
+    if ($('plotInterpolation').value === 'monotone') next.plot.interpolation = 'monotone';
     try {
       const filter = readFilter();
       if (filter.kind !== 'none') {
@@ -129,23 +131,31 @@ click('plotHold', () => {
 });
 const lane = () => lanes[Number($('plotLane').value)];
 const path = (name, d) => $(name).setAttribute('d', d);
-const filters = { mean:'滑动平均', weighted:'加权滑动平均', median:'中值滤波', trimmed:'去极值平均', ema:'指数平滑', kalman:'一维卡尔曼' };
+const filters = {
+  mean:'滑动平均', weighted:'加权滑动平均', median:'中值滤波', trimmed:'去极值平均',
+  ema:'指数平滑', kalman:'一维卡尔曼', cascade:'级联指数低通', butterworth:'二阶巴特沃斯低通', gaussian:'高斯滤波',
+};
 
 function filterFields() {
   const kind = $('plotFilter').value;
   $('plotWindowField').hidden = !['mean','weighted','median','trimmed'].includes(kind);
   $('plotWindow').min = kind === 'trimmed' ? '3' : '2';
-  $('plotAlphaField').hidden = kind !== 'ema';
+  $('plotAlphaField').hidden = kind !== 'ema' && kind !== 'cascade';
+  $('plotCutoffField').hidden = kind !== 'butterworth';
+  $('plotSigmaField').hidden = kind !== 'gaussian';
   $('plotQField').hidden = $('plotRField').hidden = kind !== 'kalman';
   $('plotRawField').hidden = kind === 'none';
 }
 
-function resetFilter(filter = {}) {
+function resetPlotOptions({ filter = {}, interpolation } = {}) {
+  $('plotInterpolation').value = interpolation || 'linear';
   $('plotFilter').value = filter.kind ?? 'none';
   $('plotWindow').value = String(filter.window ?? 5);
   $('plotAlpha').value = String(filter.alpha ?? 0.2);
   $('plotQ').value = String(filter.q ?? 0.01);
   $('plotR').value = String(filter.r ?? 0.1);
+  $('plotCutoff').value = String(filter.cutoff ?? 5);
+  $('plotSigma').value = String(filter.sigma ?? 3);
   $('plotShowRaw').checked = !filter.hideRaw;
   filterFields();
 }
@@ -154,6 +164,7 @@ function readFilter() {
   return normalizeFilter({
     kind:$('plotFilter').value, window:Number($('plotWindow').value),
     alpha:Number($('plotAlpha').value), q:Number($('plotQ').value), r:Number($('plotR').value),
+    cutoff:Number($('plotCutoff').value), sigma:Number($('plotSigma').value),
   });
 }
 
@@ -166,7 +177,18 @@ function refilter() {
 
 on('plotFilter','change',refilter);
 on('plotShowRaw','change',refilter);
-for (const id of ['plotWindow','plotAlpha','plotQ','plotR']) on(id,'input',refilter);
+for (const id of ['plotWindow','plotAlpha','plotQ','plotR','plotCutoff','plotSigma']) on(id,'input',refilter);
+
+// Interpolation changes only the visible path. Keep the current sample,
+// search hits and raw overlay even when the graph is frozen.
+function drawTrace() {
+  const { points, values, x, y } = series;
+  path('plotTrace',tracePath(points,values,x,y,$('plotInterpolation').value));
+}
+
+on('plotInterpolation','change',() => {
+  if (series) drawTrace();
+});
 
 function label(x, y, value, anchor) {
   const el = document.createElementNS('http://www.w3.org/2000/svg','text');
@@ -212,9 +234,8 @@ function layout() {
   $('plotLabels').replaceChildren(...labels);
   path('plotGrid',grid.join(''));
   path('plotTicks','M'+left+' '+top+'V'+bottom+'H'+right+ticks.join(''));
-  const trace = original => points.map((p,i)=>(p.join?'L':'M')+x(p.index)+' '+y(original?p.value:values[i])).join('');
-  path('plotTrace',trace(false));
-  path('plotRaw', overlay ? trace(true) : '');
+  drawTrace();
+  path('plotRaw',overlay ? tracePath(points,series.original,x,y) : '');
   // Dense traces remain a readable stroke. Always show isolated readings.
   path('plotDots',points.map((p,i)=>points.length*10 < right-left || (!p.join && !points[i+1]?.join)
     ? 'M'+x(p.index)+' '+y(values[i])+'h0' : '').join(''));
@@ -334,7 +355,7 @@ function draw(index) {
   const clock = receiveAxis(source.lines,source.clocks,source.regression);
   const { regression, relativeDays } = clock;
   series = plotSeries(source.lines, source.clocks, name, threshold, regression, suffix());
-  const { points, faults, min, max, count } = series;
+  const { points, faults, count } = series;
   if (!points.length) return clear('未找到可绘制的字段。支持 temp=23.5、temp=23.5°C 或 speed: -2，跳过重复字段及分片。');
   // One receive can contain every sample but not every unrelated row.
   const sameTime = clock.sameTime || (clock.times && points.length > 1 &&
@@ -342,19 +363,24 @@ function draw(index) {
   const times = sameTime ? undefined : clock.times;
   const values = filterValues(points,filter);
   const enabled = filter.kind !== 'none', overlay = enabled && $('plotShowRaw').checked;
-  const scale = threshold === null ? values : [...values,threshold];
-  const vertical = enabled && !overlay ? valueAxis(Math.min(...scale),Math.max(...scale)) : valueAxis(min,max);
-  Object.assign(series,{ times, relativeDays, filter, values, threshold, overlay, vertical });
+  const original = points.map(p=>p.value);
+  // A Butterworth step response may extend beyond both raw extrema.
+  const scale = overlay ? [...values,...original] : [...values];
+  if (threshold !== null) scale.push(threshold);
+  const vertical = valueAxis(Math.min(...scale),Math.max(...scale));
+  Object.assign(series,{ times, relativeDays, filter, original, values, threshold, overlay, vertical });
   const mixed = points.some(p => p.unit !== points[0].unit);
   const unit = mixed ? '' : points[0].unit || $('plotUnit').value.trim();
-  text('plotKey',[name,unit,filters[filter.kind]].filter(Boolean).join(' · '));
+  const hint = filter.kind === 'gaussian' ? '延迟 ' + Math.ceil(3*filter.sigma) + ' 点' :
+    filter.kind === 'butterworth' ? '可能过冲' : '';
+  text('plotKey',[name,unit,filters[filter.kind],hint].filter(Boolean).join(' · '));
   text('plotAxis',times ? '主机接收时间' : sameTime ? '接收时间相同 · 原始行号' : '原始行号');
   $('plotRawLegend').hidden = !overlay;
   $('plotLimitLegend').hidden = threshold === null;
   $('plotFaultLegend').hidden = !faults.length;
   if (threshold !== null) text('plotLimitLegend','阈值 '+threshold);
   text('plotStatus', ['行 ' + source.lines[0].id + ' – ' + source.lines.at(-1).id, points.length + ' 个样本 / ' + count + ' 行',
-    !mixed && '原值 ' + Math.min(...points.map(p=>p.value)) + ' 至 ' + Math.max(...points.map(p=>p.value)),
+    !mixed && '原值 ' + Math.min(...original) + ' 至 ' + Math.max(...original),
     mixed && '单位变化处断线，数值未换算', faults.length && '故障 ' + faults.length, source.partialStart && '已跳过可能不完整的首行',
     regression && '时钟回拨，仅显示散点'].filter(Boolean).join(' · '));
   const cursor = $('plotCursor');
@@ -477,7 +503,7 @@ export function openPlot(sources, locate, selected) {
   live = null;
   editing = false;
   $('plotHold').hidden = true;
-  resetFilter();
+  resetPlotOptions();
   lanes = sources.map(bounded);
   $('plotLane').replaceChildren(...lanes.map((s,i) => new Option(s.name,String(i))));
   $('plotLane').value = String(Math.max(0, lanes.findIndex(s => s.lines.length)));

@@ -547,11 +547,12 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 .plot-fields { display: grid; grid-template-columns: 1.3fr 1.5fr .7fr 1fr auto; gap: 9px; align-items: end; margin-block: 14px }
 .plot-fields label { min-width: 0 }
 .plot-options, .plot-options label, .plot-legend, .plot-legend span { display: flex; align-items: center }
-.plot-options, .plot-legend { flex-wrap: wrap; gap: 6px 16px }
+.plot-options, .plot-legend { flex-wrap: wrap; gap: 6px 12px }
 .plot-options label { gap: 7px; margin: 0; white-space: nowrap }
 .plot-options :is(input,select) { margin-top: 0 }
-.plot-options input[type=number] { width: 6.2em; font-family: var(--mono) }
-#plotFilter { width: 10.5em }
+.plot-options input[type=number] { width: 5.8em; font-family: var(--mono) }
+#plotFilter { width: 11.5em }
+#plotInterpolation { width: 7.8em }
 .plot-surface { --raw-line: var(--signal); background: var(--canvas); border-radius: var(--radius); margin-block: 10px; border: 1px solid var(--border) }
 .plot-legend { padding: 10px 14px 0; color: var(--secondary); font-size: .75rem }
 .plot-legend span { gap: 6px; overflow-wrap: anywhere }
@@ -573,7 +574,6 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 @media (max-width: 680px) {
   .plot-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto }
   .plot-fields label:nth-of-type(2) { grid-column: span 2 }
-  .plot-options { gap: 6px 12px }
 }
 #plotLimit, #plotFaults { stroke: var(--error) }
 #plotLimit { stroke-dasharray: 8 5 }

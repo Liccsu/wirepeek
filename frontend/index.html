@@ -487,17 +487,23 @@
     </div>
     <datalist id="plotUnits"></datalist>
     <div class="plot-options">
-      <label class="check" title="默认同时识别 temp=23.5 和 temp=23.5°C 等写法"><input type="checkbox" id="plotSuffix">只读取紧接指定单位的值</label>
+      <label class="check" title="只读取紧接指定单位的值。默认同时识别 temp=23.5 和 temp=23.5°C 等写法"><input type="checkbox" id="plotSuffix">严格匹配单位</label>
       <label>滤波<select id="plotFilter">
         <option value="none">不滤波</option><option value="mean">滑动平均</option>
         <option value="weighted">加权滑动平均</option><option value="median">中值滤波</option>
         <option value="trimmed">去极值平均</option><option value="ema">指数平滑</option>
-        <option value="kalman">一维卡尔曼</option>
+        <option value="kalman">一维卡尔曼</option><option value="cascade">级联指数低通</option>
+        <option value="butterworth">二阶巴特沃斯低通</option><option value="gaussian">高斯滤波</option>
       </select></label>
       <label id="plotWindowField" hidden>窗口（点）<input id="plotWindow" type="number" inputmode="numeric" min="2" max="101" step="1" value="5"></label>
       <label id="plotAlphaField" hidden title="越小越平滑，越大越接近最新读数">平滑系数 α<input id="plotAlpha" type="number" min="0" max="1" step="any" value="0.2"></label>
       <label id="plotQField" hidden title="过程噪声方差，越大越跟随新读数">过程 Q<input id="plotQ" type="number" min="1e-12" max="1e12" step="any" value="0.01"></label>
       <label id="plotRField" hidden title="测量噪声方差，越大越平滑">测量 R<input id="plotR" type="number" min="1e-12" max="1e12" step="any" value="0.1"></label>
+      <label id="plotCutoffField" hidden title="截止频率为采样率的 0.1% 到 49.9%。例如每秒 10 点，填 5 即 0.5 Hz。数值越小越平滑。">截止频率<input id="plotCutoff" type="number" min="0.1" max="49.9" step="any" value="5">% 采样率</label>
+      <label id="plotSigmaField" hidden title="标准差以样本点计，越大越平滑，延迟也越长">σ（点）<input id="plotSigma" type="number" min="0.5" max="16" step="any" value="3"></label>
+      <label title="只改变主曲线在采样点之间的连线。保形三次插值穿过采样点，不增加峰谷。">曲线插值<select id="plotInterpolation">
+        <option value="linear">直线连接</option><option value="monotone">保形三次</option>
+      </select></label>
       <label class="check" id="plotRawField" hidden><input id="plotShowRaw" type="checkbox" checked>叠加原始曲线</label>
     </div>
     <div id="plotStatus" role="status"></div>

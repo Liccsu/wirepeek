@@ -99,7 +99,7 @@ func (s Settings) Validate() error {
 		}
 		seen[p.Name] = true
 		if p.Plot != nil && !p.Plot.valid() {
-			return fmt.Errorf("方案 %s 的绘图字段、单位或阈值无效", p.Name)
+			return fmt.Errorf("方案 %s 的绘图设置无效，请检查字段、单位、阈值、滤波和插值参数", p.Name)
 		}
 		if len(p.Commands) > 32 {
 			return fmt.Errorf("每个方案最多收藏 32 条命令")

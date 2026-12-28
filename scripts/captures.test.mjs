@@ -1418,6 +1418,83 @@ test('filtering a held graph preserves original readings, elapsed positions and 
   } finally { $('plotDialog').close(); }
 });
 
+test('switching interpolation changes only the main path, with or without a filter', async () => {
+  const {openLivePlot} = await import('../frontend/plot.js');
+  const rows = ['00.000','00.150','00.260','00.260','00.500','00.650'].map((s,i)=>({
+    id:i+1, time:'15:05:'+s, hasDelta:i>0, text:'temp1='+(i<2?'18.0':'17.9')+'°C',
+    trigger:i===2?1:0, gap:i===4?10:0,
+  }));
+  let located;
+  openLivePlot(()=>rows, async row=>()=>{located=row;});
+  const change = async name => {
+    $('plotInterpolation').value=name;
+    await $('plotInterpolation').events.change();
+  };
+  const snapshot = () => [
+    $('plotCursor').value, $('plotPoint').cx, $('plotPoint').cy, $('plotReading').textContent,
+    $('plotMatches').textContent, $('plotRaw').d, $('plotHere').d, $('plotFaults').d, $('plotLimit').d,
+  ];
+  try {
+    assert.equal($('plotInterpolation').value,'linear');
+    $('plotThreshold').value='17.95';
+    await $('plotApply').click();
+    $('plotTime').value='15:05:00.260';
+    await $('plotFind').click();
+    assert.match($('plotMatches').textContent,/1 \/ 2/);
+    const raw = $('plotTrace').d, before = snapshot();
+    await change('monotone');
+    assert.deepEqual(snapshot(),before);
+    assert.equal($('plotTrace').d.replace(/[^MCL]/g,''),'MCCLMC');
+    assert.equal($('plotRaw').d,'');
+    $('plotFilter').value='cascade';
+    await $('plotFilter').events.change();
+    assert.equal($('plotAlphaField').hidden,false);
+    assert.equal($('plotInterpolation').value,'monotone');
+    assert.match($('plotReading').textContent,/行 3 .*17.9 °C .*滤波 17.996 °C/);
+    assert.equal($('plotTrace').d.replace(/[^MCL]/g,''),'MCCLMC');
+    assert.equal($('plotRaw').d,raw);
+    const filtered = snapshot();
+    await change('linear');
+    assert.equal($('plotTrace').d.replace(/[^MCL]/g,''),'MLLLML');
+    assert.deepEqual(snapshot(),filtered);
+    await $('plotJump').click();
+    assert.equal(located,rows[2]);
+  } finally { $('plotDialog').close(); }
+});
+
+test('the scale includes Butterworth overshoot and the displayed Gaussian delay follows sigma', async () => {
+  const {openPlot} = await import('../frontend/plot.js');
+  const lines=Array.from({length:50},(_,i)=>({id:i+1,text:'temp1='+(i<8?18:17.9)}));
+  openPlot([{name:'step',lines}]);
+  try {
+    $('plotFilter').value='butterworth';
+    await $('plotFilter').events.change();
+    assert.equal($('plotCutoffField').hidden,false);
+    assert.equal($('plotCutoff').value,'5');
+    assert.match($('plotKey').textContent,/过冲/);
+    const ys = id => $(id).d.split(/[ML]/).slice(1).map(pair=>Number(pair.split(' ')[1]));
+    const peak = Math.max(...ys('plotTrace'));
+    const bottom = Number($('plotTicks').d.match(/V([\d.]+)H/)[1]);
+    assert.ok(peak>Math.max(...ys('plotRaw')) && peak<=bottom);
+    $('plotCutoff').value='50';
+    await $('plotCutoff').events.input();
+    assert.match($('plotStatus').textContent,/截止/);
+    assert.equal($('plotTrace').d,'');
+    $('plotFilter').value='gaussian';
+    await $('plotFilter').events.change();
+    assert.equal($('plotCutoffField').hidden,true);
+    assert.equal($('plotSigmaField').hidden,false);
+    assert.match($('plotKey').textContent,/延迟 9 点/);
+    $('plotSigma').value='1.2';
+    await $('plotSigma').events.input();
+    assert.match($('plotKey').textContent,/延迟 4 点/);
+    $('plotSigma').value='';
+    await $('plotSigma').events.input();
+    assert.equal($('plotRaw').d,'');
+    assert.match($('plotStatus').textContent,/σ/);
+  } finally { $('plotDialog').close(); }
+});
+
 test('a lane change discards pending field edits, and unrelated rows cannot collapse a single packet', async () => {
   const {openPlot} = await import('../frontend/plot.js');
   const lines=['temp1=20','temp1=22','temp1=24','unrelated'].map((text,i)=>({id:i+1,text}));
@@ -1604,6 +1681,55 @@ test('jump to an untimed frozen sample never selects the same ID in another chan
     assert.match($('timelineRows').children[1].textContent,/#19.*行 1.*未知.*rpm=2/);
     assert.ok(!calls.includes('Terminal.Search'));
   } finally { $('timelineDialog').close(); $('channelDialog').close(); }
+});
+
+test('a profile restores interpolation independently and saves only the chosen filter parameters', async t => {
+  const ui=await import('../frontend/ui.js');
+  const {openLivePlot}=await import('../frontend/plot.js');
+  const {selectSendProfile}=await import('../frontend/send.js');
+  const original=ui.prefs.profiles;
+  ui.prefs.profiles=[{name:'scope',config:{kind:'tcp-client',address:'localhost:3'}}];
+  const rows=[{id:1,text:'temp=25'},{id:2,text:'temp=24'}];
+  let writes=0;
+  t.mock.method(window.mygo,'call',async method=>{
+    assert.equal(method,'Terminal.SaveSettings');
+    return ++writes;
+  });
+  try {
+    selectSendProfile('scope');
+    openLivePlot(()=>rows);
+    $('plotInterpolation').value='monotone';
+    await $('plotInterpolation').events.change();
+    for (const [kind,prop,value] of [
+      ['none'],['cascade','alpha',0.35],['butterworth','cutoff',7.5],['gaussian','sigma',3.5],['none'],
+    ]) {
+      $('plotFilter').value=kind;
+      await $('plotFilter').events.change();
+      const expected={field:'temp',unit:'',threshold:'',interpolation:'monotone'};
+      if (prop) {
+        const id='plot'+prop[0].toUpperCase()+prop.slice(1);
+        $(id).value=String(value);
+        await $(id).events.input();
+        expected.filter={kind,[prop]:value};
+      }
+      await $('savePlot').click();
+      assert.deepEqual(ui.prefs.profiles[0].plot,expected);
+      $('plotDialog').close();
+      openLivePlot(()=>rows);
+      assert.equal($('plotInterpolation').value,'monotone');
+      assert.equal($('plotFilter').value,kind);
+      if (prop) assert.equal($('plot'+prop[0].toUpperCase()+prop.slice(1)).value,String(value));
+    }
+    $('plotInterpolation').value='linear';
+    await $('plotInterpolation').events.change();
+    await $('savePlot').click();
+    assert.equal(ui.prefs.profiles[0].plot.interpolation,undefined);
+    assert.equal(writes,6);
+  } finally {
+    $('plotDialog').close();
+    selectSendProfile('');
+    ui.prefs.profiles=original;
+  }
 });
 
 test('profile plots persist only by choice and reject stale profile targets',async t=>{
