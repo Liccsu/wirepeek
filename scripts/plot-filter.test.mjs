@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { filterValues, normalizeFilter } from '../frontend/plot-filter.js';
 
-const kinds = ['none', 'mean', 'weighted', 'median', 'trimmed', 'ema', 'kalman'];
+const kinds = ['none', 'mean', 'weighted', 'median', 'trimmed', 'ema', 'kalman', 'cascade', 'butterworth', 'gaussian'];
 const series = values => values.map((value, i) => ({ value, join:i > 0 }));
 const run = (values, options) => filterValues(series(values), options);
 
@@ -14,6 +14,9 @@ test('filter settings use only the active numeric parameters', () => {
     assert.deepEqual(normalizeFilter({ kind, window:101 }), { kind, window:101 });
   }
   assert.deepEqual(normalizeFilter({ kind:'ema', window:0 }), { kind:'ema', alpha:0.2 });
+  assert.deepEqual(normalizeFilter({ kind:'cascade', sigma:0 }), { kind:'cascade', alpha:0.2 });
+  assert.deepEqual(normalizeFilter({ kind:'butterworth', alpha:0 }), { kind:'butterworth', cutoff:5 });
+  assert.deepEqual(normalizeFilter({ kind:'gaussian', cutoff:0 }), { kind:'gaussian', sigma:3 });
   assert.deepEqual(normalizeFilter({ kind:'kalman', alpha:-1 }), { kind:'kalman', q:0.01, r:0.1 });
   assert.deepEqual(normalizeFilter({ kind:'kalman', q:1e-12, r:1e12 }), { kind:'kalman', q:1e-12, r:1e12 });
   const inactive = { get window() { throw Error('inactive'); }, get alpha() { throw Error('inactive'); } };
@@ -28,12 +31,20 @@ test('reject malformed options and nonfinite observations instead of poisoning l
   for (const bad of ['5', NaN, Infinity, null, 0, -1, false]) {
     assert.throws(() => normalizeFilter({ kind:'mean', window:bad }), /窗口/);
     assert.throws(() => normalizeFilter({ kind:'ema', alpha:bad }), /平滑/);
+    assert.throws(() => normalizeFilter({ kind:'cascade', alpha:bad }), /平滑/);
+    assert.throws(() => normalizeFilter({ kind:'butterworth', cutoff:bad }), /截止/);
+    assert.throws(() => normalizeFilter({ kind:'gaussian', sigma:bad }), /σ/);
     assert.throws(() => normalizeFilter({ kind:'kalman', q:bad }), /Q/);
     assert.throws(() => normalizeFilter({ kind:'kalman', r:bad }), /R/);
   }
   for (const window of [1, 2.1, 102]) assert.throws(() => normalizeFilter({kind:'median', window}), /窗口/);
   assert.throws(() => normalizeFilter({ kind:'trimmed', window:2 }), /窗口/);
   assert.throws(() => normalizeFilter({ kind:'ema', alpha:1.1 }), /平滑/);
+  assert.throws(() => normalizeFilter({ kind:'cascade', alpha:1.1 }), /平滑/);
+  for (const cutoff of [0.099, 49.901, 50])
+    assert.throws(() => normalizeFilter({ kind:'butterworth', cutoff }), /截止/);
+  for (const sigma of [0.49, 16.01])
+    assert.throws(() => normalizeFilter({ kind:'gaussian', sigma }), /σ/);
   assert.throws(() => normalizeFilter({ kind:'kalman', q:1e-13 }), /Q/);
   assert.throws(() => normalizeFilter({ kind:'kalman', r:1e13 }), /R/);
   assert.throws(() => filterValues(null), /样本/);
@@ -59,6 +70,50 @@ test('EMA and scalar Kalman respond to steps without seeding from zero', () => {
   assert.equal(kalman[0], 1);
   assert.equal(kalman[1], 5);
   assert.ok(Math.abs(kalman[2] - 6.25) < 1e-12);
+});
+
+test('two EMA stages reduce the initial temperature step and then accelerate', () => {
+  const input = [...Array(38).fill(18), ...Array(70).fill(17.9)];
+  const output = run(input, { kind:'cascade' });
+  assert.deepEqual(output, run(run(input, {kind:'ema'}), {kind:'ema'}));
+  assert.deepEqual(output.slice(37,42).map(n=>+n.toFixed(5)), [18,17.996,17.9896,17.98192,17.97373]);
+  assert.ok(output.every((v,i)=>v>=17.9 && (!i || v<=output[i-1])));
+  assert.deepEqual(run(input, { kind:'cascade', alpha:1 }), input);
+});
+
+test('second-order Butterworth has unity DC gain and a half-power cutoff relative to the sample rate', () => {
+  for (const cutoff of [0.1,5,25,49.9]) {
+    const options = {kind:'butterworth', cutoff};
+    const flat = Array(400).fill(17.9);
+    assert.deepEqual(run(flat, options), flat);
+    // The tail spans full periods at all tested frequencies and excludes startup.
+    const tone = Array.from({length:10000}, (_,i)=>Math.sin(2*Math.PI*cutoff*i/100));
+    const tail = run(tone, options).slice(-2000);
+    const power = tail.reduce((sum,y)=>sum+y*y,0)/tail.length;
+    assert.ok(Math.abs(power-0.25)<1e-9, cutoff+'%: '+power);
+  }
+  const step = run([0, ...Array(200).fill(1)], {kind:'butterworth'});
+  assert.ok(Math.abs(step[1]-0.02008336556421124)<1e-14);
+  assert.ok(Math.max(...step)>1.043 && Math.max(...step)<1.046);
+  assert.ok(Math.abs(step.at(-1)-1)<1e-12);
+});
+
+test('Gaussian FIR pads with the first reading and delays each symmetric impulse by ceil(3σ) samples', () => {
+  for (const sigma of [0.5,1.1,3,16]) {
+    const options = {kind:'gaussian', sigma};
+    const radius = Math.ceil(3*sigma);
+    const flat = Array(110).fill(-7);
+    assert.deepEqual(run(flat, options), flat);
+    const response = run([0,1,...Array(2*radius+1).fill(0)], options).slice(1);
+    assert.equal(response.pop(),0);
+    assert.deepEqual(response, response.slice().reverse());
+    assert.equal(response.indexOf(Math.max(...response)),radius);
+    assert.ok(Math.abs(response.reduce((a,b)=>a+b)-1)<1e-14);
+    assert.ok(Math.abs(response[0]/response[radius]-Math.exp(-radius*radius/(2*sigma*sigma)))<1e-14);
+    const step = run([18,...Array(2*radius+1).fill(17.9)], options);
+    assert.ok(Math.abs(step[1]-(18-0.1*response[0]))<1e-13);
+    assert.equal(step.at(-1),17.9);
+  }
 });
 
 test('each segment is causal and independent, including after singletons and consecutive gaps', () => {
