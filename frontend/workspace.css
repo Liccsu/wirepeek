@@ -546,15 +546,41 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 #plotDialog { width: min(900px, 96vw); max-height: 96vh }
 .plot-fields { display: grid; grid-template-columns: 1.3fr 1.5fr .7fr 1fr auto; gap: 9px; align-items: end; margin-block: 14px }
 .plot-fields label { min-width: 0 }
-#plotGraph { width: 100%; display: block; border-radius: var(--radius); background: var(--canvas); margin-block: 12px; fill: none; stroke: var(--accent); stroke-width: 2 }
+.plot-options, .plot-options label, .plot-legend, .plot-legend span { display: flex; align-items: center }
+.plot-options, .plot-legend { flex-wrap: wrap; gap: 6px 16px }
+.plot-options label { gap: 7px; margin: 0; white-space: nowrap }
+.plot-options :is(input,select) { margin-top: 0 }
+.plot-options input[type=number] { width: 6.2em; font-family: var(--mono) }
+#plotFilter { width: 10.5em }
+.plot-surface { --raw-line: var(--signal); background: var(--canvas); border-radius: var(--radius); margin-block: 10px; border: 1px solid var(--border) }
+.plot-legend { padding: 10px 14px 0; color: var(--secondary); font-size: .75rem }
+.plot-legend span { gap: 6px; overflow-wrap: anywhere }
+.plot-legend span:not(:where(#plotAxis))::before { content: ""; width: 17px; flex: none; border-top: 2px solid var(--accent) }
+#plotKey { font-weight: 600; color: var(--text) }
+#plotKey:empty::before { display: none }
+#plotRawLegend::before { border-color: var(--raw-line) }
+#plotFaultLegend::before, #plotLimitLegend::before { border-color: var(--error) }
+#plotLimitLegend::before { border-top-style: dashed }
+#plotAxis { margin-inline-start: auto; color: var(--muted) }
+#plotGraph { width: 100%; height: clamp(212px, 31vh, 290px); display: block; fill: none; stroke: var(--accent); stroke-width: 2; cursor: crosshair }
 #plotGrid { stroke: var(--border); stroke-width: 1 }
-#plotDots { stroke-linecap: round; stroke-width: 5 }
+#plotTicks { stroke: var(--edge); stroke-width: 1 }
+#plotLabels { stroke: none; fill: var(--secondary); font: 12px var(--mono); font-variant-numeric: tabular-nums; user-select: none }
+#plotTrace, #plotRaw, #plotDots { stroke-linejoin: round; stroke-linecap: round }
+#plotRaw { stroke: var(--raw-line); stroke-width: 1.5; opacity: .65 }
+#plotDots { stroke-width: 4.5 }
+#plotPoint { fill: var(--accent); stroke: var(--canvas); stroke-width: 2 }
+@media (max-width: 680px) {
+  .plot-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto }
+  .plot-fields label:nth-of-type(2) { grid-column: span 2 }
+  .plot-options { gap: 6px 12px }
+}
 #plotLimit, #plotFaults { stroke: var(--error) }
 #plotLimit { stroke-dasharray: 8 5 }
-#plotHere { stroke: currentColor; stroke-dasharray: 3 5; stroke-width: 1.5 }
+#plotHere { stroke: var(--secondary); stroke-dasharray: 3 4; stroke-width: 1 }
 #plotCursor { accent-color: var(--accent); width: 100% }
 #plotStatus, #plotReading { font: .8125rem/1.6 var(--mono); overflow-wrap: anywhere; user-select: text; margin-top: 8px }
-#plotGraph { cursor: crosshair }
+#plotStatus { color: var(--secondary) }
 #plotJump { flex: none }
 #offlineRows [aria-current=true], #timelineRows mark { color: var(--on-fill); background: var(--fill); border-radius: 3px }
 #plotProfile { flex-wrap: wrap; margin-top: 10px; gap: 8px; overflow-wrap: anywhere }
