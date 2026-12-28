@@ -41,3 +41,32 @@ func TestPlotSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestPlotFilters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "prefs.json")
+	s := Default()
+	plot := Plot{Field: "temp1", Unit: "°C"}
+	s.Profiles = []Profile{{Name: "dev", Mode: "ascii", Ending: "raw", Config: transport.Config{Kind: "tcp-client", Address: "localhost:1234", ReconnectMS: 500}, Plot: &plot}}
+	for _, filter := range []PlotFilter{
+		{Kind: "mean", Window: 2}, {Kind: "weighted", Window: 5}, {Kind: "median", Window: 101},
+		{Kind: "trimmed", Window: 3}, {Kind: "ema", Alpha: 0.25, HideRaw: true}, {Kind: "kalman", Q: 0.01, R: 0.1},
+	} {
+		plot.Filter = &filter
+		if err := Save(path, s); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(path)
+		if err != nil || !reflect.DeepEqual(got.Profiles[0].Plot, &plot) {
+			t.Fatalf("filter %+v: %v %+v", filter, err, got)
+		}
+	}
+	for _, invalid := range []PlotFilter{
+		{}, {Kind: "unknown"}, {Kind: "mean", Window: 1}, {Kind: "trimmed", Window: 2}, {Kind: "median", Window: 102},
+		{Kind: "ema"}, {Kind: "ema", Alpha: 1.1}, {Kind: "kalman", Q: 0.1}, {Kind: "kalman", Q: 1e-14, R: 1}, {Kind: "mean", Window: 5, Alpha: 1},
+	} {
+		plot.Filter = &invalid
+		if err := Save(path, s); err == nil {
+			t.Fatalf("accepted invalid filter %+v", invalid)
+		}
+	}
+}

@@ -1377,6 +1377,83 @@ test('offline plots attribute a host clock only to a live trigger and never to i
   }
 });
 
+test('filtering a held graph preserves original readings, elapsed positions and jump targets', async () => {
+  const {openLivePlot} = await import('../frontend/plot.js');
+  const rows = ['15:05:18.544','15:05:19.044','15:05:20.544'].map((time,i)=>({
+    id:i+1,time,hasDelta:i>0,text:'temp1='+[20,24,28][i]+'°C',trigger:i===1 ? 2 : 0,
+  }));
+  let located;
+  openLivePlot(()=>rows, async row=>()=>{located=row;});
+  try {
+    const labels = $('plotLabels').children.map(el=>el.textContent);
+    assert.ok(labels.includes('20') && labels.includes('28') && labels.includes('15:05:19.000'));
+    assert.equal($('plotAxis').textContent,'主机接收时间');
+    const original = $('plotTrace').d;
+    $('plotCursor').value='1';
+    await $('plotCursor').events.input();
+    const x = $('plotPoint').cx;
+    assert.ok($('plotFaults').d.startsWith('M'+x+' '));
+    $('plotFilter').value='mean';
+    await $('plotFilter').events.change();
+    assert.equal($('plotRaw').d,original);
+    assert.notEqual($('plotTrace').d,original);
+    assert.equal($('plotPoint').cx,x);
+    assert.match($('plotReading').textContent,/行 2 .*temp1 = 24 °C .*滤波 22 °C .*15:05:19.044/);
+    $('plotShowRaw').checked=false;
+    await $('plotShowRaw').events.change();
+    assert.equal($('plotRaw').d,'');
+    assert.equal($('plotCursor').value,'1');
+    $('plotWindow').value='1';
+    await $('plotWindow').events.input();
+    assert.match($('plotStatus').textContent,/滤波窗口/);
+    assert.equal($('plotTrace').d,'');
+    assert.equal($('plotJump').disabled,true);
+    $('plotWindow').value='2';
+    await $('plotWindow').events.input();
+    $('plotTime').value='15:05:19.044';
+    await $('plotFind').click();
+    await $('plotJump').click();
+    assert.equal(located,rows[1]);
+    assert.equal(located.text,'temp1=24°C');
+  } finally { $('plotDialog').close(); }
+});
+
+test('a lane change discards pending field edits, and unrelated rows cannot collapse a single packet', async () => {
+  const {openPlot} = await import('../frontend/plot.js');
+  const lines=['temp1=20','temp1=22','temp1=24','unrelated'].map((text,i)=>({id:i+1,text}));
+  const clocks=['15:00:00','15:00:00','15:00:00','15:00:01'];
+  openPlot([{name:'A',lines,clocks},{name:'B',lines,clocks}]);
+  try {
+    assert.match($('plotAxis').textContent,/原始行号/);
+    const xs = [...$('plotTrace').d.matchAll(/[ML]([0-9.]+)/g)].map(m=>m[1]);
+    assert.equal(new Set(xs).size,3);
+    $('plotField').value='pending';
+    await $('plotField').events.input();
+    $('plotLane').value='1';
+    await $('plotLane').events.change();
+    $('plotFilter').value='mean';
+    await $('plotFilter').events.change();
+    assert.match($('plotReading').textContent,/temp1 = 24 .*滤波 22/);
+    assert.equal($('plotRawLegend').hidden,false);
+  } finally { $('plotDialog').close(); }
+});
+
+test('400 consecutive temperature rows retain 399 samples when only the leading row is uncertain', async () => {
+  const {openLivePlot} = await import('../frontend/plot.js');
+  const rows = Array.from({length:400},(_,i)=>({
+    id:6370+i,text:'temp1='+(20.3+Math.floor(77*i/399)/10).toFixed(1),time:'15:11:59.225',hasDelta:i>0,
+  }));
+  openLivePlot(()=>rows);
+  try {
+    assert.equal($('plotFilter').value,'none');
+    assert.equal($('plotRaw').d,'');
+    assert.match($('plotStatus').textContent,/399 个样本 \/ 400 行/);
+    assert.match($('plotAxis').textContent,/原始行号/);
+    assert.match($('plotReading').textContent,/行 6769 .*temp1 = 28 /);
+    assert.equal($('plotTrace').d.match(/L/g).length,398);
+  } finally { $('plotDialog').close(); }
+});
+
 test('primary field plot follows published rows without polling or mutating main controls', async t => {
   resume();
   const requests = [];
@@ -1559,12 +1636,23 @@ test('profile plots persist only by choice and reject stale profile targets',asy
   assert.equal($('plotField').value,'humidity');
   assert.equal($('plotUnit').value,'%');
   assert.equal($('plotThreshold').value,'65');
+  $('plotFilter').value='ema';
+  await $('plotFilter').events.change();
+  $('plotAlpha').value='0.4';
+  await $('plotAlpha').events.input();
+  $('plotShowRaw').checked=false;
+  await $('plotShowRaw').events.change();
   $('plotSuffix').checked=true;
   await $('plotSuffix').events.input();
   await $('savePlot').click();
   assert.equal(ui.prefs.profiles[0].plot.suffix,true);
+  assert.deepEqual(ui.prefs.profiles[0].plot.filter,{kind:'ema',alpha:0.4,hideRaw:true});
   $('plotDialog').close();
   await $('livePlot').click();
+  assert.equal($('plotFilter').value,'ema');
+  assert.equal($('plotAlpha').value,'0.4');
+  assert.equal($('plotAlphaField').hidden,false);
+  assert.equal($('plotShowRaw').checked,false);
   assert.equal($('plotSuffix').checked,true);
   assert.equal($('plotCursor').disabled,true);
   selectSendProfile('board');

@@ -13,8 +13,8 @@ const token = /(?:^|[\s,;])([A-Za-z_][A-Za-z0-9_.-]{0,47})[ \t]*[:=](?:(?=[ \t]+
 // Recognize literal suffixes without guessing a scale or converting units.
 export const units = new Set('°C ℃ C °F ℉ F K % µV μV uV mV V kV nA µA μA uA mA A mW W kW Ω kΩ MΩ Hz kHz MHz GHz ns µs μs us ms s rpm mm cm m Pa kPa MPa bar dB dBm'.split(' '));
 
-function measurements(text, required, key) {
-  const values = new Map(), seen = new Set();
+function measurements(text, required, key, seen = new Set()) {
+  const values = new Map();
   if (required && !units.has(required)) return values;
   for (const [, name, raw = ''] of text.matchAll(token)) {
     if (key !== undefined && name !== key) continue;
@@ -59,25 +59,38 @@ export function selectedField(text, selection, offset, unit = '') {
 
 export function isFragment(lines, i) {
   const prev = lines[i - 1];
-  return lines[i].continued || (prev?.continued && prev.id + 1 === lines[i].id);
+  return lines[i].fragment || lines[i].continued || (prev?.continued && prev.id + 1 === lines[i].id);
 }
 
 export function plotSeries(lines, clocks, key, threshold, regression = false, unit = '') {
   const points = [], faults = [];
   const start = Math.max(0, lines.length - 400);
-  let min = threshold, max = threshold;
+  let min = threshold, max = threshold, connected = false, timed = false;
+  const seen = new Set();
   for (let i = start; i < lines.length; i++) {
     const row = lines[i], index = i - start;
     if (row.trigger) faults.push(index);
-    if (isFragment(lines, i)) continue;
-    const point = measurements(row.text, unit, key).get(key);
-    if (!point) continue;
-    const { value } = point;
-    const previous = points.at(-1);
+    // A row without this field is not a lost sample. Check every raw
+    // transition, including those hidden between two readings.
     const at = clocks[i] || '';
     const time = at.startsWith('0001-01-01T') ? '' : at;
-    const join = !regression && !row.clockBreak && !row.gap && !row.session && previous?.index === index - 1 &&
-      previous.id + 1 === row.id && previous.unit === point.unit && !!previous.time === !!time;
+    if (row.clockBreak || row.gap || row.session || timed !== !!time ||
+        (i > start && row.id !== lines[i - 1].id + 1)) connected = false;
+    timed = !!time;
+    if (isFragment(lines, i)) {
+      connected = false;
+      continue;
+    }
+    seen.clear();
+    const point = measurements(row.text, unit, key, seen).get(key);
+    if (!point) {
+      // Reject an invalid, duplicate or explicitly filtered-out reading.
+      if (seen.has(key)) connected = false;
+      continue;
+    }
+    const { value } = point;
+    const join = !regression && connected && points.at(-1).unit === point.unit;
+    connected = true;
     min = min === null ? value : Math.min(min, value);
     max = max === null ? value : Math.max(max, value);
     points.push({ id:row.id, value, unit:point.unit, index, time, join });
