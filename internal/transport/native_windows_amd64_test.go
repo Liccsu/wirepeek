@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func fakeDLL(t *testing.T, dir, name string, machine uint16) string {
@@ -63,6 +65,55 @@ func TestNativeLibraryChoice(t *testing.T) {
 	}
 	if _, err := SelectJLinkLibrary(path); err == nil {
 		t.Fatal("accepted malformed DLL")
+	}
+}
+
+func TestNativeLibraryRetryIdentity(t *testing.T) {
+	path := fakeDLL(t, t.TempDir(), "JLinkARM.dll", pe.IMAGE_FILE_MACHINE_AMD64)
+	l, err := inspectLibrary(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := l.pin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := l.identity()
+	if err != nil || identity == "" {
+		windows.CloseHandle(h)
+		t.Fatal(identity, err)
+	}
+	// Other readers (including the worker's LoadLibraryEx) must still be allowed.
+	if _, err := os.ReadFile(path); err != nil {
+		windows.CloseHandle(h)
+		t.Fatal(err)
+	}
+	w, writeErr := os.OpenFile(path, os.O_WRONLY, 0)
+	if writeErr == nil {
+		w.Close()
+	}
+	if err := windows.CloseHandle(h); err != nil {
+		t.Fatal(err)
+	}
+	if writeErr == nil {
+		t.Fatal("DLL writable between check and load")
+	}
+	copyPath := fakeDLL(t, t.TempDir(), "JLinkARM.dll", pe.IMAGE_FILE_MACHINE_AMD64)
+	if other, err := (library{path: copyPath}).identity(); err != nil || other == identity {
+		t.Fatal("different DLL path accepted", other, err)
+	}
+	changed, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = changed.Write([]byte("new library")); err != nil {
+		t.Fatal(err)
+	}
+	if err = changed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if other, err := l.identity(); err != nil || other == identity {
+		t.Fatal("different DLL contents accepted", other, err)
 	}
 }
 

@@ -71,6 +71,15 @@ func (t *Terminal) ConfirmJLinkRetry(c transport.Config, at string) error {
 	return t.core.ConfirmJLinkRetry(c, at)
 }
 
+func (t *Terminal) RememberJLinkRetry(c transport.Config, at string) error {
+	return t.core.RememberJLinkRetry(c, at)
+}
+
+func (t *Terminal) ForgetJLinkRetry() error {
+	t.core.ForgetJLinkRetry()
+	return nil
+}
+
 func (t *Terminal) JLinkRuntime() transport.JLinkRuntimeInfo {
 	return transport.JLinkInfo()
 }
@@ -86,5 +95,9 @@ func (t *Terminal) ChooseJLinkRuntime(ctx context.Context) (transport.JLinkRunti
 	if len(paths) == 0 {
 		return transport.JLinkInfo(), nil
 	}
-	return transport.SelectJLinkLibrary(paths[0])
+	info, err := transport.SelectJLinkLibrary(paths[0])
+	if err == nil {
+		t.core.ForgetJLinkRetry()
+	}
+	return info, err
 }

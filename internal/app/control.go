@@ -22,6 +22,8 @@ type DesktopFrame struct {
 	engine.View
 	Revision uint64      `json:"revision"`
 	Remote   remoteState `json:"remote"`
+
+	JLinkRetryRemembered bool `json:"jlinkRetryRemembered"`
 }
 
 type remoteState struct {

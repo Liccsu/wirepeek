@@ -1185,13 +1185,33 @@ test('native J-Link retry consent requires a matching failed open and an explici
     assert.match(get('errorBrief').textContent, /复位目标板.*再次点击「连接」.*仅本次/);
     assert.ok(!dialog.open);
     const cancel = submit();
-    assert.match(get('confirmMessage').textContent, /STM32F103C8.*重试.*复位目标板/);
+    assert.match(get('confirmMessage').textContent, /STM32F103C8.*重试.*复位目标板.*987654/);
+    const { confirmAction } = await import('../frontend/ui.js');
+    assert.equal(await confirmAction('打开本地日志', '确认打开？', '打开'), false);
+    assert.match(get('confirmHeading').textContent, /J-Link/);
+    const remember = get('rememberJLinkRetry');
+    assert.equal(get('jlinkRetryOption').hidden, false);
+    assert.equal(remember.checked, false);
+    assert.match(get('confirmAction').textContent, /仅本次/);
+    remember.checked = true;
+    await remember.events.change();
+    assert.match(get('confirmAction').textContent, /记住/);
     await submit(); // Duplicate shortcut while the dialog is open.
     answer('cancel');
     await cancel;
+    assert.equal(get('jlinkRetryOption').hidden, true);
+    assert.equal(remember.checked, false);
     assert.equal(get('connect').disabled, false);
     assert.equal(calls.length, 1);
+    const ordinary = confirmAction('删除方案', '确认删除？', '删除');
+    assert.equal(get('jlinkRetryOption').hidden, true);
+    assert.equal(get('confirmAction').textContent, '删除');
+    answer('cancel');
+    assert.equal(await ordinary, false);
     const stale = submit();
+    assert.equal(remember.checked, false);
+    remember.checked = true;
+    await remember.events.change();
     poll({ at: '2026-12-20T01:02:04Z' });
     answer('confirm');
     await stale;
@@ -1230,6 +1250,84 @@ test('native J-Link retry consent requires a matching failed open and an explici
     assert.equal(calls.at(-1)[0], 'Terminal.Connect');
     assert.equal(calls.length, 6);
   } finally { window.mygo.call = original; }
+});
+
+test('retry permission is opt-in, scoped by the host, and can be revoked without starting another session', async t => {
+  const { get, connectionStatus } = mock;
+  await rttDraft('native', { device: 'GD32F307ZG', searchAddress: '', probeSerial: '' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [], dialog = get('confirmDialog'), remember = get('rememberJLinkRetry'), forget = get('forgetJLinkRetry');
+  const pending = Promise.withResolvers();
+  let revokeFails = true;
+  const failure = { state: 'DISCONNECTED', at: '2026-12-20T01:02:08Z', error: 'JLINKARM_ExecCommand "InhibitConnectRetries = 1" (1) ERROR: Unknown command' };
+  const poll = (state, remembered) => connectionStatus(state, {}, false, 0, 0, false, undefined, false, remembered);
+  const submit = () => get('connectionForm').events.submit({ preventDefault() {} });
+  t.mock.method(window.mygo, 'call', (...args) => {
+    calls.push(args);
+    if (args[0] === 'Terminal.ForgetJLinkRetry') {
+      if (revokeFails) throw new Error('撤销失败');
+      return pending.promise;
+    }
+    if (args[0] === 'Terminal.JLinkRuntime') return { name: 'JLink_x64.dll · 64 位' };
+  });
+  await submit();
+  const request = calls[0][1];
+  poll({ ...failure, jlinkRetryConfirmation: true }, false);
+  assert.equal(forget.hidden, true);
+  await forget.events.click();
+  const opening = submit();
+  assert.equal(dialog.open, true);
+  assert.match(get('confirmMessage').textContent, /未指定.*序列号.*更换.*探针/);
+  assert.equal(remember.checked, false);
+  remember.checked = true;
+  await remember.events.change();
+  assert.match(get('confirmAction').textContent, /记住.*连接/);
+  remember.checked = false;
+  await remember.events.change();
+  assert.match(get('confirmAction').textContent, /仅本次/);
+  remember.checked = true;
+  await remember.events.change();
+  dialog.returnValue = 'confirm';
+  dialog.close();
+  dialog.events.close();
+  await opening;
+  assert.deepEqual(calls, [['Terminal.Connect', request], ['Terminal.RememberJLinkRetry', request, failure.at]]);
+  assert.equal(get('jlinkRetryOption').hidden, true);
+  assert.equal(remember.checked, false);
+  assert.doesNotMatch(JSON.stringify(request), /allowConnectRetries|remember|consent/i);
+  poll({ ...failure, at: '2026-12-20T01:02:10Z', jlinkRetryManual: true }, true);
+  assert.match(get('errorBrief').textContent, /自动重连.*手动/);
+  assert.equal(forget.hidden, false);
+  await submit();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(calls.at(-1), ['Terminal.Connect', request]);
+  get('rttBackend').selectedOptions = [{ textContent: 'J-Link 直连' }];
+  poll({ state: 'CONNECTED', error: '', at: '2026-12-20T01:02:11Z' }, true);
+  assert.equal(get('activeLink').lastChild, forget);
+  await forget.events.click();
+  assert.equal(get('noticeText').textContent, '撤销失败');
+  assert.equal(forget.hidden, false);
+  assert.equal(forget.disabled, false);
+  assert.equal(get('disconnect').hidden, false);
+  revokeFails = false;
+  const revoking = forget.events.click();
+  poll({ state: 'DISCONNECTED', error: '' }, true);
+  assert.equal(get('runtimeFields').lastChild, forget);
+  assert.equal(get('connect').disabled, true);
+  await submit();
+  await forget.events.click();
+  await get('chooseRuntime').events.click();
+  assert.deepEqual(calls.slice(3), [['Terminal.ForgetJLinkRetry'], ['Terminal.ForgetJLinkRetry']]);
+  pending.resolve();
+  await revoking;
+  assert.equal(get('connect').disabled, false);
+  assert.equal(forget.hidden, true);
+  assert.match(get('toast').textContent, /已撤销/);
+  poll({ ...failure, at: '2026-12-20T01:02:11Z', jlinkRetryConfirmation: true }, false);
+  await get('refreshRuntime').events.click();
+  await submit();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(calls.slice(5), [['Terminal.JLinkRuntime'], ['Terminal.Connect', request]]);
 });
 
 test('native direct RTT requires an approved device in every detection mode and omits OpenOCD and TCP fields', async () => {
@@ -2354,6 +2452,42 @@ test('desktop profile follows new remote sessions before the link notice', async
     globalThis.setTimeout = timeout;
     window.mygo.call = original;
   }
+});
+
+test('desktop poll restores revocation and discards pending permission state after it is cleared', async t => {
+  globalThis.ResizeObserver = class { observe() {} };
+  const { get } = mock;
+  const { createPoll } = await import('../frontend/poll.js');
+  const { initSend } = await import('../frontend/send.js');
+  initSend();
+  await rttDraft('native', { device: 'STM32F103C8', searchAddress: '' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const saved = {
+    status: { state: 'DISCONNECTED', error: '' }, recording: {}, revision: 0,
+    remote: { mcp: { mode: 'off' }, link: 0, policy: 0, reset: 0 }, jlinkRetryRemembered: true,
+  };
+  let reply = saved;
+  const forget = get('forgetJLinkRetry');
+  get('empty').hidden = true;
+  t.mock.method(window.mygo, 'call', method => {
+    if (method === 'Terminal.Poll') return reply;
+    if (method === 'Terminal.Startup') return { revision: 0, settings: { profiles: [], highlights: [] } };
+    if (method === 'Terminal.LinkConfig') return {};
+    if (method !== 'Terminal.ForgetJLinkRetry') throw new Error(method);
+  });
+  const poll = createPoll(() => {});
+  await poll();
+  assert.equal(forget.hidden, false, get('noticeText').textContent);
+  const stale = Promise.withResolvers();
+  reply = stale.promise;
+  const earlier = poll();
+  await forget.events.click();
+  stale.resolve(saved);
+  await earlier;
+  assert.equal(forget.hidden, true);
+  reply = { ...saved, jlinkRetryRemembered: false };
+  await poll();
+  assert.equal(forget.hidden, true);
 });
 
 test('USB detection works before selecting a chip and failed opens refresh PnP without touching the probe', async () => {
