@@ -56,6 +56,9 @@ type Status struct {
 	FileSize        int64  `json:"fileSize,omitempty"`
 	FileRead        int64  `json:"fileRead,omitempty"`
 	IndexState      string `json:"indexState,omitempty"`
+
+	// Only set on a local open that stopped before attaching to the target.
+	JLinkRetryConfirmation bool `json:"jlinkRetryConfirmation,omitempty"`
 }
 type Link interface{ io.ReadWriteCloser }
 type OpenFunc func(context.Context, Config, func(Status)) (Link, error)

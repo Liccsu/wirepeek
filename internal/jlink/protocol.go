@@ -15,12 +15,20 @@ import (
 type Config struct {
 	DLL, Device, Transport, ProbeSerial, SearchAddress string
 	SpeedKHz, SearchSize, Channel                      int
-	ExactAddress                                       bool
+	ExactAddress, AllowConnectRetries                  bool
 }
 
 type driver interface {
 	io.ReadWriteCloser
 }
+
+// An open response has no payload. Only this typed failure, never a
+// substring in a DLL message, may request a desktop confirmation.
+type retryConfirmation struct{ error }
+
+const openNeedsConfirmation = 1
+
+var ErrRetryConfirmation = errors.New("当前 J-Link 通信库无法禁用连接失败后的重试，重试可能复位目标板")
 
 const chunk = 32 << 10
 const maxError = 4096
@@ -77,6 +85,9 @@ func serve(in io.Reader, out io.Writer, open func(Config) (driver, error)) (err 
 	}
 	d, err := open(cfg)
 	if err != nil {
+		if _, ok := errors.AsType[*retryConfirmation](err); ok {
+			return reply(openNeedsConfirmation, err)
+		}
 		return reply(0, err)
 	}
 	defer func() {

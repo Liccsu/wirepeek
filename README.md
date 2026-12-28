@@ -178,6 +178,8 @@ go run ./cmd/faultdiff lookup -report group.json -context 30 -- 1 a.json a.elf 3
 
 WirePeek 查找本机安装的 J-Link 通信库，包括 Keil MDK 登记的库。只装了 USB 驱动时可能缺少该库。未检测到时可选择本机可信的 `JLink_x64.dll` 或 `JLinkARM.dll`。Windows x64 发布包自带 WirePeek 的 32 位通信进程，不分发厂商 DLL。手动选择只在本机生效，文件变更后需要重新选择。「探针与驱动库」可指定十进制序列号、通道或其他通信库。接入多支探针时需指定序列号。
 
+**旧版通信库**　如果通信库不支持隐藏窗口，WirePeek 会保留它的默认窗口行为并继续连接。如果通信库无法禁用[连接失败后的自动重试](https://kb.segger.com/J-Link_Command_Strings#InhibitConnectRetries)，WirePeek 会在连接芯片前停下，并暂停断线重连。重试可能复位目标板。如果允许板上程序中断，再次点击「连接」并选择「仅本次允许并连接」。确认只对这一次连接有效。若目标板不能复位，请取消并在「探针与驱动库」选择支持禁用重试的通信库。
+
 **与 Keil 配合**　保留当前驱动和调试配置。直接连接前请结束占用同一探针的调试会话。若正在调试且会话已开放 [RTT TCP 通道](https://kb.segger.com/J-Link_RTT_TELNET_Channel)，选择「已有 RTT TCP 服务」复用它。WirePeek 不会自动抢占探针或切换连接方式。
 
 J-Link 直连的三种模式都要求从列表中选择目标型号，连接时再由通信库核对。确认上行通道可用后才显示已连接。发送还需要固件配置对应的下行通道。芯片未列出时，可在兼容探针上选择 OpenOCD 手动指定地址或搜索范围。已有 OpenOCD 方案仍按原方式打开。

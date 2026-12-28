@@ -31,7 +31,7 @@ GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a -s '-scr
 
 ### Windows J-Link 直连
 
-运行 `go test -count=1 ./internal/jlink ./internal/transport`。检查通信库发现和手动选择、芯片和地址校验、模拟探针连接、通道检测、收发和关闭。驱动调用用 cdecl 回调模拟，通信进程使用真实管道。Windows x64 打包时再运行 32 位测试，并验证内嵌进程能返回无效库的加载错误。实机验收需分别核对 32 位和 64 位 J-Link 通信库、目标板持续输出、下行发送、拔插、占用、断开后 Keil 重新连接。测试不替换驱动，不改 Keil 配置。
+运行 `go test -count=1 ./internal/jlink ./internal/transport`。检查通信库发现和手动选择、芯片和地址校验、模拟探针连接、通道检测、收发和关闭。驱动调用用 cdecl 回调模拟，通信进程使用真实管道。旧库回归应覆盖 `SuppressGUI` 返回 `ERROR: Unknown command` 后仍能读取、`DisableAutoUpdateFW` 失败时不打开探针、无法禁止重试时在连接芯片前停止。运行 `go test -run TestJLinkRetryConfirmation ./internal/engine` 和 `node --test scripts/ports.test.mjs`，检查单次确认、参数变化、取消、断线重连和远端请求。Windows x64 打包时再运行 32 位测试，并验证内嵌进程能返回无效库的加载错误。实机验收需分别核对 32 位和 64 位 J-Link 通信库、目标板持续输出、下行发送、拔插、占用、断开后 Keil 重新连接。测试不替换驱动，不改 Keil 配置。
 
 ### 托管 RTT 进程退出与诊断
 

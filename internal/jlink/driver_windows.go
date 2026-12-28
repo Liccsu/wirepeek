@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -21,6 +22,7 @@ type nativeDriver struct {
 	channel         int
 	opened, started bool
 	nextCheck       time.Time
+	commandReply    [512]byte // Stable storage even across a native callback into Go.
 }
 
 const (
@@ -46,7 +48,12 @@ func openDriver(cfg Config) (driver, error) {
 		return nil, errors.Join(err, d.Close())
 	}
 	if err := d.attach(cfg); err != nil {
-		return nil, errors.Join(err, d.Close())
+		label := fmt.Sprintf("%s · %d 位", filepath.Base(cfg.DLL), strconv.IntSize)
+		if fn, lookupErr := windows.GetProcAddress(d.dll, "JLINKARM_GetDLLVersion"); lookupErr == nil {
+			version, _, _ := syscall.SyscallN(fn)
+			label += fmt.Sprintf(" · DLL %d", uint32(version))
+		}
+		return nil, errors.Join(fmt.Errorf("%w\n%s", err, label), d.Close())
 	}
 	return d, nil
 }
@@ -73,15 +80,31 @@ func (d *nativeDriver) bind(cfg Config) error {
 	return nil
 }
 
+type commandError struct {
+	cmd     string
+	rc      int32
+	message string
+}
+
+func (e *commandError) Error() string {
+	return fmt.Sprintf("JLINKARM_ExecCommand %q (%d) %s", e.cmd, e.rc, e.message)
+}
+
+func unknownCommand(err error) bool {
+	e, ok := err.(*commandError)
+	return ok && (e.rc == 0 || e.rc == 1) && strings.EqualFold(e.message, "ERROR: Unknown command")
+}
+
 func (d *nativeDriver) command(cmd string) error {
 	in, err := windows.BytePtrFromString(cmd)
 	if err != nil {
 		return err
 	}
-	var out [512]byte
+	out := d.commandReply[:]
+	clear(out)
 	rc, _, _ := syscall.SyscallN(d.api["JLINKARM_ExecCommand"], uintptr(unsafe.Pointer(in)), uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)))
 	if int32(rc) < 0 || out[0] != 0 {
-		return fmt.Errorf("JLINKARM_ExecCommand %q (%d) %s", cmd, int32(rc), windows.ByteSliceToString(out[:]))
+		return &commandError{cmd, int32(rc), strings.TrimSpace(windows.ByteSliceToString(out))}
 	}
 	return nil
 }
@@ -114,10 +137,13 @@ func (d *nativeDriver) selectProbe(serial string) error {
 }
 
 func (d *nativeDriver) attach(cfg Config) error {
-	for _, cmd := range []string{"SuppressGUI = 1", "DisableAutoUpdateFW"} {
-		if err := d.command(cmd); err != nil {
-			return err
-		}
+	// Older DLLs need the normal UI mode. Only an explicit unknown
+	// command can opt out of this preference, never of firmware protection.
+	if err := d.command("SuppressGUI = 1"); err != nil && !unknownCommand(err) {
+		return err
+	}
+	if err := d.command("DisableAutoUpdateFW"); err != nil {
+		return err
 	}
 	if err := d.selectProbe(cfg.ProbeSerial); err != nil {
 		return err
@@ -138,9 +164,15 @@ func (d *nativeDriver) attach(cfg Config) error {
 	if int32(index) <= 0 {
 		return fmt.Errorf("JLINKARM_DEVICE_GetIndex (%d) 当前 J-Link DLL 不支持型号 %q", int32(index), cfg.Device)
 	}
-	// Don't retry under reset on a running target. No reset, halt or flash operations.
+	// A DLL retry may connect under reset. Stop before touching the
+	// target unless the user accepted this risk for this one attach.
 	if err := d.command("InhibitConnectRetries = 1"); err != nil {
-		return err
+		if !unknownCommand(err) {
+			return err
+		}
+		if !cfg.AllowConnectRetries {
+			return &retryConfirmation{err}
+		}
 	}
 	var tif uintptr
 	switch cfg.Transport {
