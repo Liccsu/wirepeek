@@ -5,7 +5,6 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"debug/buildinfo"
 	"errors"
 	"fmt"
@@ -93,28 +92,35 @@ func isWirePeek(path string) bool {
 }
 
 func (c *Client) Install(ctx context.Context, r Release) error {
-	if !r.Available || !r.Installable || r.asset.Name == "" || r.asset.Name != archiveName() {
-		return invalid
+	_, err := c.InstallWithSource(ctx, r)
+	return err
+}
+
+// InstallWithSource reports the source whose verified bytes were installed.
+func (c *Client) InstallWithSource(ctx context.Context, r Release) (string, error) {
+	if !r.Available || !r.Installable || r.asset.Name == "" || r.asset.Name != archiveName() ||
+		!stable.MatchString(r.Latest) || r.asset.Size <= 0 || r.asset.Size > maxArchive {
+		return "", invalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	resp, err := c.get(ctx, Repository+"/releases/download/v"+r.Latest+"/"+r.asset.Name)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
 	archive, err := os.CreateTemp("", "wirepeek-*.download")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer os.Remove(archive.Name())
 	defer archive.Close()
-	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(archive, hash), io.LimitReader(resp.Body, r.asset.Size+1))
-	if err != nil || n != r.asset.Size || !strings.EqualFold(fmt.Sprintf("sha256:%x", hash.Sum(nil)), r.asset.Digest) {
-		return invalid
+	name, err := c.download(ctx, r, archive)
+	if err != nil {
+		return "", err
 	}
+	if err := c.installArchive(ctx, archive); err != nil {
+		return "", err
+	}
+	return name, nil
+}
 
+func (c *Client) installArchive(ctx context.Context, archive *os.File) error {
 	tmp, err := os.CreateTemp(filepath.Dir(c.path), ".wirepeek-*.new")
 	if err != nil {
 		return errors.New("无法写入程序目录，请从发布记录手动安装。")
