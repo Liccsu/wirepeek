@@ -8,6 +8,12 @@ Windows amd64 第一次在源码目录运行 Go 前执行 `./scripts/prepare-ope
 
 测试命令见[路线](roadmap.md)。Linux 原生桌面回归见下节。硬件拔插、其他平台原生渲染、签名和公证需单独验收。Windows 可用 `scripts/verify.ps1` 验证完整交付目录。
 
+### 软件更新
+
+`go test -shuffle=on -count=20 ./internal/update` 使用模拟 HTTP 响应和虚拟时钟验证并发选源、镜像缓存、分段测速、超时和校验失败换源。`node --test scripts/updates.test.mjs` 验证手动检查、启动时检查和自动安装的界面状态。以上测试不访问公网。
+
+将 `WIREPEEK_EXE` 设为本机刚构建的 WirePeek 主程序绝对路径，再运行 `go test -count=1 -v -run '^TestPortableInstall$' ./internal/update`。测试模拟首选源返回损坏的包，确认切换到另一个源后，临时目录中的安装结果与原构建逐字节一致。测试不启动或替换正在使用的程序。
+
 ### Linux 原生桌面回归
 
 [桌面工作流](../.github/workflows/desktop.yml) 在 `dev`、`main`、`feature/**`、`bugfix/**` 推送相关桌面源码或测试变更时单独运行，也可手动启动。Ubuntu 24.04 上安装 WebKitGTK、中文字体和 Xvfb，通过隔离的 D-Bus 会话显示真实 MyGo 窗口。该任务不上传截图或分发包，不触发发布。

@@ -705,18 +705,25 @@
         <p class="hint">各工具的更改在对应窗口中单独保存。</p>
       </section>
       <section id="updatesPage" aria-labelledby="updatesTab" hidden>
-        <h2>软件更新</h2>
+        <div class="update-heading between">
+          <h2>软件更新</h2>
+          <button type="button" class="subtle external" id="releases" data-icon="arrow-up-right">查看 GitHub 发布记录</button>
+        </div>
         <div class="release between">
-          <div><strong id="currentVersion"></strong><p id="updateStatus" role="status">仅检查 GitHub 上的正式版本。</p></div>
-          <button type="button" id="checkUpdate" data-icon="refresh-cw">检查更新</button>
-          <button type="button" id="installUpdate" class="primary" data-icon="download" hidden>安装更新</button>
+          <div>
+            <strong id="currentVersion"></strong>
+            <p id="updateStatus" role="status">仅检查正式版本。</p>
+            <p id="updateSources"></p>
+          </div>
+          <button type="button" id="checkUpdate" aria-describedby="sourceHint" data-icon="refresh-cw">检查更新</button>
+          <button type="button" id="installUpdate" aria-describedby="sourceHint" class="primary" data-icon="download" hidden>安装更新</button>
         </div>
+        <p class="hint" id="sourceHint">检查和下载各自测速，在 GitHub 直连和第三方镜像中选最快的，失败自动换源。</p>
         <div class="preferences">
-          <label class="switch"><i data-icon="clock-3"></i>启动时自动检查更新<input id="autoCheck" type="checkbox" role="switch"></label>
-          <label class="switch"><i data-icon="download"></i>自动更新<input id="autoInstall" type="checkbox" role="switch" aria-describedby="autoHint"></label>
+          <label class="switch"><i data-icon="clock-3"></i>启动时自动检查更新<input id="autoCheck" type="checkbox" role="switch" aria-describedby="sourceHint"></label>
+          <label class="switch"><i data-icon="download"></i>自动更新<input id="autoInstall" type="checkbox" role="switch" aria-describedby="sourceHint autoHint"></label>
         </div>
-        <p class="hint" id="autoHint">开启自动更新后，启动时会下载并校验新版本，替换主程序。下次启动时生效，不会中断当前连接或录制。</p>
-        <button type="button" class="subtle external" id="releases" data-icon="arrow-up-right">查看 GitHub 发布记录</button>
+        <p class="hint" id="autoHint">自动更新在启动时下载、校验并替换主程序，下次启动生效，不中断连接或录制。</p>
       </section>
       <section id="aboutPage" aria-labelledby="aboutTab" hidden>
         <h2>关于</h2>

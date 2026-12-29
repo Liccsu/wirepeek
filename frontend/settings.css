@@ -61,14 +61,17 @@
 #toolsPage button span { margin-left: auto; color: var(--muted); font-size: .75rem }
 #toolsPage button i { color: var(--muted) }
 #toolsPage button:hover, .settings-nav button:hover { background-color: var(--hover) }
+.update-heading { margin-bottom: 14px }
+#viewForm .update-heading h2 { margin: 0; white-space: nowrap }
 .release { padding: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 13px }
 .release strong { font-size: .90625rem }
-#updateStatus { margin-top: 5px; font-size: .75rem; color: var(--muted); overflow-wrap: anywhere }
+#updateStatus, #updateSources { margin-top: 5px; font-size: .75rem; color: var(--muted); overflow-wrap: anywhere }
+#updateSources:empty { display: none }
+#updateSources, #updateStatus.failed { user-select: text; -webkit-user-select: text }
 #updateStatus.failed { color: var(--error) }
 #viewForm .external { padding: 0; color: var(--accent); flex-direction: row-reverse; white-space: normal; overflow-wrap: anywhere; height: auto; text-align: right }
 #viewForm .external:hover { text-decoration: underline; box-shadow: none }
 #viewForm .external .glyph { width: 14px; height: 14px }
-#releases { margin-top: 14px }
 .product { gap: 16px; color: var(--muted); margin-bottom: 22px }
 .product strong { display: block; font-size: 1.45rem; letter-spacing: -.04em; color: var(--text); margin-bottom: 4px }
 .product img { border-radius: 16px }

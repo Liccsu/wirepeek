@@ -34,18 +34,18 @@ func (t *Terminal) CheckForUpdates(ctx context.Context) (update.Release, error) 
 
 // Bind the action to the last release checked in this process. The web view
 // cannot supply an artifact URL, digest, executable path or command.
-func (t *Terminal) InstallUpdate(ctx context.Context, version string) error {
+func (t *Terminal) InstallUpdate(ctx context.Context, version string) (string, error) {
 	u := &t.updates
 	if u.client == nil || !u.mu.TryLock() {
-		return errUpdateBusy
+		return "", errUpdateBusy
 	}
 	defer u.mu.Unlock()
 	if !u.pending.Installable || u.pending.Latest != version {
-		return errors.New("请重新检查更新。")
+		return "", errors.New("请重新检查更新。")
 	}
 	r := u.pending
 	u.pending = update.Release{}
-	return u.client.Install(ctx, r)
+	return u.client.InstallWithSource(ctx, r)
 }
 
 func (t *Terminal) OpenProjectLink(link string) error {
