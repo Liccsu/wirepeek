@@ -38,6 +38,7 @@ func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func mockClient(t *testing.T, code int, metadata string, download []byte) *Client {
 	t.Helper()
 	c := New()
+	c.sources = c.sources[:1] // Direct-only fixture. Multi-source cases exercise the full list.
 	c.path = filepath.Join(t.TempDir(), executable())
 	if err := os.WriteFile(c.path, []byte("original"), 0755); err != nil {
 		t.Fatal(err)
@@ -172,13 +173,43 @@ func TestPortableInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := archive(t, executable(), exe)
+	// Direct release metadata, a fast but corrupt file mirror, and
+	// a successful retry on a different, download-only mirror.
 	c := mockClient(t, 200, releaseJSON(data), data)
+	c.sources = allSources()
+	direct := c.http.Transport
+	fallback := make(chan struct{})
+	c.http.Transport = transport(func(req *http.Request) (*http.Response, error) {
+		ranged := req.Header.Get("Range") != ""
+		switch req.URL.String() {
+		case latestURL:
+			return direct.RoundTrip(req)
+		case c.sources[1].downloadURL("v1.2.3", archiveName()):
+			if ranged {
+				return packageResponse(data, true), nil
+			}
+			close(fallback)
+			bad := bytes.Clone(data)
+			bad[len(bad)-1] ^= 1
+			return packageResponse(bad, false), nil
+		case c.sources[3].downloadURL("v1.2.3", archiveName()):
+			select {
+			case <-fallback:
+				return packageResponse(data, ranged), nil
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+		default:
+			return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
+		}
+	})
 	r, err := c.Check(t.Context(), "0.1.0")
-	if err != nil || !r.Installable {
+	if err != nil || !r.Installable || r.Source != "GitHub" {
 		t.Fatal(r, err)
 	}
-	if err := c.Install(t.Context(), r); err != nil {
-		t.Fatal(err)
+	source, err := c.InstallWithSource(t.Context(), r)
+	if err != nil || source != "ghproxy.net" {
+		t.Fatal(source, err)
 	}
 	got, err := os.ReadFile(c.path)
 	if err != nil || !bytes.Equal(got, exe) {

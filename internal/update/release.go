@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const (
@@ -30,6 +29,9 @@ type Release struct {
 	Latest      string `json:"latest"`
 	Available   bool   `json:"available"`
 	Installable bool   `json:"installable"`
+	Source      string `json:"source"`
+	CheckedBy   string `json:"checkedBy,omitempty"`
+	Notice      string `json:"notice,omitempty"`
 	asset       asset
 }
 
@@ -40,6 +42,7 @@ type asset struct {
 }
 
 type Client struct {
+	sources  []source
 	http     *http.Client
 	path     string
 	original os.FileInfo
@@ -48,35 +51,17 @@ type Client struct {
 func New() *Client {
 	path, _ := os.Executable()
 	info, _ := os.Lstat(path)
-	return &Client{path: path, original: info, http: &http.Client{CheckRedirect: allowRedirect}}
+	return &Client{sources: allSources(), path: path, original: info, http: &http.Client{CheckRedirect: allowRedirect}}
 }
+
+var errRedirect = errors.New("更新地址异常")
 
 func allowRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) > 3 || req.URL.Scheme != "https" || req.URL.User != nil ||
+	if len(via) > 3 || (len(via) > 0 && strings.HasSuffix(via[0].URL.Path, "/releases/latest")) || req.URL.Scheme != "https" || req.URL.User != nil ||
 		(req.URL.Host != "release-assets.githubusercontent.com" && req.URL.Host != "objects.githubusercontent.com") {
-		return errors.New("更新地址异常")
+		return errRedirect
 	}
 	return nil
-}
-
-func (c *Client) get(ctx context.Context, url string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "wirepeek-desktop")
-	if url == latestURL {
-		req.Header.Set("Accept", "application/vnd.github+json")
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, errors.New("无法连接 GitHub，请检查网络后重试。")
-	}
-	if resp.StatusCode == http.StatusOK || url == latestURL && resp.StatusCode == http.StatusNotFound {
-		return resp, nil
-	}
-	resp.Body.Close()
-	return nil, fmt.Errorf("GitHub 返回 HTTP %d，请稍后重试。", resp.StatusCode)
 }
 
 // The release workflow accepts vMAJOR.MINOR.PATCH. A development build
@@ -118,16 +103,29 @@ func archiveName() string {
 	return ""
 }
 
-func (c *Client) Check(ctx context.Context, current string) (Release, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	resp, err := c.get(ctx, latestURL)
+func (c *Client) checkSource(ctx context.Context, s source, current string) (Release, error) {
+	if !s.api {
+		return c.checkChecksum(ctx, s, current)
+	}
+	req, err := c.request(ctx, s.prefix+latestURL)
 	if err != nil {
-		return Release{}, err
+		return Release{}, errRedirect
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Cache-Control", "no-cache")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Release{}, ctx.Err()
+		}
+		return Release{}, networkError(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return Release{}, nil
+	if resp.StatusCode == http.StatusNotFound && s.prefix == "" {
+		return Release{Source: s.name}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return Release{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var release struct {
 		Tag        string  `json:"tag_name"`
@@ -137,28 +135,53 @@ func (c *Client) Check(ctx context.Context, current string) (Release, error) {
 	}
 	const limit = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(data) > limit || json.Unmarshal(data, &release) != nil || release.Draft || release.Prerelease {
+	if err != nil {
+		return Release{}, networkError(err)
+	}
+	if len(data) > limit || json.Unmarshal(data, &release) != nil || release.Draft || release.Prerelease {
 		return Release{}, errors.New("无法读取正式版本信息，请稍后重试。")
 	}
-	available, err := newer(release.Tag, current)
-	if err != nil {
-		return Release{}, err
+	result, err := releaseVersion(s, release.Tag, current)
+	if err != nil || !result.Available || !c.portable() {
+		return result, err
 	}
-	result := Release{Latest: strings.TrimPrefix(release.Tag, "v"), Available: available}
 	name := archiveName()
-	if !available || name == "" || filepath.Base(c.path) != executable() || c.original == nil || !c.original.Mode().IsRegular() {
-		return result, nil
-	}
 	for _, a := range release.Assets {
 		if name != a.Name {
 			continue
 		}
-		digest, err := hex.DecodeString(strings.TrimPrefix(a.Digest, "sha256:"))
-		if !strings.HasPrefix(a.Digest, "sha256:") || err != nil || len(digest) != 32 || a.Size <= 0 || a.Size > maxArchive {
+		if !validDigest(a.Digest) || a.Size <= 0 || a.Size > maxArchive {
 			return result, nil
 		}
+		a.Digest = strings.ToLower(a.Digest)
 		result.Installable, result.asset = true, a
 		break
 	}
 	return result, nil
+}
+
+func releaseVersion(s source, tag, current string) (Release, error) {
+	available, err := newer(tag, current)
+	if err != nil {
+		return Release{}, err
+	}
+	result := Release{Source: s.name, Latest: strings.TrimPrefix(tag, "v"), Available: available}
+	// A cached mirror predating the installed build cannot tell us if
+	// we're up to date. Keep waiting for GitHub or a fresher mirror.
+	if s.prefix != "" && !available && result.Latest != current {
+		return Release{}, errors.New("镜像版本早于当前版本")
+	}
+	return result, nil
+}
+
+func (c *Client) portable() bool {
+	return archiveName() != "" && filepath.Base(c.path) == executable() && c.original != nil && c.original.Mode().IsRegular()
+}
+
+func validDigest(digest string) bool {
+	if !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
+		return false
+	}
+	_, err := hex.DecodeString(digest[len("sha256:"):])
+	return err == nil
 }

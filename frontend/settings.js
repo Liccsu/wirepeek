@@ -64,7 +64,8 @@ export function initSettings(startup) {
 
 export function initUpdates() {
   const check = $('checkUpdate'), install = $('installUpdate');
-  let latest = '', busy = false, ready = false;
+  const visible = () => document.querySelector('#viewDialog[open] #updatesPage:not([hidden])');
+  let latest = '', busy = false, ready = false, checkSource = '';
   function status(message, failed = false) {
     $('updateStatus').classList.toggle('failed', failed);
     text('updateStatus', message);
@@ -75,17 +76,29 @@ export function initUpdates() {
     check.disabled = install.disabled = true;
     try {
       if (!manualInstall) {
-        status('正在检查更新…');
+        latest = checkSource = '';
+        text('updateSources', '');
+        status('正在测速并检查更新…');
         check.classList.add('checking');
         const result = await call('CheckForUpdates');
+        check.classList.remove('checking');
         latest = result.latest;
+        checkSource = [result.source && '检查 ' + result.source, result.checkedBy && '核对 ' + result.checkedBy]
+          .filter(Boolean).join(' · ');
+        text('updateSources', checkSource);
         $('settings').classList.toggle('has-update', result.available);
         $('updatesTab').classList.toggle('has-update', result.available);
-        if (!result.available) {
-          status(latest ? '已是最新版本。' : '仓库暂无正式版本。');
+        if (result.notice) {
+          status((result.available ? '发现 ' + latest + '。' : '') + result.notice, true);
           return;
         }
-        if (background) notify('发现新版本 ' + latest + '，请查看设置中的软件更新。');
+        if (!result.available) {
+          const mirrorsOnly = result.checkedBy && result.checkedBy !== 'GitHub';
+          status(!latest ? '仓库暂无正式版本。' : mirrorsOnly ? '两个镜像均未发现新版本。' : '已是最新版本。');
+          return;
+        }
+        if (background && !visible() && (!result.installable || prefs.updateMode !== 'auto'))
+          notify('发现新版本 ' + latest + '，请查看设置中的软件更新。');
         if (!result.installable) {
           status('发现 ' + latest + '，请前往发布记录下载适用的安装包。');
           return;
@@ -97,17 +110,18 @@ export function initUpdates() {
           return;
         }
       }
-      status('正在下载并校验 ' + latest + '…');
-      await call('InstallUpdate', latest);
+      status('正在测速、下载并校验 ' + latest + '…');
+      const source = await call('InstallUpdate', latest);
+      if (source) text('updateSources', [checkSource, '下载 ' + source].filter(Boolean).join(' · '));
       ready = true;
       status('已安装 ' + latest + '，下次启动生效。');
-      if (!document.querySelector('#viewDialog[open] #updatesPage:not([hidden])'))
-        notify('已安装 ' + latest + '，下次启动生效。');
+      if (!visible()) notify('已安装 ' + latest + '，下次启动生效。');
     } catch (err) {
       status(String(err.message || err).replace(/^Terminal\.\w+: /, ''), true);
       if (manualInstall || latest) {
         install.hidden = true;
         check.hidden = false;
+        if (!visible()) notify('更新安装失败，请在设置中查看详情。');
       }
     } finally {
       busy = false;
