@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { tracePath } from '../frontend/plot-curve.js';
+import { filterValues } from '../frontend/plot-filter.js';
+import { changePoints, tracePath } from '../frontend/plot-curve.js';
 
 function trace(xs, ys, breaks = []) {
   const points = xs.map((_,index)=>({index,join:index > 0 && !breaks.includes(index)}));
@@ -30,6 +31,41 @@ test('the default trace keeps original row indices and draws only the given read
   assert.equal(trace([],[]),'');
   assert.equal(trace([4],[18]),'M4 18');
   assert.equal(trace([4,10],[18,15]),'M4 18C6 17 8 16 10 15');
+});
+
+test('equal readings stay on the sampled path; trends span the entire plateau without extrapolation', () => {
+  const values = [18,18,18,18,17.9];
+  const points = values.map((value,i)=>Object.freeze({value,index:i+1,join:i>0}));
+  const x = i=>i, y = v=>v;
+  const path = ({points,values})=>tracePath(points,values,x,y);
+  assert.equal(path({points,values}),'M1 18L2 18L3 18L4 18L5 17.9');
+  assert.equal(path(changePoints(points.slice(0,4),values.slice(0,4))),'M1 18L4 18');
+  assert.equal(path(changePoints(points,values)),'M1 18L5 17.9');
+  assert.equal(path(changePoints([],[])),'');
+});
+
+test('changes preserve the real ends of gaps, singletons, reversals and unit changes', () => {
+  const values = [3,3,3,3,3,4,3,3,3,3,3,3];
+  const points = values.map((value,i)=>({value,index:i*2,join:![0,3,9,10].includes(i)}));
+  const trend = changePoints(points,values);
+  for (const mode of ['linear','monotone']) {
+    const parts = commands(tracePath(trend.points,trend.values,i=>i,v=>v,mode));
+    assert.deepEqual(parts.map(c=>c.slice(-2)),[[0,3],[4,3],[6,3],[10,4],[12,3],[16,3],[18,3],[20,3],[22,3]]);
+    assert.deepEqual(parts.filter(c=>c[0]==='M').map(c=>c[1]),[0,6,18,20]);
+  }
+});
+
+test('399 samples use raw change positions and full-rate filter output for every trend', () => {
+  const points = Object.freeze(Array.from({length:399},(_,i)=>Object.freeze({
+    value:18-Math.floor(i/65)/10, index:i, join:i>0,
+  })));
+  const selected = [0,65,130,195,260,325,390,398];
+  for (const kind of ['none','mean','trimmed','weighted','median','ema','kalman','cascade','butterworth','gaussian']) {
+    const values = Object.freeze(filterValues(points,{kind}));
+    const trend = changePoints(points,values);
+    assert.deepEqual(trend.points.map(p=>p.index),selected,kind);
+    assert.deepEqual(trend.values,selected.map(i=>values[i]),kind);
+  }
 });
 
 test('PCHIP matches the unequal-interval derivatives at both ends and the shared sample', () => {

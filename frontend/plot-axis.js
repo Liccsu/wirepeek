@@ -51,6 +51,12 @@ export function receiveAxis(lines, clocks, regression = false) {
   return { times, relativeDays:!calendar && times.at(-1)-times[0] >= day };
 }
 
+// A single USB read can contain several measurements. Even equal values can
+// diverge once filtered. Don't assign fictitious timestamps to separate them.
+export function coincidentSamples(points, times) {
+  return points.some((p,i)=>p.join && times[p.index] === times[points[i-1].index]);
+}
+
 function nice(approx) {
   const power = 10 ** Math.floor(Math.log10(approx));
   return [1,2,2.5,5,10].map(n=>n*power).find(step=>step>=approx) || approx;

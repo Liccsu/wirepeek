@@ -1,3 +1,16 @@
+// Select by raw changes: even on a constant input an EMA can keep moving.
+// Use the full-rate filter output at those indices. Keep each run's last
+// real reading, including the current end of the live buffer.
+export function changePoints(points, values) {
+  const vertices = [], levels = [];
+  for (const [i,p] of points.entries()) {
+    if (p.join && points[i+1]?.join && p.value === points[i-1].value) continue;
+    vertices.push(p);
+    levels.push(values[i]);
+  }
+  return { points:vertices, values:levels };
+}
+
 // PCHIP in plot coordinates. The cubic Bezier handles are one third of
 // the interval from each endpoint in x. Their y offsets are fractions of the
 // segment's rise, so even a very steep slope stays inside the data range.

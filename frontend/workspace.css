@@ -552,6 +552,7 @@ progress::-webkit-progress-value { background: var(--fill); border-radius: 3px }
 .plot-options :is(input,select) { margin-top: 0 }
 .plot-options input[type=number] { width: 5.8em; font-family: var(--mono) }
 #plotFilter { width: 11.5em }
+#plotConnection { width: 8.8em }
 #plotInterpolation { width: 7.8em }
 .plot-surface { --raw-line: var(--signal); background: var(--canvas); border-radius: var(--radius); margin-block: 10px; border: 1px solid var(--border) }
 .plot-legend { padding: 10px 14px 0; color: var(--secondary); font-size: .75rem }

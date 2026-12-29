@@ -501,7 +501,10 @@
       <label id="plotRField" hidden title="测量噪声方差，越大越平滑">测量 R<input id="plotR" type="number" min="1e-12" max="1e12" step="any" value="0.1"></label>
       <label id="plotCutoffField" hidden title="截止频率为采样率的 0.1% 到 49.9%。例如每秒 10 点，填 5 即 0.5 Hz。数值越小越平滑。">截止频率<input id="plotCutoff" type="number" min="0.1" max="49.9" step="any" value="5">% 采样率</label>
       <label id="plotSigmaField" hidden title="标准差以样本点计，越大越平滑，延迟也越长">σ（点）<input id="plotSigma" type="number" min="0.5" max="16" step="any" value="3"></label>
-      <label title="只改变主曲线在采样点之间的连线。保形三次插值穿过采样点，不增加峰谷。">曲线插值<select id="plotInterpolation">
+      <label title="逐条实测连接所有样本。连接变化点从连续同值的第一点连到下一次变化，保留每段末点。开启滤波时按原值选点，显示对应滤波值。">连线<select id="plotConnection">
+        <option value="samples">逐条实测</option><option value="changes">连接变化点</option>
+      </select></label>
+      <label title="只改变主曲线的形状。保形三次插值穿过所选连线点，不增加峰谷。">曲线插值<select id="plotInterpolation">
         <option value="linear">直线连接</option><option value="monotone">保形三次</option>
       </select></label>
       <label class="check" id="plotRawField" hidden><input id="plotShowRaw" type="checkbox" checked>叠加原始曲线</label>
