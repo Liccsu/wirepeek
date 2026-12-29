@@ -85,7 +85,7 @@ func TestPlotFilters(t *testing.T) {
 func TestPlotInterpolationIndependentOfFilter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "prefs.json")
 	s := Default()
-	plot := Plot{Field: "temp1"}
+	plot := Plot{Field: "temp1", ChangesOnly: true}
 	s.Profiles = []Profile{{Name: "dev", Mode: "ascii", Ending: "raw", Config: transport.Config{Kind: "tcp-client", Address: "localhost:1234", ReconnectMS: 500}, Plot: &plot}}
 	for _, filter := range []*PlotFilter{nil, {Kind: "butterworth", Cutoff: 5}, {Kind: "gaussian", Sigma: 3, HideRaw: true}} {
 		plot.Filter = filter
@@ -111,6 +111,7 @@ func TestPlotJSONFields(t *testing.T) {
 		data string
 		want Plot
 	}{
+		{`{"field":"temp1","changesOnly":true}`, Plot{Field: "temp1", ChangesOnly: true}},
 		{`{"field":"temp1"}`, Plot{Field: "temp1"}},
 		{`{"field":"temp1","interpolation":"monotone"}`, Plot{Field: "temp1", Interpolation: "monotone"}},
 		{`{"field":"temp1","filter":{"kind":"butterworth","cutoff":5}}`, Plot{Field: "temp1", Filter: &PlotFilter{Kind: "butterworth", Cutoff: 5}}},
@@ -124,7 +125,7 @@ func TestPlotJSONFields(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, field := range []string{`"interpolation"`, `"filter"`, `"cutoff"`, `"sigma"`} {
+		for _, field := range []string{`"changesOnly"`, `"interpolation"`, `"filter"`, `"cutoff"`, `"sigma"`} {
 			if strings.Contains(string(data), field) != strings.Contains(tc.data, field) {
 				t.Fatalf("unexpected field change %s to %s", tc.data, data)
 			}

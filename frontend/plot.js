@@ -1,5 +1,5 @@
-import { receiveAxis, valueAxis, horizontalAxis } from './plot-axis.js';
-import { tracePath } from './plot-curve.js';
+import { coincidentSamples, receiveAxis, valueAxis, horizontalAxis } from './plot-axis.js';
+import { changePoints, tracePath } from './plot-curve.js';
 import { filterValues, normalizeFilter } from './plot-filter.js';
 import { activeProfile } from './send.js';
 import { $, click, on, prefs, save, text } from './ui.js';
@@ -89,6 +89,7 @@ async function savePreference(remove) {
     if (!/^[A-Za-z_][A-Za-z0-9_.-]{0,47}$/.test(field) || (threshold && numeric(threshold) === null))
       return text('plotMessage','请检查字段名称和阈值');
     next.plot = { field, unit, threshold };
+    if ($('plotConnection').value === 'changes') next.plot.changesOnly = true;
     if ($('plotInterpolation').value === 'monotone') next.plot.interpolation = 'monotone';
     try {
       const filter = readFilter();
@@ -147,7 +148,8 @@ function filterFields() {
   $('plotRawField').hidden = kind === 'none';
 }
 
-function resetPlotOptions({ filter = {}, interpolation } = {}) {
+function resetPlotOptions({ filter = {}, interpolation, changesOnly } = {}) {
+  $('plotConnection').value = changesOnly ? 'changes' : 'samples';
   $('plotInterpolation').value = interpolation || 'linear';
   $('plotFilter').value = filter.kind ?? 'none';
   $('plotWindow').value = String(filter.window ?? 5);
@@ -179,14 +181,18 @@ on('plotFilter','change',refilter);
 on('plotShowRaw','change',refilter);
 for (const id of ['plotWindow','plotAlpha','plotQ','plotR','plotCutoff','plotSigma']) on(id,'input',refilter);
 
-// Interpolation changes only the visible path. Keep the current sample,
-// search hits and raw overlay even when the graph is frozen.
+// Keep all samples, search hits and the raw overlay when changing the line.
 function drawTrace() {
-  const { points, values, x, y } = series;
-  path('plotTrace',tracePath(points,values,x,y,$('plotInterpolation').value));
+  const { points, values, x, y, key } = series;
+  const trend = $('plotConnection').value === 'changes';
+  const trace = trend ? changePoints(points,values) : series;
+  path('plotTrace',tracePath(trace.points,trace.values,x,y,$('plotInterpolation').value));
+  text('plotKey',trend ? key + ' · 变化趋势（游标逐条读数）' : key);
+  // Show the actual readings behind sparse trends, including skipped vertices.
+  $('plotDots').setAttribute('opacity',trend ? '0.55' : '1');
 }
 
-on('plotInterpolation','change',() => {
+for (const id of ['plotConnection','plotInterpolation']) on(id,'change',() => {
   if (series) drawTrace();
 });
 
@@ -360,7 +366,8 @@ function draw(index) {
   // One receive can contain every sample but not every unrelated row.
   const sameTime = clock.sameTime || (clock.times && points.length > 1 &&
     clock.times[points[0].index] === clock.times[points.at(-1).index]);
-  const times = sameTime ? undefined : clock.times;
+  const coincident = !sameTime && clock.times && coincidentSamples(points, clock.times);
+  const times = sameTime || coincident ? undefined : clock.times;
   const values = filterValues(points,filter);
   const enabled = filter.kind !== 'none', overlay = enabled && $('plotShowRaw').checked;
   const original = points.map(p=>p.value);
@@ -373,8 +380,9 @@ function draw(index) {
   const unit = mixed ? '' : points[0].unit || $('plotUnit').value.trim();
   const hint = filter.kind === 'gaussian' ? '延迟 ' + Math.ceil(3*filter.sigma) + ' 点' :
     filter.kind === 'butterworth' ? '可能过冲' : '';
-  text('plotKey',[name,unit,filters[filter.kind],hint].filter(Boolean).join(' · '));
-  text('plotAxis',times ? '主机接收时间' : sameTime ? '接收时间相同 · 原始行号' : '原始行号');
+  series.key = [name,unit,filters[filter.kind],hint].filter(Boolean).join(' · ');
+  text('plotAxis',times ? '主机接收时间' : sameTime ? '接收时间相同 · 原始行号' :
+    coincident ? '同毫秒多条样本 · 原始行号' : '原始行号');
   $('plotRawLegend').hidden = !overlay;
   $('plotLimitLegend').hidden = threshold === null;
   $('plotFaultLegend').hidden = !faults.length;
