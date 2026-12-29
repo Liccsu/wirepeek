@@ -11,6 +11,7 @@ import (
 
 // Plot is an explicit desktop preference. Never persist samples or a view cursor.
 type Plot struct {
+	ChangesOnly   bool        `json:"changesOnly,omitempty"`   // Draw between changes without dropping samples.
 	Interpolation string      `json:"interpolation,omitempty"` // Empty keeps straight segments for old profiles.
 	Filter        *PlotFilter `json:"filter,omitempty"`
 	Suffix        bool        `json:"suffix,omitempty"`

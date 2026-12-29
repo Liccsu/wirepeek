@@ -1441,17 +1441,18 @@ test('switching interpolation changes only the main path, with or without a filt
     $('plotTime').value='15:05:00.260';
     await $('plotFind').click();
     assert.match($('plotMatches').textContent,/1 \/ 2/);
+    assert.match($('plotAxis').textContent,/同毫秒/);
     const raw = $('plotTrace').d, before = snapshot();
     await change('monotone');
     assert.deepEqual(snapshot(),before);
-    assert.equal($('plotTrace').d.replace(/[^MCL]/g,''),'MCCLMC');
+    assert.equal($('plotTrace').d.replace(/[^MCL]/g,''),'MCCCMC');
     assert.equal($('plotRaw').d,'');
     $('plotFilter').value='cascade';
     await $('plotFilter').events.change();
     assert.equal($('plotAlphaField').hidden,false);
     assert.equal($('plotInterpolation').value,'monotone');
     assert.match($('plotReading').textContent,/行 3 .*17.9 °C .*滤波 17.996 °C/);
-    assert.equal($('plotTrace').d.replace(/[^MCL]/g,''),'MCCLMC');
+    assert.equal($('plotTrace').d.replace(/[^MCL]/g,''),'MCCCMC');
     assert.equal($('plotRaw').d,raw);
     const filtered = snapshot();
     await change('linear');
@@ -1459,6 +1460,69 @@ test('switching interpolation changes only the main path, with or without a filt
     assert.deepEqual(snapshot(),filtered);
     await $('plotJump').click();
     assert.equal(located,rows[2]);
+  } finally { $('plotDialog').close(); }
+});
+
+test('selecting changes keeps cursor, times, raw overlay, fault markers and source rows intact', async () => {
+  const {openLivePlot} = await import('../frontend/plot.js');
+  const rows = [18,18,18,18,17.9,17.9,17.8].map((value,i)=>({
+    id:i+1, time:'15:05:0'+(i+1)+'.000', hasDelta:i>0, text:'temp1='+value+'°C', trigger:i===2?1:0,
+  }));
+  let located;
+  openLivePlot(()=>rows,async row=>()=>{located=row;});
+  const connect = async mode=>{
+    $('plotConnection').value=mode;
+    await $('plotConnection').events.change();
+  };
+  const snapshot = ()=>[$('plotCursor').value,$('plotCursor').max,$('plotPoint').cx,$('plotPoint').cy,
+    $('plotReading').textContent,$('plotMatches').textContent,$('plotRaw').d,$('plotHere').d,$('plotFaults').d];
+  try {
+    assert.equal($('plotConnection').value,'samples');
+    const raw = $('plotTrace').d;
+    const samples = raw.match(/[ML][^ML]+/g);
+    assert.equal(samples.length,7);
+    $('plotTime').value='15:05:03';
+    await $('plotFind').click();
+    assert.match($('plotReading').textContent,/行 3 .*18 °C/);
+    const original = snapshot();
+    await connect('changes');
+    assert.match($('plotKey').textContent,/变化趋势/);
+    assert.equal($('plotTrace').d,samples[0]+samples[4]+samples[6]);
+    assert.deepEqual(snapshot(),original);
+    $('plotFilter').value='ema';
+    await $('plotFilter').events.change();
+    assert.equal($('plotRaw').d,raw);
+    const filtered = snapshot();
+    const trend = $('plotTrace').d;
+    await connect('samples');
+    const all = $('plotTrace').d.match(/[ML][^ML]+/g);
+    assert.equal(trend,all[0]+all[4]+all[6]);
+    assert.deepEqual(snapshot(),filtered);
+    $('plotInterpolation').value='monotone';
+    await $('plotInterpolation').events.change();
+    await connect('changes');
+    assert.equal($('plotTrace').d.replace(/[^MCL]/g,''),'MCC');
+    assert.deepEqual(snapshot(),filtered);
+    await $('plotJump').click();
+    assert.equal(located,rows[2]);
+  } finally { $('plotDialog').close(); }
+});
+
+test('a burst within one millisecond separates every reading and retains exact time search', async () => {
+  const {openPlot} = await import('../frontend/plot.js');
+  const lines = ['temp=18','temp=17.9','other=2','temp=17.8','temp=17.7'].map((text,i)=>({id:10+i,text}));
+  const clocks = ['01:00:00','01:00:01.001','01:00:01.001','01:00:01.001','01:00:03'];
+  openPlot([{name:'burst',lines,clocks}]);
+  try {
+    assert.match($('plotAxis').textContent,/同毫秒/);
+    const xs = [...$('plotTrace').d.matchAll(/[ML]([0-9.]+)/g)].map(m=>m[1]);
+    assert.equal(new Set(xs).size,4);
+    $('plotTime').value=clocks[1];
+    for (const [i,id] of [[1,11],[2,13]]) {
+      await $('plotFind').click();
+      assert.equal($('plotPoint').cx,xs[i]);
+      assert.match($('plotReading').textContent,new RegExp('行 '+id+' .*01:00:01.001'));
+    }
   } finally { $('plotDialog').close(); }
 });
 
@@ -1700,12 +1764,14 @@ test('a profile restores interpolation independently and saves only the chosen f
     openLivePlot(()=>rows);
     $('plotInterpolation').value='monotone';
     await $('plotInterpolation').events.change();
+    $('plotConnection').value='changes';
+    await $('plotConnection').events.change();
     for (const [kind,prop,value] of [
       ['none'],['cascade','alpha',0.35],['butterworth','cutoff',7.5],['gaussian','sigma',3.5],['none'],
     ]) {
       $('plotFilter').value=kind;
       await $('plotFilter').events.change();
-      const expected={field:'temp',unit:'',threshold:'',interpolation:'monotone'};
+      const expected={field:'temp',unit:'',threshold:'',interpolation:'monotone',changesOnly:true};
       if (prop) {
         const id='plot'+prop[0].toUpperCase()+prop.slice(1);
         $(id).value=String(value);
@@ -1717,12 +1783,16 @@ test('a profile restores interpolation independently and saves only the chosen f
       $('plotDialog').close();
       openLivePlot(()=>rows);
       assert.equal($('plotInterpolation').value,'monotone');
+      assert.equal($('plotConnection').value,'changes');
       assert.equal($('plotFilter').value,kind);
       if (prop) assert.equal($('plot'+prop[0].toUpperCase()+prop.slice(1)).value,String(value));
     }
     $('plotInterpolation').value='linear';
     await $('plotInterpolation').events.change();
+    $('plotConnection').value='samples';
+    await $('plotConnection').events.change();
     await $('savePlot').click();
+    assert.equal(ui.prefs.profiles[0].plot.changesOnly,undefined);
     assert.equal(ui.prefs.profiles[0].plot.interpolation,undefined);
     assert.equal(writes,6);
   } finally {
